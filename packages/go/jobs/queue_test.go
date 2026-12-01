@@ -506,6 +506,7 @@ func applyMigrations(ctx context.Context) error {
 	migrations := []string{
 		filepath.Join(root, "db/migrations/0001_init.up.sql"),
 		filepath.Join(root, "db/migrations/0002_uuidv7_and_jobs.up.sql"),
+		filepath.Join(root, "db/migrations/0016_job_progress.up.sql"),
 	}
 
 	pool, err := pgxpool.New(ctx, testDatabaseURL)
@@ -639,5 +640,48 @@ func TestQueueClaimsInSubmissionOrderSoARetriedJobKeepsItsPlace(t *testing.T) {
 	next, err := queue.Claim(tctx, "worker-a")
 	if err != nil || next == nil || next.SubmissionID != first {
 		t.Fatalf("Claim() after retry = %v, %v; want the first submission again", next, err)
+	}
+}
+
+func TestQueueUpdateProgressOnlyWhileTheWorkerHoldsTheJob(t *testing.T) {
+	tctx := context.Background()
+	pool := openTestPool(t, tctx)
+	resetTestDatabase(t, tctx, pool)
+
+	queue := jobs.New(pool)
+	submissionID := seedSubmission(t, tctx, pool)
+	if _, err := queue.Enqueue(tctx, submissionID); err != nil {
+		t.Fatalf("Enqueue() error = %v", err)
+	}
+	job, err := queue.Claim(tctx, "worker-a")
+	if err != nil {
+		t.Fatalf("Claim() error = %v", err)
+	}
+	read := func() *string {
+		var progress *string
+		if err := pool.QueryRow(tctx, `SELECT progress::text FROM evaluation_jobs WHERE id = $1`, job.ID).Scan(&progress); err != nil {
+			t.Fatalf("read progress: %v", err)
+		}
+		return progress
+	}
+
+	if err := queue.UpdateProgress(tctx, job.ID, "worker-b", []byte(`{"exclusive":"held"}`)); err != nil {
+		t.Fatalf("UpdateProgress(other worker) error = %v", err)
+	}
+	if got := read(); got != nil {
+		t.Fatalf("progress after another worker's write = %s, want NULL", *got)
+	}
+	if err := queue.UpdateProgress(tctx, job.ID, "worker-a", []byte(`{"exclusive":"held"}`)); err != nil {
+		t.Fatalf("UpdateProgress() error = %v", err)
+	}
+	if got := read(); got == nil || *got != `{"exclusive": "held"}` {
+		t.Fatalf("progress = %v, want the write", got)
+	}
+	// Back to the queue: the old attempt's progress goes.
+	if err := queue.Retry(tctx, job.ID, "worker-a", time.Now().UTC(), "transient"); err != nil {
+		t.Fatalf("Retry() error = %v", err)
+	}
+	if got := read(); got != nil {
+		t.Fatalf("progress after retry = %s, want NULL", *got)
 	}
 }

@@ -15,7 +15,7 @@ import (
 const createEvaluationJob = `-- name: CreateEvaluationJob :one
 INSERT INTO evaluation_jobs (submission_id)
 VALUES ($1)
-RETURNING id, submission_id, status, attempts, available_at, worker_id, last_error, started_at, finished_at, created_at, updated_at
+RETURNING id, submission_id, status, attempts, available_at, worker_id, last_error, started_at, finished_at, created_at, updated_at, progress
 `
 
 func (q *Queries) CreateEvaluationJob(ctx context.Context, submissionID uuid.UUID) (EvaluationJobs, error) {
@@ -33,12 +33,13 @@ func (q *Queries) CreateEvaluationJob(ctx context.Context, submissionID uuid.UUI
 		&i.FinishedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Progress,
 	)
 	return i, err
 }
 
 const getNextQueuedEvaluationJob = `-- name: GetNextQueuedEvaluationJob :one
-SELECT id, submission_id, status, attempts, available_at, worker_id, last_error, started_at, finished_at, created_at, updated_at
+SELECT id, submission_id, status, attempts, available_at, worker_id, last_error, started_at, finished_at, created_at, updated_at, progress
 FROM evaluation_jobs
 WHERE status = 'queued' AND available_at <= NOW()
 ORDER BY created_at
@@ -61,6 +62,7 @@ func (q *Queries) GetNextQueuedEvaluationJob(ctx context.Context) (EvaluationJob
 		&i.FinishedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Progress,
 	)
 	return i, err
 }
@@ -183,6 +185,7 @@ SET status = 'running',
     attempts = attempts + 1,
     worker_id = $2,
     started_at = NOW(),
+    progress = NULL,
     updated_at = NOW()
 WHERE id = $1
 `
@@ -204,6 +207,7 @@ WITH reclaimed AS (
         attempts = attempts - 1,
         worker_id = NULL,
         started_at = NULL,
+        progress = NULL,
         updated_at = NOW()
     WHERE status = 'running' AND worker_id = $1
     RETURNING submission_id
@@ -246,6 +250,7 @@ SET status = 'queued',
     started_at = NULL,
     finished_at = NULL,
     last_error = $4,
+    progress = NULL,
     updated_at = NOW()
 WHERE id = $1
   AND status = 'running'
@@ -266,6 +271,28 @@ func (q *Queries) RequeueEvaluationJob(ctx context.Context, arg RequeueEvaluatio
 		arg.AvailableAt,
 		arg.LastError,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateEvaluationJobProgress = `-- name: UpdateEvaluationJobProgress :execrows
+UPDATE evaluation_jobs
+SET progress = $3
+WHERE id = $1
+  AND status = 'running'
+  AND worker_id = $2
+`
+
+type UpdateEvaluationJobProgressParams struct {
+	ID       uuid.UUID   `json:"id"`
+	WorkerID pgtype.Text `json:"worker_id"`
+	Progress []byte      `json:"progress"`
+}
+
+func (q *Queries) UpdateEvaluationJobProgress(ctx context.Context, arg UpdateEvaluationJobProgressParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateEvaluationJobProgress, arg.ID, arg.WorkerID, arg.Progress)
 	if err != nil {
 		return 0, err
 	}

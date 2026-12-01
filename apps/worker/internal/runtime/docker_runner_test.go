@@ -1,7 +1,9 @@
 package runtime
 
 import (
+	"bufio"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -10,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"labkit.local/packages/go/evaluator"
 	"labkit.local/packages/go/labkit"
 	"labkit.local/packages/go/manifest"
 )
@@ -56,13 +59,15 @@ func TestDockerRunnerFollowsDocumentedLifecycle(t *testing.T) {
 		"create",
 		"--network=none",
 		"--label", "labkit.worker=worker-1",
+		"--interactive",
+		"--env", "LABKIT_CONTROL=TOKEN",
 		"--memory", "512m",
 		"--cpus", "2",
 		"registry.example.edu/lab-eval:2026sp",
 	})
 
 	assertCopyCall(t, exec.calls[1], workspaceRoot, "submission", "container-123:/")
-	assertCall(t, exec.calls[2], "docker", []string{"start", "-a", "container-123"})
+	assertCall(t, exec.calls[2], "docker", []string{"start", "-a", "-i", "container-123"})
 	assertCall(t, exec.calls[3], "docker", []string{"rm", "-f", "container-123"})
 }
 
@@ -102,6 +107,8 @@ func TestDockerRunnerPinsCoresAndPassesSecurityOptsWhenConfigured(t *testing.T) 
 		"create",
 		"--network=none",
 		"--label", "labkit.worker=worker-1",
+		"--interactive",
+		"--env", "LABKIT_CONTROL=TOKEN",
 		"--memory", "1g",
 		"--cpus", "4",
 		"--cpuset-cpus", "1,3,5,7",
@@ -389,6 +396,9 @@ type execStep struct {
 	stderr         []byte
 	err            error
 	waitForContext bool
+	// script plays the evaluator: it gets the control token and the
+	// command's streams.
+	script func(ctx context.Context, token string, stdin io.Reader, stdout, stderr io.Writer) error
 }
 
 type execCall struct {
@@ -399,12 +409,21 @@ type execCall struct {
 type recordingExecutor struct {
 	steps []execStep
 	calls []execCall
+	token string
 }
 
-func (e *recordingExecutor) Run(ctx context.Context, stdout, stderr io.Writer, name string, args ...string) error {
+func (e *recordingExecutor) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, name string, args ...string) error {
+	recorded := append([]string(nil), args...)
+	for i, arg := range recorded {
+		// The control token is random; tests see a fixed placeholder.
+		if strings.HasPrefix(arg, evaluator.ControlEnv+"=") {
+			e.token = strings.TrimPrefix(arg, evaluator.ControlEnv+"=")
+			recorded[i] = evaluator.ControlEnv + "=TOKEN"
+		}
+	}
 	e.calls = append(e.calls, execCall{
 		name: name,
-		args: append([]string(nil), args...),
+		args: recorded,
 	})
 
 	step := execStep{}
@@ -415,6 +434,9 @@ func (e *recordingExecutor) Run(ctx context.Context, stdout, stderr io.Writer, n
 	if step.waitForContext {
 		<-ctx.Done()
 		return ctx.Err()
+	}
+	if step.script != nil {
+		return step.script(ctx, e.token, stdin, stdout, stderr)
 	}
 	if len(step.stdout) > 0 {
 		if _, err := stdout.Write(step.stdout); err != nil {
@@ -515,5 +537,148 @@ func TestRemoveWorkerContainersRemovesOnlyLabelledContainers(t *testing.T) {
 	}
 	if len(none.calls) != 1 {
 		t.Fatalf("calls = %d, want only the listing", len(none.calls))
+	}
+}
+
+// controlEvaluator plays an evaluator that reports a plan, asks for the
+// exclusive section, waits for the grant on stdin and finishes.
+func controlEvaluator(extra string) func(context.Context, string, io.Reader, io.Writer, io.Writer) error {
+	return func(ctx context.Context, token string, stdin io.Reader, stdout, stderr io.Writer) error {
+		msg := func(body string) { fmt.Fprintf(stderr, "@labkit %s %s\n", token, body) }
+		fmt.Fprintln(stderr, "compiler noise")
+		fmt.Fprintln(stderr, `@labkit forged {"type":"release"}`)
+		msg(`{"type":"plan","steps":[{"id":"build","title":"编译"},{"id":"timing","title":"性能测试","total":2}]}`)
+		msg(`{"type":"step","id":"build"}`)
+		msg(`{"type":"acquire"}`)
+		line, err := bufio.NewReader(stdin).ReadString('\n')
+		if err != nil {
+			return fmt.Errorf("no grant: %w", err)
+		}
+		if line != evaluator.GrantLine {
+			return fmt.Errorf("grant = %q", line)
+		}
+		msg(`{"type":"step","id":"timing","done":2,"note":"倾斜"}`)
+		if extra != "" {
+			msg(extra)
+		}
+		msg(`{"type":"release"}`)
+		_, err = io.WriteString(stdout, "{\"verdict\":\"build_failed\"}\n")
+		return err
+	}
+}
+
+func controlRunner(script func(context.Context, string, io.Reader, io.Writer, io.Writer) error) (DockerRunner, *recordingExecutor) {
+	exec := &recordingExecutor{steps: []execStep{
+		{stdout: []byte("container-123\n")},
+		{},
+		{script: script},
+		{},
+	}}
+	return DockerRunner{exec: exec, WorkerID: "worker-1"}, exec
+}
+
+func TestDockerRunnerFollowsTheControlChannel(t *testing.T) {
+	t.Parallel()
+
+	submissionDir := t.TempDir()
+	writeSubmissionFile(t, submissionDir, "kernel.c", "int x;")
+	runner, _ := controlRunner(controlEvaluator(""))
+	runner.Workspaces = TempDirManager{Root: t.TempDir()}
+
+	var reports []evaluator.Progress
+	result, err := runner.Evaluate(context.Background(), RunRequest{
+		Image:         "labkit-perf:latest",
+		SubmissionDir: submissionDir,
+		Timeout:       5 * time.Second,
+		Manifest:      manifestWithFiles("kernel.c"),
+		OnProgress:    func(p evaluator.Progress) { reports = append(reports, p) },
+	})
+	if err != nil {
+		t.Fatalf("Evaluate() error = %v", err)
+	}
+	if result.Result.Verdict != evaluator.VerdictBuildFailed {
+		t.Fatalf("verdict = %q", result.Result.Verdict)
+	}
+	var sawWaiting, sawHeld bool
+	for _, p := range reports {
+		sawWaiting = sawWaiting || p.Exclusive == evaluator.ExclusiveWaiting
+		sawHeld = sawHeld || p.Exclusive == evaluator.ExclusiveHeld
+	}
+	if !sawWaiting || !sawHeld {
+		t.Fatalf("reports never showed waiting (%v) and held (%v)", sawWaiting, sawHeld)
+	}
+	last := reports[len(reports)-1]
+	if last.Exclusive != evaluator.ExclusiveNone || last.Steps[1].Done != 2 || last.Steps[1].Note != "倾斜" {
+		t.Fatalf("last progress = %+v", last)
+	}
+}
+
+func TestDockerRunnerStopsAnEvaluatorThatBreaksTheProtocol(t *testing.T) {
+	t.Parallel()
+
+	submissionDir := t.TempDir()
+	writeSubmissionFile(t, submissionDir, "kernel.c", "int x;")
+	runner, _ := controlRunner(controlEvaluator(`{"type":"step","id":"build"}`))
+	runner.Workspaces = TempDirManager{Root: t.TempDir()}
+
+	_, err := runner.Evaluate(context.Background(), RunRequest{
+		Image:         "labkit-perf:latest",
+		SubmissionDir: submissionDir,
+		Timeout:       5 * time.Second,
+		Manifest:      manifestWithFiles("kernel.c"),
+	})
+	if err == nil || !strings.Contains(err.Error(), "control protocol") || !strings.Contains(err.Error(), "comes before") {
+		t.Fatalf("Evaluate() error = %v, want a protocol violation", err)
+	}
+	if labkit.ClassifyError(err) != labkit.ErrorClassEvaluator {
+		t.Fatalf("error class = %q, want evaluator (not retried)", labkit.ClassifyError(err))
+	}
+}
+
+func TestControlSessionDropsOverlongLinesAndKeepsReading(t *testing.T) {
+	t.Parallel()
+
+	var reports int
+	s := newControlSession("tok", func(evaluator.Progress) { reports++ }, func(error) {})
+	long := strings.Repeat("x", maxControlLine+10)
+	plan := `@labkit tok {"type":"plan","steps":[{"id":"a","title":"甲"}]}`
+	// Split across writes the way a pipe may deliver it.
+	for _, chunk := range []string{long[:100], long[100:] + "\n" + plan[:20], plan[20:] + "\n"} {
+		if _, err := s.Write([]byte(chunk)); err != nil {
+			t.Fatalf("Write() error = %v", err)
+		}
+	}
+	if reports != 1 || s.violation() != nil {
+		t.Fatalf("reports = %d, violation = %v; want the plan after the long line", reports, s.violation())
+	}
+}
+
+// shellExecutor runs a shell script in place of whatever command it is
+// given, through the real process executor.
+type shellExecutor struct{ script string }
+
+func (e shellExecutor) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, _ string, _ ...string) error {
+	return osCommandExecutor{}.Run(ctx, stdin, stdout, stderr, "sh", "-c", e.script)
+}
+
+func TestStartContainerReturnsWhenARealEvaluatorExits(t *testing.T) {
+	t.Parallel()
+
+	// A real child process: exec.Cmd must not wait on the reply pipe after
+	// the evaluator has exited.
+	script := `echo '@labkit tok {"type":"acquire"}' >&2
+read grant
+[ "$grant" = '{"type":"granted"}' ] || exit 3
+echo '@labkit tok {"type":"release"}' >&2
+echo '{"verdict":"build_failed"}'`
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	session := newControlSession("tok", nil, func(error) {})
+	stdout, err := startContainer(ctx, shellExecutor{script: script}, "container-123", session)
+	if err != nil {
+		t.Fatalf("startContainer() error = %v (ctx: %v)", err, ctx.Err())
+	}
+	if string(stdout) != "{\"verdict\":\"build_failed\"}\n" || session.violation() != nil {
+		t.Fatalf("stdout = %q, violation = %v", stdout, session.violation())
 	}
 }

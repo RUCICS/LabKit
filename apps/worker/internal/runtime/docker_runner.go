@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -23,13 +24,14 @@ const (
 )
 
 type commandExecutor interface {
-	Run(ctx context.Context, stdout, stderr io.Writer, name string, args ...string) error
+	Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, name string, args ...string) error
 }
 
 type osCommandExecutor struct{}
 
-func (osCommandExecutor) Run(ctx context.Context, stdout, stderr io.Writer, name string, args ...string) error {
+func (osCommandExecutor) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, name string, args ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Stdin = stdin
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	return cmd.Run()
@@ -40,6 +42,10 @@ type RunRequest struct {
 	SubmissionDir string
 	Timeout       time.Duration
 	Manifest      *manifest.Problem
+	// OnProgress, when set, receives the evaluator's progress each time a
+	// control message changes it. It is called from the goroutine reading
+	// the evaluator's stderr and must not block.
+	OnProgress func(evaluator.Progress)
 }
 
 type RunResult struct {
@@ -101,7 +107,11 @@ func (r DockerRunner) Evaluate(ctx context.Context, req RunRequest) (RunResult, 
 		_ = cleanup()
 	}()
 
-	containerID, err := createContainer(ctx, execRunner, r.WorkerID, req.Image, r.Memory, r.CPUs, r.CPUSet, r.SecurityOpts)
+	token, err := controlToken()
+	if err != nil {
+		return RunResult{}, labkit.WrapSystemError("create control token", err)
+	}
+	containerID, err := createContainer(ctx, execRunner, r.WorkerID, token, req.Image, r.Memory, r.CPUs, r.CPUSet, r.SecurityOpts)
 	if err != nil {
 		return RunResult{}, labkit.WrapSystemError("create evaluator container", err)
 	}
@@ -111,9 +121,15 @@ func (r DockerRunner) Evaluate(ctx context.Context, req RunRequest) (RunResult, 
 		return RunResult{}, labkit.WrapSystemError("copy submission into evaluator container", err)
 	}
 
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	stdout, err := startContainer(runCtx, execRunner, containerID)
+	timeoutCtx, cancelTimeout := context.WithTimeout(ctx, timeout)
+	defer cancelTimeout()
+	runCtx, abort := context.WithCancelCause(timeoutCtx)
+	defer abort(nil)
+	session := newControlSession(token, req.OnProgress, abort)
+	stdout, err := startContainer(runCtx, execRunner, containerID, session)
+	if violation := session.violation(); violation != nil {
+		return RunResult{Stdout: stdout}, labkit.WrapEvaluatorError("evaluator broke the control protocol", violation)
+	}
 	if errors.Is(runCtx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
 		return RunResult{Stdout: stdout}, labkit.WrapSystemError("evaluator execution interrupted", context.Canceled)
 	}
@@ -142,9 +158,9 @@ func (r DockerRunner) workspaces() TempDirManager {
 	return r.Workspaces
 }
 
-func createContainer(ctx context.Context, execRunner commandExecutor, workerID, image, memory, cpus, cpuset string, securityOpts []string) (string, error) {
+func createContainer(ctx context.Context, execRunner commandExecutor, workerID, token, image, memory, cpus, cpuset string, securityOpts []string) (string, error) {
 	var stdout bytes.Buffer
-	if err := execRunner.Run(ctx, &stdout, io.Discard, "docker", createArgs(workerID, image, memory, cpus, cpuset, securityOpts)...); err != nil {
+	if err := execRunner.Run(ctx, nil, &stdout, io.Discard, "docker", createArgs(workerID, token, image, memory, cpus, cpuset, securityOpts)...); err != nil {
 		return "", err
 	}
 
@@ -158,12 +174,27 @@ func createContainer(ctx context.Context, execRunner commandExecutor, workerID, 
 func copySubmission(ctx context.Context, execRunner commandExecutor, containerID, submissionDir string) error {
 	source := filepath.Clean(submissionDir)
 	target := containerID + ":/"
-	return execRunner.Run(ctx, io.Discard, io.Discard, "docker", "cp", source, target)
+	return execRunner.Run(ctx, nil, io.Discard, io.Discard, "docker", "cp", source, target)
 }
 
-func startContainer(ctx context.Context, execRunner commandExecutor, containerID string) ([]byte, error) {
+// startContainer runs the evaluator attached: stdout is collected for the
+// result, stderr goes to the control session line by line, and stdin
+// carries the session's replies.
+//
+// stdin is an OS pipe, not an io.Pipe: exec.Cmd hands a file straight to
+// the child, whereas for any other reader it copies on a goroutine that
+// Wait waits for, and that copy would block on the reply pipe until after
+// Wait returned.
+func startContainer(ctx context.Context, execRunner commandExecutor, containerID string, session *controlSession) ([]byte, error) {
+	stdin, replies, err := os.Pipe()
+	if err != nil {
+		return nil, labkit.WrapSystemError("create control pipe", err)
+	}
+	defer stdin.Close()
+	session.replies = replies
+	defer session.close()
 	var stdout bytes.Buffer
-	err := execRunner.Run(ctx, &stdout, io.Discard, "docker", "start", "-a", containerID)
+	err = execRunner.Run(ctx, stdin, &stdout, session, "docker", "start", "-a", "-i", containerID)
 	return stdout.Bytes(), err
 }
 
@@ -179,14 +210,14 @@ func removeWorkerContainers(ctx context.Context, execRunner commandExecutor, wor
 		return fmt.Errorf("runtime: worker id is required")
 	}
 	var stdout bytes.Buffer
-	if err := execRunner.Run(ctx, &stdout, io.Discard, "docker", "ps", "-aq", "--filter", "label="+workerLabel+"="+workerID); err != nil {
+	if err := execRunner.Run(ctx, nil, &stdout, io.Discard, "docker", "ps", "-aq", "--filter", "label="+workerLabel+"="+workerID); err != nil {
 		return fmt.Errorf("list containers of worker %q: %w", workerID, err)
 	}
 	ids := strings.Fields(stdout.String())
 	if len(ids) == 0 {
 		return nil
 	}
-	if err := execRunner.Run(ctx, io.Discard, io.Discard, "docker", append([]string{"rm", "-f"}, ids...)...); err != nil {
+	if err := execRunner.Run(ctx, nil, io.Discard, io.Discard, "docker", append([]string{"rm", "-f"}, ids...)...); err != nil {
 		return fmt.Errorf("remove containers of worker %q: %w", workerID, err)
 	}
 	return nil
@@ -195,14 +226,17 @@ func removeWorkerContainers(ctx context.Context, execRunner commandExecutor, wor
 func removeContainer(execRunner commandExecutor, containerID string) {
 	cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_ = execRunner.Run(cleanupCtx, io.Discard, io.Discard, "docker", "rm", "-f", containerID)
+	_ = execRunner.Run(cleanupCtx, nil, io.Discard, io.Discard, "docker", "rm", "-f", containerID)
 }
 
-func createArgs(workerID, image, memory, cpus, cpuset string, securityOpts []string) []string {
+func createArgs(workerID, token, image, memory, cpus, cpuset string, securityOpts []string) []string {
 	args := []string{
 		"create",
 		"--network=none",
 		"--label", workerLabel + "=" + workerID,
+		// stdin stays open for the control channel's replies.
+		"--interactive",
+		"--env", evaluator.ControlEnv + "=" + token,
 		"--memory", valueOrDefault(memory, defaultMemoryLimit),
 		"--cpus", valueOrDefault(cpus, defaultCPULimit),
 	}

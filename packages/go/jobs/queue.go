@@ -65,6 +65,21 @@ func (q *Queue) Acknowledge(ctx context.Context, jobID uuid.UUID, workerID, stat
 	return nil
 }
 
+// UpdateProgress stores a running job's progress (JSON). It does nothing
+// once the job has left running or passed to another worker, so a late
+// write cannot overwrite a newer attempt's progress.
+func (q *Queue) UpdateProgress(ctx context.Context, jobID uuid.UUID, workerID string, progress []byte) error {
+	if err := validateWorkerID(workerID); err != nil {
+		return err
+	}
+	_, err := sqlc.New(q.pool).UpdateEvaluationJobProgress(ctx, sqlc.UpdateEvaluationJobProgressParams{
+		ID:       jobID,
+		WorkerID: textValue(workerID),
+		Progress: progress,
+	})
+	return err
+}
+
 // Reclaim requeues the jobs workerID held when it stopped, without counting
 // that claim as an attempt, and returns how many it requeued. A worker calls
 // it on startup: nothing else ever moves a job out of running.

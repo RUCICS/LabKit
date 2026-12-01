@@ -35,6 +35,7 @@ type queryStore interface {
 type jobAcknowledger interface {
 	Acknowledge(context.Context, uuid.UUID, string, string, string) error
 	Retry(context.Context, uuid.UUID, string, time.Time, string) error
+	UpdateProgress(context.Context, uuid.UUID, string, []byte) error
 }
 
 type resultPersister interface {
@@ -71,6 +72,21 @@ type runtimeHandler struct {
 	runner         evaluationRunner
 	imageInspector imageInspector
 	workspaces     runtime.TempDirManager
+	// progressEvery is the least time between two progress writes of one
+	// job; zero means progressInterval.
+	progressEvery time.Duration
+}
+
+// progressInterval bounds a job's progress writes: students see progress
+// by polling every couple of seconds, so writing more often than this only
+// loads the database.
+const progressInterval = time.Second
+
+func (h *runtimeHandler) progressInterval() time.Duration {
+	if h.progressEvery > 0 {
+		return h.progressEvery
+	}
+	return progressInterval
 }
 
 func (h *runtimeHandler) Handle(ctx context.Context, job *sqlc.EvaluationJobs) error {
@@ -91,7 +107,9 @@ func (h *runtimeHandler) Handle(ctx context.Context, job *sqlc.EvaluationJobs) e
 	}
 
 	imageDigest, _ := h.resolveImageDigest(ctx, parsed.Eval.Image)
-	result, err := h.evaluate(ctx, submission, parsed)
+	progress := startProgressReporter(ctx, h.queue, job.ID, h.workerID, h.progressInterval())
+	result, err := h.evaluate(ctx, submission, parsed, progress.report)
+	progress.stop()
 	// A system fault, or an evaluator reporting one of its own (verdict
 	// "error"), says nothing about the submission and may not recur, so the
 	// job runs again. Evaluator faults the runner detects (timeout, crash,
@@ -158,7 +176,7 @@ func loadProblem(ctx context.Context, queries dbpkg.LabReader, submission sqlc.S
 	return problem, nil
 }
 
-func (h *runtimeHandler) evaluate(ctx context.Context, submission sqlc.Submissions, parsed *manifest.Problem) (evaluator.Result, error) {
+func (h *runtimeHandler) evaluate(ctx context.Context, submission sqlc.Submissions, parsed *manifest.Problem, onProgress func(evaluator.Progress)) (evaluator.Result, error) {
 	archivePath := filepath.Join(h.artifactRoot, filepath.FromSlash(submission.ArtifactKey))
 	archive, err := os.ReadFile(archivePath)
 	if err != nil {
@@ -186,6 +204,7 @@ func (h *runtimeHandler) evaluate(ctx context.Context, submission sqlc.Submissio
 		SubmissionDir: submissionDir,
 		Timeout:       time.Duration(parsed.Eval.Timeout) * time.Second,
 		Manifest:      parsed,
+		OnProgress:    onProgress,
 	})
 	if err != nil {
 		return evaluator.Result{}, err

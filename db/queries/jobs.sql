@@ -17,6 +17,7 @@ SET status = 'running',
     attempts = attempts + 1,
     worker_id = $2,
     started_at = NOW(),
+    progress = NULL,
     updated_at = NOW()
 WHERE id = $1;
 
@@ -38,7 +39,15 @@ SET status = 'queued',
     started_at = NULL,
     finished_at = NULL,
     last_error = $4,
+    progress = NULL,
     updated_at = NOW()
+WHERE id = $1
+  AND status = 'running'
+  AND worker_id = $2;
+
+-- name: UpdateEvaluationJobProgress :execrows
+UPDATE evaluation_jobs
+SET progress = $3
 WHERE id = $1
   AND status = 'running'
   AND worker_id = $2;
@@ -52,6 +61,7 @@ WITH reclaimed AS (
         attempts = attempts - 1,
         worker_id = NULL,
         started_at = NULL,
+        progress = NULL,
         updated_at = NOW()
     WHERE status = 'running' AND worker_id = $1
     RETURNING submission_id

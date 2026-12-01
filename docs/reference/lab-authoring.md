@@ -191,11 +191,12 @@ docker build -t labkit-local-smoke:latest examples/evaluator/local-smoke
    - `--network=none`
    - `--memory <limit>`
    - `--cpus <limit>`
-3. 把 staging 后的提交目录 `docker cp` 到容器根目录
-4. `docker start -a`
-5. 读取容器 stdout
-6. 只解析 stdout 的最后一行 JSON
-7. 删除容器
+3. 打开 stdin，并设置环境变量 `LABKIT_CONTROL`（见第 6.1 节）
+4. 把 staging 后的提交目录 `docker cp` 到容器根目录
+5. `docker start -a -i`
+6. 一边运行一边按行读取 stderr 中的控制消息；读取 stdout
+7. 只解析 stdout 的最后一行 JSON
+8. 删除容器
 
 这里有两个重要约定：
 
@@ -236,6 +237,27 @@ files = ["submission.json"]
 ```json
 {"verdict":"scored","scores":{"score":95.0},"detail":{"format":"markdown","content":"# OK\n\nSmoke evaluator passed."}}
 ```
+
+### 6.1 控制通道：进度和独占区
+
+evaluator 可以在运行过程中向平台报告进度，并在需要安静环境的阶段（例如计时）申请独占区。这是可选的：不使用控制通道的 evaluator 照常工作，学生只看到"评测中"和已用时间。
+
+**启用条件。** 平台运行 evaluator 时会把环境变量 `LABKIT_CONTROL` 设为一个随机令牌。没有这个变量时（手动运行、本地脚本），evaluator 不得发送控制消息，也不得等待独占区的批准，直接继续即可。
+
+**消息格式。** 每条消息占 stderr 的一行，格式为 `@labkit <令牌> <JSON>`。其余 stderr 行照常视为日志。令牌保证 evaluator 转发到 stderr 的学生输出不会被当成控制消息；令牌只能留在 evaluator 进程里，不要传给运行学生代码的子进程。
+
+| 消息 | 含义 |
+|---|---|
+| `{"type":"plan","steps":[{"id":"build","title":"编译"},{"id":"check","title":"正确性检查","total":12}]}` | 声明评测分哪几步。最多发一次，必须在任何 `step` 之前。`id` 为 1–32 个 `[a-z0-9_-]` 字符；`title` 为 1–32 个字符，直接显示给学生；`total` 可省略，表示这一步不计数 |
+| `{"type":"step","id":"check","done":3,"note":"倾斜"}` | 进入某一步或更新它的进度。前面未完成的步骤自动视为完成；不能回到更早的步骤。`done` 只能增加，不超过 `total`；`note` 至多 48 个字符，显示在步骤名后面 |
+| `{"type":"acquire"}` | 申请独占区，然后从 stdin 读一行，等待平台写入 `{"type":"granted"}`。stdin 读到结尾说明平台已经不在，必须按错误处理，不能当作批准 |
+| `{"type":"release"}` | 归还独占区。进程退出时平台也会自动收回 |
+
+**独占区。** worker 目前一次只运行一个评测，所以申请总是立即批准。在需要安静环境的阶段前后仍应申请和归还，这样 worker 并发运行评测时，这些阶段不会互相干扰。
+
+**违反协议。** 消息不是合法 JSON、含有未知字段、顺序或数值不符合上表时，平台立即终止这次评测，记为 `error`，并且不重评：报错的进度说明 evaluator 本身有问题，它的结果也不可信。
+
+**显示给学生的文字。** 步骤名和 `note` 会原样显示。请使用简明、正式的说法，例如"编译""正确性检查""性能测试"，不要在其中透露隐藏的测试数据。
 
 ## 7. `verdict` / `scores` / `detail` 约定
 

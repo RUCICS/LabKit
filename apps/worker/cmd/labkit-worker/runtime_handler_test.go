@@ -424,6 +424,10 @@ type fakeRuntimeQueue struct {
 	retryMessage string
 }
 
+func (q *fakeRuntimeQueue) UpdateProgress(context.Context, uuid.UUID, string, []byte) error {
+	return nil
+}
+
 func (q *fakeRuntimeQueue) Retry(_ context.Context, _ uuid.UUID, _ string, availableAt time.Time, lastError string) error {
 	q.retried = true
 	q.retryAt = availableAt
