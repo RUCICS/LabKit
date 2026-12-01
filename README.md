@@ -244,7 +244,7 @@ Further references:
 - The API is the integration point for browser and CLI clients.
 - `deploy/docker-compose.yml` now builds and runs the real API, worker, web, migration, PostgreSQL, and Caddy services.
 - The worker default path uses the real Docker evaluator runtime; `LABKIT_WORKER_DEV_FAKE_EVALUATION=true` remains available only for explicit debugging.
-- The frontend is intentionally thin and currently focuses on public board visibility, auth confirmation, and admin surfaces rather than full student self-service.
+- The frontend covers public boards, web-login and device auth confirmation, a submission page (`/labs/<id>/history`) where signed-in students can submit and follow their results, and the admin surfaces.
 
 ## Verification Snapshot
 

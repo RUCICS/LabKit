@@ -80,6 +80,10 @@ export interface LabManifest {
   Board?: LabManifestBoard;
   Schedule?: LabManifestSchedule;
   Metrics?: LabManifestMetric[];
+  Submit?: {
+    Files?: string[];
+    MaxSize?: string;
+  };
 }
 
 export interface LeaderboardLabDetail {

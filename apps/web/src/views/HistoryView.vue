@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import QuotaSummaryBar from '../components/chrome/QuotaSummaryBar.vue';
+import SubmitPanel from '../components/submit/SubmitPanel.vue';
 import StatusBadge from '../components/chrome/StatusBadge.vue';
 import VerdictBadge from '../components/chrome/VerdictBadge.vue';
 import type { LeaderboardLabDetail, QuotaSummary } from '../components/board/types';
@@ -41,6 +42,34 @@ const lab = ref<LeaderboardLabDetail | null>(null);
 
 const labTitle = computed(() => lab.value?.name?.trim() || props.labId);
 const phase = computed(() => (lab.value ? getLabPhase(getLabSchedule(lab.value.manifest)) : 'open'));
+const submitFiles = computed(() => lab.value?.manifest?.Submit?.Files ?? []);
+const submitMaxSize = computed(() => lab.value?.manifest?.Submit?.MaxSize);
+
+// While any submission is still being evaluated, re-fetch quietly so its
+// verdict shows up without a manual reload.
+const POLL_INTERVAL_MS = 3000;
+let pollTimer: ReturnType<typeof setTimeout> | null = null;
+
+function stopPolling() {
+  if (pollTimer !== null) {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+  }
+}
+
+function schedulePollIfPending() {
+  stopPolling();
+  if (history.value.some((item) => item.status === 'queued' || item.status === 'running')) {
+    pollTimer = setTimeout(() => void loadHistory({ silent: true }), POLL_INTERVAL_MS);
+  }
+}
+
+function onSubmitted(nextQuota: QuotaSummary | null) {
+  if (nextQuota) {
+    quota.value = nextQuota;
+  }
+  void loadHistory({ silent: true });
+}
 
 function formatTime(value?: string) {
   const date = new Date(value ?? '');
@@ -107,8 +136,10 @@ function renderDetail(detail?: SubmissionDetail['detail']) {
     .join('');
 }
 
-async function loadHistory() {
-  loading.value = true;
+async function loadHistory(options: { silent?: boolean } = {}) {
+  if (!options.silent) {
+    loading.value = true;
+  }
   error.value = null;
   try {
     const [historyResponse, labResponse] = await Promise.all([
@@ -125,9 +156,28 @@ async function loadHistory() {
       submissions?: HistoryItem[];
       quota?: QuotaSummary;
     };
-    history.value = historyPayload.submissions ?? [];
+    const nextHistory = historyPayload.submissions ?? [];
+    const changed = nextHistory.filter((item) => {
+      const cached = details.value[item.id];
+      return cached !== undefined && cached.status !== item.status;
+    });
+    history.value = nextHistory;
     quota.value = historyPayload.quota ?? null;
+    // A detail fetched while the submission was pending lacks its verdict
+    // and scores; drop it, and refetch the one that is open.
+    if (changed.length > 0) {
+      const next = { ...details.value };
+      for (const item of changed) {
+        delete next[item.id];
+      }
+      details.value = next;
+      const open = changed.find((item) => item.id === expandedId.value);
+      if (open) {
+        void fetchDetail(open.id);
+      }
+    }
     lab.value = (await labResponse.json()) as LeaderboardLabDetail;
+    schedulePollIfPending();
   } catch (requestError) {
     error.value = requestError instanceof Error ? requestError.message : 'Failed to load history';
   } finally {
@@ -145,9 +195,13 @@ async function toggleDetail(item: HistoryItem) {
   if (details.value[item.id]) {
     return;
   }
-  detailLoadingId.value = item.id;
+  await fetchDetail(item.id);
+}
+
+async function fetchDetail(id: string) {
+  detailLoadingId.value = id;
   try {
-    const response = await fetch(`/api/labs/${encodeURIComponent(props.labId)}/submissions/${item.id}`, {
+    const response = await fetch(`/api/labs/${encodeURIComponent(props.labId)}/submissions/${id}`, {
       credentials: 'include'
     });
     if (!response.ok) {
@@ -155,7 +209,7 @@ async function toggleDetail(item: HistoryItem) {
     }
     details.value = {
       ...details.value,
-      [item.id]: (await response.json()) as SubmissionDetail
+      [id]: (await response.json()) as SubmissionDetail
     };
   } catch (requestError) {
     detailError.value =
@@ -168,6 +222,8 @@ async function toggleDetail(item: HistoryItem) {
 onMounted(() => {
   void loadHistory();
 });
+
+onBeforeUnmount(stopPolling);
 </script>
 
 <template>
@@ -186,6 +242,15 @@ onMounted(() => {
         <a class="button button--secondary" :href="`/labs/${props.labId}/board`">View board</a>
       </div>
     </section>
+
+    <SubmitPanel
+      v-if="lab && !error && submitFiles.length > 0"
+      :lab-id="props.labId"
+      :files="submitFiles"
+      :max-size="submitMaxSize"
+      :open="phase === 'open'"
+      @submitted="onSubmitted"
+    />
 
     <section class="history-view__content">
       <p v-if="loading" class="history-view__status">Loading submission history…</p>

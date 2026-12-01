@@ -135,4 +135,98 @@ describe('HistoryView', () => {
 
     view.unmount();
   });
+
+  it('offers the submit panel from the manifest and polls until pending submissions finish', async () => {
+    vi.useFakeTimers();
+    let historyCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/labs/perf/history')) {
+        historyCalls++;
+        const status = historyCalls === 1 ? 'queued' : 'done';
+        return jsonResponse({
+          submissions: [{ id: '33333333-3333-7333-8333-333333333333', status, created_at: '2026-12-01T10:00:00Z' }],
+          quota: { daily: 5, used: 1, left: 4, reset_hint: '' }
+        });
+      }
+      if (url.endsWith('/api/labs/perf')) {
+        return jsonResponse({
+          id: 'perf',
+          name: 'Perf',
+          manifest: {
+            Schedule: { Open: '2026-01-01T00:00:00Z', Close: '2099-01-01T00:00:00Z' },
+            Submit: { Files: ['kernel.c'], MaxSize: '1MB' }
+          }
+        });
+      }
+      return jsonResponse({ error: { message: 'not found' } }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const view = await mountHistory('perf');
+    await flushPromises();
+
+    expect(document.querySelector('[data-testid="submit-panel"]')).not.toBeNull();
+    expect(document.querySelector('[data-testid="editor-kernel.c"]')).not.toBeNull();
+    expect(historyCalls).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(3000);
+    await flushPromises();
+    expect(historyCalls).toBe(2);
+
+    // The submission has finished, so no further polling is scheduled.
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(historyCalls).toBe(2);
+
+    view.unmount();
+    vi.useRealTimers();
+  });
+
+  it('refetches an expanded detail once its submission finishes', async () => {
+    vi.useFakeTimers();
+    const id = '44444444-4444-7444-8444-444444444444';
+    let finished = false;
+    let detailCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/labs/perf/history')) {
+        return jsonResponse({
+          submissions: [{ id, status: finished ? 'done' : 'queued', verdict: finished ? 'scored' : undefined, created_at: '2026-12-01T10:00:00Z' }]
+        });
+      }
+      if (url.endsWith(`/api/labs/perf/submissions/${id}`)) {
+        detailCalls++;
+        return jsonResponse(
+          finished
+            ? { id, status: 'done', verdict: 'scored', created_at: '2026-12-01T10:00:00Z', scores: [{ metric_id: 'speedup', value: 3.5 }] }
+            : { id, status: 'queued', created_at: '2026-12-01T10:00:00Z' }
+        );
+      }
+      if (url.endsWith('/api/labs/perf')) {
+        return jsonResponse({ id: 'perf', name: 'Perf', manifest: {} });
+      }
+      return jsonResponse({ error: { message: 'not found' } }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const view = await mountHistory('perf');
+    await flushPromises();
+    const toggle = Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.includes('Expand detail'));
+    toggle!.click();
+    await flushPromises();
+    expect(detailCalls).toBe(1);
+    expect(document.body.textContent).not.toContain('3.50');
+
+    finished = true;
+    await vi.advanceTimersByTimeAsync(3000);
+    await flushPromises();
+    await flushPromises();
+
+    expect(detailCalls).toBe(2);
+    expect(document.body.textContent).toContain('speedup');
+    expect(document.body.textContent).toContain('3.50');
+
+    view.unmount();
+    vi.useRealTimers();
+  });
 });
