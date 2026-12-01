@@ -276,6 +276,10 @@ func (p *Problem) normalize() {
 		if p.Metrics[i].Name == "" {
 			p.Metrics[i].Name = p.Metrics[i].ID
 		}
+		// A pass mark ranks passed (1) above not passed (0).
+		if p.Metrics[i].Kind == MetricKindPass && p.Metrics[i].Sort == "" {
+			p.Metrics[i].Sort = MetricSortDesc
+		}
 	}
 	if p.Board.RankBy == "" && len(p.Metrics) > 0 {
 		p.Board.RankBy = p.Metrics[0].ID

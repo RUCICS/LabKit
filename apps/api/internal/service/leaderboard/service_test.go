@@ -38,7 +38,8 @@ func TestGetBoardDefaultsToRankByAndOrdersDescending(t *testing.T) {
 	if got := board.SelectedMetric; got != "runtime_ms" {
 		t.Fatalf("selected metric = %q, want %q", got, "runtime_ms")
 	}
-	assertNicknames(t, board, "Ada", "Bob", "Cara")
+	// Bob and Cara tie on 88; Cara reached it first, so she ranks higher.
+	assertNicknames(t, board, "Ada", "Cara", "Bob")
 	if board.Rows[0].Track != "" {
 		t.Fatalf("track column = %q, want empty when pick is disabled", board.Rows[0].Track)
 	}
@@ -112,8 +113,8 @@ func TestGetBoardQuotaSummaryMarksCurrentUserRow(t *testing.T) {
 		t.Fatalf("GetBoard() error = %v", err)
 	}
 
-	if !board.Rows[1].CurrentUser {
-		t.Fatalf("board row %#v, want current user row flagged", board.Rows[1])
+	if !board.Rows[2].CurrentUser {
+		t.Fatalf("board row %#v, want current user row flagged", board.Rows[2])
 	}
 	if board.Rows[0].CurrentUser {
 		t.Fatalf("board row %#v, want non-current user row unflagged", board.Rows[0])
@@ -151,7 +152,7 @@ func TestGetBoardOnlyIncludesEntriesOfTheRequestedProblem(t *testing.T) {
 		t.Fatalf("GetBoard(p1) error = %v", err)
 	}
 	// Dan/Eve are only on p2; Zed is on otherlab's p1.
-	assertNicknames(t, p1, "Ada", "Bob", "Cara")
+	assertNicknames(t, p1, "Ada", "Cara", "Bob")
 
 	p2, err := svc.GetBoard(context.Background(), ref("perflab", "p2"), "", 0)
 	if err != nil {
@@ -284,7 +285,7 @@ func TestStandingsReturnsOneEntryPerProblemInOrder(t *testing.T) {
 		daily, used, left int
 	}
 	wants := []want{
-		{problemID: "p1", rank: 2, ranked: 3, metricID: "runtime_ms", value: 88, daily: 3, used: 1, left: 2},
+		{problemID: "p1", rank: 3, ranked: 3, metricID: "runtime_ms", value: 88, daily: 3, used: 1, left: 2},
 		{problemID: "p2", rank: 3, ranked: 3, metricID: "throughput", value: 1.5, daily: 5, used: 4, left: 1},
 		// Viewer has no p3 entry; rank_all=false leaves Eve unranked.
 		{problemID: "p3", rank: 0, ranked: 1, daily: 4, used: 0, left: 4},
@@ -511,6 +512,35 @@ id = "runtime_ms"
 sort = "desc"
 `
 
+const passLabTOML = `
+[lab]
+id = "passlab"
+name = "Pass Lab"
+
+[schedule]
+visible = 2026-03-30T00:00:00Z
+open = 2026-03-31T00:00:00Z
+close = 2026-04-30T00:00:00Z
+
+[[problem]]
+id = "w1"
+name = "Warmup"
+[problem.submit]
+files = ["kernel.c"]
+[problem.eval]
+image = "ghcr.io/labkit/w1:1"
+[problem.quota]
+daily = 20
+[[problem.metric]]
+id = "passed"
+kind = "pass"
+[[problem.metric]]
+id = "speedup"
+sort = "desc"
+[problem.board]
+rank_by = "passed"
+`
+
 const hiddenLabTOML = `
 [lab]
 id = "hidden"
@@ -550,7 +580,7 @@ func newFakeRepository(t *testing.T) *fakeRepository {
 			{2, ref("otherlab", "p1")}: 7,
 		},
 	}
-	for _, doc := range []string{perfLabTOML, otherLabTOML, hiddenLabTOML} {
+	for _, doc := range []string{perfLabTOML, otherLabTOML, passLabTOML, hiddenLabTOML} {
 		lab, problems := mustLabRows(t, doc)
 		r.labs[lab.ID] = lab
 		r.problems[lab.ID] = problems
@@ -567,6 +597,10 @@ func newFakeRepository(t *testing.T) *fakeRepository {
 	r.addEntry("perflab", "p3", 5, "30000000-0000-7000-8000-000000000005", at(10, 30), map[string]float32{"throughput": 1.8, "latency": 1.0})
 	r.addEntry("perflab", "tie", 7, "40000000-0000-7000-8000-000000000007", at(11, 15), map[string]float32{"runtime_ms": 90})
 	r.addEntry("perflab", "tie", 6, "40000000-0000-7000-8000-000000000006", at(11, 15), map[string]float32{"runtime_ms": 90})
+	// Cara is fastest but has not passed; Bob passed before Ada.
+	r.addEntry("passlab", "w1", 1, "60000000-0000-7000-8000-000000000001", at(11, 0), map[string]float32{"passed": 1, "speedup": 2})
+	r.addEntry("passlab", "w1", 2, "60000000-0000-7000-8000-000000000002", at(10, 0), map[string]float32{"passed": 1, "speedup": 1.5})
+	r.addEntry("passlab", "w1", 3, "60000000-0000-7000-8000-000000000003", at(9, 0), map[string]float32{"passed": 0, "speedup": 9})
 	r.addEntry("otherlab", "p1", 9, "50000000-0000-7000-8000-000000000009", at(11, 0), map[string]float32{"runtime_ms": 99})
 
 	// Eve picks latency on p3 but throughput on p2 (listed later), so an
@@ -719,4 +753,22 @@ func mustLabRows(t *testing.T, doc string) (sqlc.Labs, []sqlc.Problems) {
 
 func text(v string) pgtype.Text {
 	return pgtype.Text{String: v, Valid: true}
+}
+
+func TestGetBoardRanksAPassMetricByWhoPassedFirst(t *testing.T) {
+	repo := newFakeRepository(t)
+	svc := newTestService(repo)
+
+	board, err := svc.GetBoard(context.Background(), ref("passlab", "w1"), "", 0)
+	if err != nil {
+		t.Fatalf("GetBoard() error = %v", err)
+	}
+	assertNicknames(t, board, "Bob", "Ada", "Cara")
+	ranks := []int{board.Rows[0].Rank, board.Rows[1].Rank, board.Rows[2].Rank}
+	if ranks[0] != 1 || ranks[1] != 2 || ranks[2] != 0 {
+		t.Fatalf("ranks = %v, want [1 2 0]: only those who passed hold a place", ranks)
+	}
+	if board.Metrics[0].Kind != "pass" || board.Metrics[1].Kind != "" {
+		t.Fatalf("metric kinds = %q, %q; want pass, empty", board.Metrics[0].Kind, board.Metrics[1].Kind)
+	}
 }

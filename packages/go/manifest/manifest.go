@@ -24,7 +24,18 @@ type MetricSection struct {
 	Name string     `toml:"name" json:"name"`
 	Sort MetricSort `toml:"sort" json:"sort"`
 	Unit string     `toml:"unit" json:"unit"`
+	// Kind "pass" makes the metric a 0/1 pass mark: ranked by who reached
+	// 1 first instead of by value. Empty is an ordinary score.
+	Kind MetricKind `toml:"kind" json:"kind,omitempty"`
 }
+
+// MetricKind says how a metric's values are read.
+type MetricKind string
+
+const (
+	MetricKindScore MetricKind = ""
+	MetricKindPass  MetricKind = "pass"
+)
 
 // MetricSort determines whether higher or lower values rank first.
 type MetricSort string

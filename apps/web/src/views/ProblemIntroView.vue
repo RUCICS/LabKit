@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { formatDate, formatDateTime, problemWindow, type Lab, type Problem } from '../lib/labs';
+import { formatDate, formatDateTime, problemWindow, rankingMetric, type Lab, type LabMetric, type Problem } from '../lib/labs';
 import { renderMarkdown } from '../lib/markdown';
 import MaterialLinks from '../components/labs/MaterialLinks.vue';
 
@@ -11,6 +11,12 @@ const props = defineProps<{
 
 const description = computed(() => (props.problem.description.trim() ? renderMarkdown(props.problem.description) : ''));
 const window = computed(() => problemWindow(props.problem));
+const passRanked = computed(() => rankingMetric(props.problem)?.kind === 'pass');
+
+function metricHint(metric: LabMetric) {
+  if (metric.kind === 'pass') return '通过即可';
+  return metric.sort === 'asc' ? '越小越好' : '越大越好';
+}
 /** This problem's own files first, then the lab-wide ones. */
 const materials = computed(() => [
   ...props.problem.materials,
@@ -64,8 +70,9 @@ const scheduleNote = computed(() => {
         <div class="panel__label">{{ problem.board.pick ? '赛道指标' : '排名指标' }}</div>
         <div v-for="metric in problem.metrics" :key="metric.id" class="kv">
           <span>{{ metric.name }}</span>
-          <span class="intro__metric">{{ metric.sort === 'asc' ? '越小越好' : '越大越好' }}<template v-if="metric.unit"> · {{ metric.unit }}</template></span>
+          <span class="intro__metric">{{ metricHint(metric) }}<template v-if="metric.unit"> · {{ metric.unit }}</template></span>
         </div>
+        <p v-if="passRanked" class="intro__note" data-testid="pass-ranking-note">排名按首次通过的时间先后，之后再提交不影响名次。</p>
       </div>
       <div class="panel__divider" />
       <div class="intro__group">

@@ -16,7 +16,7 @@ async function mountTable(props: {
     scores: Array<{ metric_id: string; value: number }>;
     updated_at: string;
   }>;
-  metrics: Array<{ id: string; name: string; sort: 'asc' | 'desc' }>;
+  metrics: Array<{ id: string; name: string; sort: 'asc' | 'desc'; kind?: 'pass' }>;
   selectedMetricId: string;
   metricUnits?: Record<string, string>;
 }) {
@@ -207,5 +207,30 @@ describe('LeaderboardTable', () => {
     expect(rows[1]?.textContent).not.toContain('1,307.00');
 
     view.unmount();
+  });
+});
+
+describe('LeaderboardTable on a pass metric', () => {
+  it('shows pass marks, orders by pass time and leaves non-passers unranked', async () => {
+    const { el, unmount } = await mountTable({
+      rows: [
+        { rank: 1, nickname: 'Bob', scores: [{ metric_id: 'passed', value: 1 }, { metric_id: 'speedup', value: 3 }], updated_at: '2026-12-02T02:00:00Z' },
+        { rank: 0, nickname: 'Cara', scores: [{ metric_id: 'passed', value: 0 }, { metric_id: 'speedup', value: 9 }], updated_at: '2026-12-01T02:00:00Z' }
+      ],
+      metrics: [
+        { id: 'passed', name: '通过', sort: 'desc', kind: 'pass' },
+        { id: 'speedup', name: '加速比', sort: 'desc' }
+      ],
+      selectedMetricId: 'passed'
+    });
+    const header = el.querySelector('thead')?.textContent ?? '';
+    expect(header).toContain('通过时间');
+    expect(header).not.toContain('↓');
+    const rows = [...el.querySelectorAll('[data-testid="leaderboard-row"]')];
+    expect(rows[0].textContent).toContain('✓ 已通过');
+    expect(rows[1].textContent).toContain('未通过');
+    expect(rows[1].className).toContain('board-table__row--unranked');
+    expect(rows[1].querySelector('.board-table__time')?.textContent).toBe('—');
+    unmount();
   });
 });

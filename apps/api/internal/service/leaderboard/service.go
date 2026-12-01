@@ -53,6 +53,7 @@ type BoardMetric struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
 	Sort     string `json:"sort"`
+	Kind     string `json:"kind,omitempty"`
 	Selected bool   `json:"selected,omitempty"`
 }
 
@@ -212,8 +213,10 @@ func (s *Service) boardFor(ctx context.Context, ref submissionsvc.ProblemRef, pa
 			if left.selectedValue != right.selectedValue {
 				return left.selectedValue > right.selectedValue
 			}
+			// Equal scores: whoever reached it first ranks higher. On a
+			// pass metric that orders those who passed by when.
 			if !left.updatedAt.Equal(right.updatedAt) {
-				return left.updatedAt.After(right.updatedAt)
+				return left.updatedAt.Before(right.updatedAt)
 			}
 		}
 		return left.userID < right.userID
@@ -231,6 +234,7 @@ func (s *Service) boardFor(ctx context.Context, ref submissionsvc.ProblemRef, pa
 			ID:       metric.ID,
 			Name:     metric.Name,
 			Sort:     string(metric.Sort),
+			Kind:     string(metric.Kind),
 			Selected: metric.ID == selectedMetric.ID,
 		})
 	}
@@ -240,7 +244,9 @@ func (s *Service) boardFor(ctx context.Context, ref submissionsvc.ProblemRef, pa
 	for i := range rows {
 		trackMatches := !parsed.Board.Pick ||
 			strings.EqualFold(rows[i].row.Track, board.SelectedMetric)
-		if rankAll || trackMatches {
+		// On a pass metric only those who passed hold a place.
+		passed := selectedMetric.Kind != manifest.MetricKindPass || rows[i].selectedValue == 1
+		if (rankAll || trackMatches) && passed {
 			rows[i].row.Rank = nextRank
 			nextRank++
 		}

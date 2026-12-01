@@ -230,3 +230,18 @@ func mustParseTime(t *testing.T, raw string) time.Time {
 	}
 	return ts
 }
+
+func TestValidateResultRequiresPassMetricsToBeZeroOrOne(t *testing.T) {
+	lab := testManifest(t, []manifest.MetricSection{
+		{ID: "passed", Sort: manifest.MetricSortDesc, Kind: manifest.MetricKindPass},
+	})
+	for _, value := range []float64{0, 1} {
+		if err := ValidateResult(lab, Result{Verdict: VerdictScored, Scores: map[string]float64{"passed": value}}); err != nil {
+			t.Fatalf("passed=%v: %v", value, err)
+		}
+	}
+	err := ValidateResult(lab, Result{Verdict: VerdictScored, Scores: map[string]float64{"passed": 0.5}})
+	if err == nil || !strings.Contains(err.Error(), `pass metric "passed" must be 0 or 1`) {
+		t.Fatalf("passed=0.5: err = %v", err)
+	}
+}

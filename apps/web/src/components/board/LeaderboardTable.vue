@@ -12,6 +12,8 @@ const props = defineProps<{
 
 const isTrackBased = computed(() => props.rows.some((row) => typeof row.track === 'string' && row.track.length > 0));
 const metricNames = computed(() => Object.fromEntries(props.metrics.map((metric) => [metric.id, metric.name])));
+/** Ranked by a pass mark: only those who passed hold a place, ordered by when. */
+const passBoard = computed(() => props.metrics.find((metric) => metric.id === props.selectedMetricId)?.kind === 'pass');
 
 // Rows carry no user id and nicknames repeat (the default is "匿名"), so the
 // key is the nickname plus its occurrence count. Unique nicknames keep their
@@ -21,7 +23,8 @@ const entries = computed(() => {
   return props.rows.map((row) => {
     const count = seen.get(row.nickname) ?? 0;
     seen.set(row.nickname, count + 1);
-    const participates = !isTrackBased.value || row.track === props.selectedMetricId;
+    const participates =
+      (!isTrackBased.value || row.track === props.selectedMetricId) && (!passBoard.value || scoreFor(row, props.selectedMetricId) === 1);
     return { row, key: `${row.nickname}#${count}`, participates, rank: row.rank > 0 ? row.rank : null };
   });
 });
@@ -55,10 +58,10 @@ function medalClass(rank: number | null) {
             class="is-num board-table__metric-col"
             :class="{ 'is-selected': metric.id === selectedMetricId }"
           >
-            {{ metric.name }}<span v-if="metric.id === selectedMetricId" aria-hidden="true">
+            {{ metric.name }}<span v-if="metric.id === selectedMetricId && metric.kind !== 'pass'" aria-hidden="true">
               {{ metric.sort === 'asc' ? ' ↑' : ' ↓' }}</span>
           </th>
-          <th class="is-num board-table__time-col">更新时间</th>
+          <th class="is-num board-table__time-col">{{ passBoard ? '通过时间' : '更新时间' }}</th>
         </tr>
       </thead>
       <TransitionGroup tag="tbody" name="row">
@@ -85,12 +88,15 @@ function medalClass(rank: number | null) {
             class="is-num"
             :class="metric.id === selectedMetricId ? 'board-table__score--selected' : 'is-muted'"
           >
-            {{ formatScore(scoreFor(entry.row, metric.id), decimals[metric.id]) }}<span
-              v-if="metricUnits[metric.id]"
-              class="board-table__unit"
-            >{{ metricUnits[metric.id] }}</span>
+            <template v-if="metric.kind === 'pass'">{{ scoreFor(entry.row, metric.id) === 1 ? '✓ 已通过' : '未通过' }}</template>
+            <template v-else>
+              {{ formatScore(scoreFor(entry.row, metric.id), decimals[metric.id]) }}<span
+                v-if="metricUnits[metric.id]"
+                class="board-table__unit"
+              >{{ metricUnits[metric.id] }}</span>
+            </template>
           </td>
-          <td class="is-num is-muted board-table__time">{{ formatShortTime(entry.row.updated_at) }}</td>
+          <td class="is-num is-muted board-table__time">{{ passBoard && !entry.participates ? '—' : formatShortTime(entry.row.updated_at) }}</td>
         </tr>
       </TransitionGroup>
     </table>

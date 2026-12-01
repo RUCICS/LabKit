@@ -119,6 +119,15 @@ func (p *Problem) issues() []string {
 		if metric.Sort != MetricSortAsc && metric.Sort != MetricSortDesc {
 			add("metric[%d].sort must be asc or desc", i)
 		}
+		switch metric.Kind {
+		case MetricKindScore:
+		case MetricKindPass:
+			if metric.Sort != MetricSortDesc {
+				add("metric[%d]: a pass metric ranks passed first; sort must be desc", i)
+			}
+		default:
+			add("metric[%d].kind must be empty or pass", i)
+		}
 		if metric.ID != "" {
 			if _, ok := metrics[metric.ID]; ok {
 				add("duplicate metric id %q", metric.ID)

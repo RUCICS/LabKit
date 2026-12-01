@@ -51,6 +51,10 @@ func (tx *storeTx) CreateScore(ctx context.Context, arg sqlc.CreateScoreParams) 
 	return tx.queries.CreateScore(ctx, arg)
 }
 
+func (tx *storeTx) GetLeaderboardMetricValue(ctx context.Context, arg sqlc.GetLeaderboardMetricValueParams) (float32, error) {
+	return tx.queries.GetLeaderboardMetricValue(ctx, arg)
+}
+
 func (tx *storeTx) UpsertLeaderboardEntry(ctx context.Context, arg sqlc.UpsertLeaderboardEntryParams) (sqlc.Leaderboard, error) {
 	return tx.queries.UpsertLeaderboardEntry(ctx, arg)
 }

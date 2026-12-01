@@ -12,6 +12,33 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const getLeaderboardMetricValue = `-- name: GetLeaderboardMetricValue :one
+SELECT s.value
+FROM leaderboard lb
+JOIN scores s ON s.submission_id = lb.submission_id
+WHERE lb.user_id = $1 AND lb.lab_id = $2 AND lb.problem_id = $3 AND s.metric_id = $4
+`
+
+type GetLeaderboardMetricValueParams struct {
+	UserID    int64  `json:"user_id"`
+	LabID     string `json:"lab_id"`
+	ProblemID string `json:"problem_id"`
+	MetricID  string `json:"metric_id"`
+}
+
+// The value of one metric on a user's current leaderboard entry.
+func (q *Queries) GetLeaderboardMetricValue(ctx context.Context, arg GetLeaderboardMetricValueParams) (float32, error) {
+	row := q.db.QueryRow(ctx, getLeaderboardMetricValue,
+		arg.UserID,
+		arg.LabID,
+		arg.ProblemID,
+		arg.MetricID,
+	)
+	var value float32
+	err := row.Scan(&value)
+	return value, err
+}
+
 const listLeaderboardByProblem = `-- name: ListLeaderboardByProblem :many
 SELECT user_id, lab_id, submission_id, updated_at, problem_id
 FROM leaderboard
@@ -127,7 +154,7 @@ FROM leaderboard lb
 JOIN users u ON u.id = lb.user_id
 JOIN scores s ON s.submission_id = lb.submission_id
 WHERE lb.lab_id = $1 AND lb.problem_id = $2 AND s.metric_id = $3
-ORDER BY s.value DESC, lb.updated_at DESC
+ORDER BY s.value DESC, lb.updated_at ASC
 `
 
 type ListLeaderboardByProblemAndMetricDescParams struct {

@@ -8,6 +8,8 @@ export interface LabMetric {
   name: string;
   sort: LeaderboardMetricSort;
   unit: string;
+  /** "pass": a 0/1 mark, ranked by who passed first. */
+  kind?: 'pass';
 }
 
 /** A problem as `GET /api/labs[/{lab}]` returns it (evaluator image removed). */
@@ -73,6 +75,11 @@ export function labSpan(lab: Lab): TimeWindow {
     open: Math.min(...windows.map((window) => window.open)),
     close: Math.max(...windows.map((window) => window.close))
   };
+}
+
+/** The metric the board ranks a problem by. */
+export function rankingMetric(problem: Problem) {
+  return problem.metrics.find((metric) => metric.id === problem.board.rank_by) ?? null;
 }
 
 export function materialURL(labId: string, name: string) {

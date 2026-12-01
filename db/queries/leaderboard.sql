@@ -42,7 +42,14 @@ FROM leaderboard lb
 JOIN users u ON u.id = lb.user_id
 JOIN scores s ON s.submission_id = lb.submission_id
 WHERE lb.lab_id = $1 AND lb.problem_id = $2 AND s.metric_id = $3
-ORDER BY s.value DESC, lb.updated_at DESC;
+ORDER BY s.value DESC, lb.updated_at ASC;
+
+-- name: GetLeaderboardMetricValue :one
+-- The value of one metric on a user's current leaderboard entry.
+SELECT s.value
+FROM leaderboard lb
+JOIN scores s ON s.submission_id = lb.submission_id
+WHERE lb.user_id = $1 AND lb.lab_id = $2 AND lb.problem_id = $3 AND s.metric_id = $4;
 
 -- name: ListScoresByProblem :many
 SELECT

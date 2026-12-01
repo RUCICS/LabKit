@@ -172,6 +172,12 @@ func TestParseLabRejects(t *testing.T) {
 		{"material listed twice", func(s string) string {
 			return strings.Replace(s, `materials = ["p1.zip", "perflab.zip"]`, `materials = ["p1.zip", "p1.zip"]`, 1)
 		}, `problem "p1": materials: "p1.zip" is listed twice`},
+		{"unknown metric kind", func(s string) string {
+			return strings.Replace(s, `unit = "x"`, "unit = \"x\"\nkind = \"bool\"", 1)
+		}, `problem "p1": metric[0].kind must be empty or pass`},
+		{"ascending pass metric", func(s string) string {
+			return strings.Replace(s, "sort = \"desc\"\nunit = \"x\"", "sort = \"asc\"\nunit = \"x\"\nkind = \"pass\"", 1)
+		}, `problem "p1": metric[0]: a pass metric ranks passed first; sort must be desc`},
 		{"lab schedule required", func(s string) string {
 			return strings.Replace(s, "close   = 2026-12-21T23:59:00+08:00\n", "", 1)
 		}, "schedule.close is required"},
@@ -346,5 +352,18 @@ func TestMaterialNamesListsEachFileOnce(t *testing.T) {
 	got := strings.Join(m.MaterialNames(), ",")
 	if got != "perflab.zip,p1.zip" {
 		t.Fatalf("MaterialNames() = %s, want perflab.zip,p1.zip", got)
+	}
+}
+
+func TestPassMetricDefaultsToRankingPassedFirst(t *testing.T) {
+	m, err := parsePerfLab(t, func(s string) string {
+		return strings.Replace(s, "sort = \"desc\"\nunit = \"x\"", "kind = \"pass\"", 1)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	metric := m.Problem("p1").Metrics[0]
+	if metric.Kind != MetricKindPass || metric.Sort != MetricSortDesc {
+		t.Fatalf("metric = %+v, want kind pass with sort desc", metric)
 	}
 }

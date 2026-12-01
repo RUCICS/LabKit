@@ -16,6 +16,8 @@ export interface LeaderboardMetric {
   id: string;
   name: string;
   sort: LeaderboardMetricSort;
+  /** "pass": a 0/1 mark; the board orders those who passed by when. */
+  kind?: 'pass';
   selected?: boolean;
 }
 

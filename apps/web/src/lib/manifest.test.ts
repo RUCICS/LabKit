@@ -53,6 +53,18 @@ describe('manifestFromToml', () => {
     expect(body.problems[1].materials).toBeUndefined();
   });
 
+  it('keeps a pass metric and defaults it to ranking passed first', () => {
+    const manifest = makeManifest();
+    manifest.problems[0].metrics = [{ id: 'passed', name: '通过', sort: 'desc', unit: '', kind: 'pass' }];
+    manifest.problems[0].board.rank_by = 'passed';
+    const toml = manifestToToml(manifest);
+    expect(toml).toContain('kind = "pass"');
+    expect(manifestFromToml(toml)).toEqual(manifest);
+    const handWritten = toml.replace('sort = "desc"\nkind = "pass"', 'kind = "pass"');
+    expect(manifestFromToml(handWritten).problems[0].metrics[0]).toEqual({ id: 'passed', name: '通过', sort: 'desc', unit: '', kind: 'pass' });
+    expect(() => manifestFromToml(toml.replace('kind = "pass"', 'kind = "bool"'))).toThrow('kind');
+  });
+
   it('reads a hand-written file, defaulting what it leaves out', () => {
     const manifest = manifestFromToml(`
 [lab]

@@ -27,6 +27,7 @@ const props = defineProps<{
 }>();
 
 const me = computed(() => props.rows.find((row) => row.current_user) ?? null);
+const isPass = computed(() => props.metric?.kind === 'pass');
 const ranked = computed(() => props.rows.filter((row) => row.rank > 0).length);
 const myScore = computed(() =>
   me.value && props.metric ? me.value.scores.find((score) => score.metric_id === props.metric!.id)?.value : undefined
@@ -60,15 +61,22 @@ const bonus = computed(() => props.quota?.bonus?.remaining ?? 0);
 
     <template v-else>
       <div>
-        <div class="panel__label">我的排名</div>
-        <div v-if="me && me.rank > 0" class="standing__rank num">
+        <div class="panel__label">{{ isPass ? '通过情况' : '我的排名' }}</div>
+        <template v-if="isPass">
+          <div v-if="me && myScore === 1" class="standing__rank" data-testid="standing-passed">
+            已通过<small v-if="me.rank > 0">第 {{ me.rank }} 个通过</small>
+          </div>
+          <div v-else-if="me" class="standing__none">未通过</div>
+          <div v-else class="standing__none">还没有提交</div>
+        </template>
+        <div v-else-if="me && me.rank > 0" class="standing__rank num">
           #<AnimatedNumber :value="me.rank" :from="ranked" :duration="700" /><small>/ {{ ranked }}</small>
         </div>
         <div v-else-if="me" class="standing__none">当前指标不是你的赛道</div>
         <div v-else class="standing__none">还没有上榜</div>
       </div>
 
-      <div v-if="me && metric" class="standing__rows">
+      <div v-if="me && metric && !isPass" class="standing__rows">
         <div class="kv">
           <span>我的 {{ metric.name }}</span>
           <span>{{ formatScore(myScore, decimals) }}{{ unit }}</span>

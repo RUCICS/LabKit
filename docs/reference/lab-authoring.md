@@ -104,11 +104,22 @@ open = 2026-12-09T00:00:00+08:00
 
 每个指标都要声明 `id`、`sort`（`asc` 越小越好 / `desc` 越大越好），可选 `name`、`unit`。`id` 必须和 evaluator 输出 JSON 里的 `scores` key 严格一致。
 
+`kind = "pass"` 把指标声明为“是否通过”：evaluator 只能输出 0 或 1，`sort` 可以不写（只能是 `desc`）。网页上显示为“已通过 / 未通过”。用它排名时，只有通过的人有名次，按首次通过的时间先后排列。
+
+```toml
+[[problem.metric]]
+id = "passed"
+name = "通过"
+kind = "pass"
+```
+
 ### 2.7 `[problem.board]`
 
 - `rank_by`：排行榜默认排序指标，缺省为第一个指标。
 - `pick`：是否允许学生选赛道（按某个指标参与排名）。
 - `rank_all`：开启赛道时，是否给所有人排名次。
+
+排行榜上每人保留**最好**的一次提交：新结果在 `rank_by` 指标上严格更好时才替换，成绩相同时保留先达到的那次，排名时也是先达到的在前。所以试一个更慢的版本不会掉名次；对 `kind = "pass"` 的指标，名次就是首次通过的先后。
 
 ### 2.8 `[problem.schedule]`
 
@@ -118,7 +129,7 @@ open = 2026-12-09T00:00:00+08:00
 
 - 可以新增题目。
 - 已有提交的题目不能删除；没有提交的可以删。
-- 已有题目的结构不能改：`submit.files`、`submit.max_size`、指标的 `id` 和 `sort`、`board.rank_by`。名称、说明、镜像、超时、次数、时间都可以改。
+- 已有题目的结构不能改：`submit.files`、`submit.max_size`、指标的 `id`、`sort` 和 `kind`、`board.rank_by`。名称、说明、镜像、超时、次数、时间都可以改。
 - 写错的键会被直接拒绝（例如把 `visible` 写进 `[problem.schedule]`），不会被悄悄忽略。
 
 ### 2.10 `materials`：给学生下载的文件

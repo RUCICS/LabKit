@@ -87,8 +87,12 @@ func ValidateScores(m *manifest.Problem, scores map[string]float64) error {
 	declared := make(map[string]struct{}, len(m.Metrics))
 	for _, metric := range m.Metrics {
 		declared[metric.ID] = struct{}{}
-		if _, ok := scores[metric.ID]; !ok {
+		value, ok := scores[metric.ID]
+		if !ok {
 			return fmt.Errorf("missing score for metric %q", metric.ID)
+		}
+		if metric.Kind == manifest.MetricKindPass && value != 0 && value != 1 {
+			return fmt.Errorf("pass metric %q must be 0 or 1, got %v", metric.ID, value)
 		}
 	}
 

@@ -12,6 +12,8 @@ export interface ManifestMetric {
   name: string;
   sort: LeaderboardMetricSort;
   unit: string;
+  /** "pass": a 0/1 mark ranked by who passed first; the API omits it otherwise. */
+  kind?: 'pass';
 }
 
 export interface ManifestProblem {
@@ -169,6 +171,7 @@ export function manifestToToml(manifest: LabManifest): string {
       line('name', tomlString(metric.name));
       line('sort', tomlString(metric.sort));
       if (metric.unit) line('unit', tomlString(metric.unit));
+      if (metric.kind) line('kind', tomlString(metric.kind));
     }
 
     out.push('', '[problem.board]');
@@ -254,8 +257,13 @@ function readProblem(raw: unknown, at: string): ManifestProblem {
     metrics: list(problem.metric ?? [], `${at}.metric`).map((rawMetric, index) => {
       const metricAt = `${at}.metric[${index}]`;
       const metric = table(rawMetric, metricAt);
-      known(metric, metricAt, ['id', 'name', 'sort', 'unit']);
-      const sort = str(metric.sort, `${metricAt}.sort`);
+      known(metric, metricAt, ['id', 'name', 'sort', 'unit', 'kind']);
+      const kind = str(metric.kind, `${metricAt}.kind`);
+      if (kind !== '' && kind !== 'pass') {
+        throw new Error(`${metricAt}.kind 只能不写或写 "pass"`);
+      }
+      // A pass mark ranks passed first; the server fills in the same default.
+      const sort = str(metric.sort, `${metricAt}.sort`) || (kind === 'pass' ? 'desc' : '');
       if (sort !== 'asc' && sort !== 'desc') {
         throw new Error(`${metricAt}.sort 只能是 "asc" 或 "desc"`);
       }
@@ -263,7 +271,8 @@ function readProblem(raw: unknown, at: string): ManifestProblem {
         id: str(metric.id, `${metricAt}.id`),
         name: str(metric.name, `${metricAt}.name`),
         sort,
-        unit: str(metric.unit, `${metricAt}.unit`)
+        unit: str(metric.unit, `${metricAt}.unit`),
+        ...(kind === 'pass' ? { kind } : {})
       };
     }),
     board: {

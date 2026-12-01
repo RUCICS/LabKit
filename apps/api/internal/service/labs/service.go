@@ -424,7 +424,8 @@ func structureChange(current, next *manifest.Problem) string {
 		return "metrics changed"
 	}
 	for i := range current.Metrics {
-		if current.Metrics[i].ID != next.Metrics[i].ID || current.Metrics[i].Sort != next.Metrics[i].Sort {
+		if current.Metrics[i].ID != next.Metrics[i].ID || current.Metrics[i].Sort != next.Metrics[i].Sort ||
+			current.Metrics[i].Kind != next.Metrics[i].Kind {
 			return "metrics changed"
 		}
 	}

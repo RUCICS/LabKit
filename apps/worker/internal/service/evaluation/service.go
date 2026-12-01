@@ -31,6 +31,7 @@ type Tx interface {
 	UpdateSubmissionQuotaState(context.Context, sqlc.UpdateSubmissionQuotaStateParams) error
 	RefundBonusSubmission(context.Context, uuid.UUID) (int64, error)
 	CreateScore(context.Context, sqlc.CreateScoreParams) error
+	GetLeaderboardMetricValue(context.Context, sqlc.GetLeaderboardMetricValueParams) (float32, error)
 	UpsertLeaderboardEntry(context.Context, sqlc.UpsertLeaderboardEntryParams) (sqlc.Leaderboard, error)
 	Commit(context.Context) error
 	Rollback(context.Context) error
@@ -140,7 +141,7 @@ func (s *Service) Persist(ctx context.Context, in PersistInput) (err error) {
 		if err := persistScores(ctx, tx, in.Submission.ID, in.Result.Scores); err != nil {
 			return err
 		}
-		if err := refreshLeaderboard(ctx, tx, in.Submission); err != nil {
+		if err := refreshLeaderboard(ctx, tx, in.Submission, in.Manifest, in.Result.Scores); err != nil {
 			return err
 		}
 	}

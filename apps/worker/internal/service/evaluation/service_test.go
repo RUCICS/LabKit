@@ -11,6 +11,7 @@ import (
 	"labkit.local/packages/go/manifest"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -436,34 +437,90 @@ func TestPersistInvalidEvaluatorOutputReturnsEvaluatorErrorWithoutTransaction(t 
 	}
 }
 
-func TestPersistLatestScoredSubmissionReplacesLeaderboardPointer(t *testing.T) {
+// persistScored records a scored result for submission with the given
+// throughput (the test manifest ranks by it, higher first).
+func persistScored(t *testing.T, svc *Service, problem *manifest.Problem, submission sqlc.Submissions, throughput float64) {
+	t.Helper()
+	if err := svc.Persist(context.Background(), PersistInput{
+		Manifest:   problem,
+		Submission: submission,
+		Result: evaluator.Result{
+			Verdict: evaluator.VerdictScored,
+			Scores:  map[string]float64{"throughput": throughput, "latency": 1.45},
+		},
+		FinishedAt: time.Date(2026, 3, 31, 13, 0, 0, 0, time.UTC),
+	}); err != nil {
+		t.Fatalf("Persist() error = %v", err)
+	}
+}
+
+func TestPersistKeepsEachUsersBestSubmissionOnTheBoard(t *testing.T) {
 	repo := newFakeRepository()
 	svc := newTestService(repo)
-	manifest := testManifest(t)
+	problem := testManifest(t)
+	key := leaderboardKey{userID: 7, labID: "sorting", problemID: "merge-sort"}
 
 	first := seededSubmission("44444444-4444-7444-8444-444444444444", 7, "sorting", "merge-sort")
-	second := seededSubmission("55555555-5555-7555-8555-555555555555", 7, "sorting", "merge-sort")
+	worse := seededSubmission("55555555-5555-7555-8555-555555555555", 7, "sorting", "merge-sort")
+	tie := seededSubmission("66666666-6666-7666-8666-666666666666", 7, "sorting", "merge-sort")
+	improved := seededSubmission("77777777-7777-7777-8777-777777777777", 7, "sorting", "merge-sort")
 
-	for _, submission := range []sqlc.Submissions{first, second} {
+	persistScored(t, svc, problem, first, 1.82)
+	persistScored(t, svc, problem, worse, 1.20)
+	if got := repo.leaderboard[key].SubmissionID; got != first.ID {
+		t.Fatalf("a worse result replaced the entry: board points at %v, want %v", got, first.ID)
+	}
+	persistScored(t, svc, problem, tie, 1.82)
+	if got := repo.leaderboard[key].SubmissionID; got != first.ID {
+		t.Fatalf("a tie replaced the entry: board points at %v, want the earlier %v", got, first.ID)
+	}
+	persistScored(t, svc, problem, improved, 2.50)
+	if got := repo.leaderboard[key].SubmissionID; got != improved.ID {
+		t.Fatalf("a better result did not replace the entry: board points at %v, want %v", got, improved.ID)
+	}
+}
+
+func TestPersistKeepsTheFirstPassOnAPassBoard(t *testing.T) {
+	repo := newFakeRepository()
+	svc := newTestService(repo)
+	problem := testManifest(t)
+	problem.Metrics = []manifest.MetricSection{
+		{ID: "passed", Sort: manifest.MetricSortDesc, Kind: manifest.MetricKindPass},
+		{ID: "speedup", Sort: manifest.MetricSortDesc},
+	}
+	problem.Board = manifest.BoardSection{RankBy: "passed"}
+	key := leaderboardKey{userID: 7, labID: "sorting", problemID: "merge-sort"}
+	persist := func(submission sqlc.Submissions, passed, speedup float64) {
+		t.Helper()
 		if err := svc.Persist(context.Background(), PersistInput{
-			Manifest:   manifest,
+			Manifest:   problem,
 			Submission: submission,
 			Result: evaluator.Result{
 				Verdict: evaluator.VerdictScored,
-				Scores: map[string]float64{
-					"throughput": 1.82,
-					"latency":    1.45,
-				},
+				Scores:  map[string]float64{"passed": passed, "speedup": speedup},
 			},
-			FinishedAt: time.Date(2026, 3, 31, 13, 0, 0, 0, time.UTC),
 		}); err != nil {
 			t.Fatalf("Persist() error = %v", err)
 		}
 	}
 
-	lb := repo.leaderboard[leaderboardKey{userID: 7, labID: "sorting", problemID: "merge-sort"}]
-	if lb.SubmissionID != second.ID {
-		t.Fatalf("leaderboard submission id = %v, want latest %v", lb.SubmissionID, second.ID)
+	slow := seededSubmission("44444444-4444-7444-8444-444444444444", 7, "sorting", "merge-sort")
+	pass := seededSubmission("55555555-5555-7555-8555-555555555555", 7, "sorting", "merge-sort")
+	faster := seededSubmission("66666666-6666-7666-8666-666666666666", 7, "sorting", "merge-sort")
+	persist(slow, 0, 1.2)
+	persist(pass, 1, 3.0)
+	persist(faster, 1, 9.0)
+	if got := repo.leaderboard[key].SubmissionID; got != pass.ID {
+		t.Fatalf("board points at %v, want the first passing submission %v", got, pass.ID)
+	}
+
+	err := svc.Persist(context.Background(), PersistInput{
+		Manifest:   problem,
+		Submission: seededSubmission("77777777-7777-7777-8777-777777777777", 7, "sorting", "merge-sort"),
+		Result:     evaluator.Result{Verdict: evaluator.VerdictScored, Scores: map[string]float64{"passed": 0.5, "speedup": 1}},
+	})
+	if err == nil || labkit.ClassifyError(err) != labkit.ErrorClassEvaluator {
+		t.Fatalf("a pass metric of 0.5 must be an evaluator error, got %v", err)
 	}
 }
 
@@ -696,6 +753,20 @@ func (tx *fakeTx) CreateScore(_ context.Context, arg sqlc.CreateScoreParams) err
 	}
 	tx.stagedScores[arg.SubmissionID][arg.MetricID] = arg.Value
 	return nil
+}
+
+func (tx *fakeTx) GetLeaderboardMetricValue(_ context.Context, arg sqlc.GetLeaderboardMetricValueParams) (float32, error) {
+	entry, ok := tx.repo.leaderboard[leaderboardKey{userID: arg.UserID, labID: arg.LabID, problemID: arg.ProblemID}]
+	if !ok {
+		return 0, pgx.ErrNoRows
+	}
+	if value, ok := tx.repo.scores[entry.SubmissionID][arg.MetricID]; ok {
+		return value, nil
+	}
+	if value, ok := tx.stagedScores[entry.SubmissionID][arg.MetricID]; ok {
+		return value, nil
+	}
+	return 0, pgx.ErrNoRows
 }
 
 func (tx *fakeTx) UpsertLeaderboardEntry(_ context.Context, arg sqlc.UpsertLeaderboardEntryParams) (sqlc.Leaderboard, error) {
