@@ -176,6 +176,49 @@ func TestRenderBoardShowsRankBadgesAndBgFill(t *testing.T) {
 	}
 }
 
+func TestRenderBoardShowsPassMetricAsWords(t *testing.T) {
+	var buf bytes.Buffer
+	problem := problemView{ID: "w1", Metrics: []manifest.MetricSection{
+		{ID: "passed", Name: "通过", Sort: "desc", Kind: manifest.MetricKindPass},
+		{ID: "speedup", Name: "加速比", Sort: "desc", Unit: "x"},
+	}}
+	board := boardResponse{
+		SelectedMetric: "passed",
+		Metrics:        []boardMetricResponse{{ID: "passed", Name: "通过"}, {ID: "speedup", Name: "加速比"}},
+		Rows: []boardRowResponse{
+			{Rank: 1, Nickname: "alice", Scores: []boardScoreResponse{{MetricID: "passed", Value: 1}}, UpdatedAt: time.Now()},
+			{Rank: 0, Nickname: "bob", Scores: []boardScoreResponse{{MetricID: "passed", Value: 0}}, UpdatedAt: time.Now()},
+		},
+	}
+	if err := renderBoard(&buf, "labkit", "PerfLab / w1", problem, board); err != nil {
+		t.Fatalf("error = %v", err)
+	}
+	plain := stripANSIForTest(buf.String())
+	for _, want := range []string{"alice", "passed", "bob", "not yet"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("renderBoard() plain = %q, missing %q", plain, want)
+		}
+	}
+}
+
+func TestFormatMetricValue(t *testing.T) {
+	pass := manifest.MetricSection{ID: "passed", Kind: manifest.MetricKindPass}
+	speedup := manifest.MetricSection{ID: "speedup", Unit: "x"}
+	for _, tc := range []struct {
+		metric manifest.MetricSection
+		value  float64
+		want   string
+	}{
+		{pass, 1, "passed"},
+		{pass, 0, "not yet"},
+		{speedup, 3.5, "3.5x"},
+	} {
+		if got := formatMetricValue(tc.metric, tc.value); got != tc.want {
+			t.Fatalf("formatMetricValue(%+v, %v) = %q, want %q", tc.metric, tc.value, got, tc.want)
+		}
+	}
+}
+
 func TestRenderBoardHighlightsCurrentUserRow(t *testing.T) {
 	var buf bytes.Buffer
 	problem := problemView{ID: "sort"}

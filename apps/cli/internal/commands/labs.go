@@ -162,7 +162,7 @@ func renderLabOverview(out io.Writer, binaryName string, lab labView) error {
 				rank = fmt.Sprintf("—/%d", standing.Ranked)
 			}
 			if standing.Score != nil {
-				score = formatScore(standing.Score.Value, metricUnit(problem, standing.Score.MetricID))
+				score = formatMetricValue(problemMetric(problem, standing.Score.MetricID), float64(standing.Score.Value))
 			}
 			if standing.Quota != nil {
 				today = fmt.Sprintf("%d/%d left", standing.Quota.Left, standing.Quota.Daily)
@@ -193,13 +193,4 @@ func renderLabOverview(out io.Writer, binaryName string, lab labView) error {
 
 func overviewProblemName(index int, problem problemView) string {
 	return strings.TrimSpace(fmt.Sprintf("P%d %s", index+1, problem.Name))
-}
-
-func metricUnit(problem problemView, metricID string) string {
-	for _, metric := range problem.Metrics {
-		if metric.ID == metricID {
-			return metric.Unit
-		}
-	}
-	return ""
 }

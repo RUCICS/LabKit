@@ -1165,10 +1165,7 @@ func renderBoard(out io.Writer, binaryName, title string, problem problemView, b
 		return err
 	}
 
-	unitByID := make(map[string]string, len(problem.Metrics))
-	for _, metric := range problem.Metrics {
-		unitByID[metric.ID] = metric.Unit
-	}
+	selected := problemMetric(problem, board.SelectedMetric)
 	trackBased := false
 	for _, row := range board.Rows {
 		if strings.TrimSpace(row.Track) != "" {
@@ -1197,7 +1194,7 @@ func renderBoard(out io.Writer, binaryName, title string, problem problemView, b
 				scoreVal = s.Value
 			}
 		}
-		scoreStr := formatScore(scoreVal, unitByID[board.SelectedMetric])
+		scoreStr := formatMetricValue(selected, float64(scoreVal))
 		updatedStr := ui.RelativeTime(row.UpdatedAt, now)
 
 		displayName := row.Nickname
@@ -1388,11 +1385,27 @@ func renderBoardRankBadge(theme ui.Theme, rank int) string {
 	}
 }
 
-func formatScore(value float32, unit string) string {
-	if unit == "" {
-		return fmt.Sprintf("%g", value)
+// formatMetricValue renders a score the way its metric reads: a pass
+// metric's 0/1 as words, anything else as the number and its unit.
+func formatMetricValue(metric manifest.MetricSection, value float64) string {
+	if metric.Kind == manifest.MetricKindPass {
+		if value == 1 {
+			return "passed"
+		}
+		return "not yet"
 	}
-	return fmt.Sprintf("%g%s", value, unit)
+	return formatScoreValue(value, metric.Unit)
+}
+
+// problemMetric returns the problem's metric with this id, or a bare
+// metric carrying only the id when the manifest does not declare it.
+func problemMetric(problem problemView, metricID string) manifest.MetricSection {
+	for _, metric := range problem.Metrics {
+		if metric.ID == metricID {
+			return metric
+		}
+	}
+	return manifest.MetricSection{ID: metricID}
 }
 
 func displayCommandName(name string) string {
@@ -1707,7 +1720,7 @@ func orderedSubmissionScores(metrics []manifest.MetricSection, scores []submissi
 		ordered = append(ordered, renderedSubmissionScore{
 			SummaryKey:   metric.ID,
 			DisplayLabel: label,
-			Value:        formatScoreValue(score.Value, metric.Unit),
+			Value:        formatMetricValue(metric, score.Value),
 		})
 		seen[metric.ID] = struct{}{}
 	}
