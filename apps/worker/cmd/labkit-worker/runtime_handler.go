@@ -103,6 +103,16 @@ func (h *runtimeHandler) Handle(ctx context.Context, job *sqlc.EvaluationJobs) e
 		return err
 	}
 
+	// A job claimed more often than it may run was interrupted each time
+	// (the worker stopped mid-job and reclaimed it on restart). Running it
+	// again would likely stop the worker again, so it ends here.
+	if job.Attempts > jobs.MaxAttempts {
+		return h.finish(ctx, job, parsed, submission, "", startedAt, evaluator.Result{
+			Verdict: evaluator.VerdictError,
+			Message: fmt.Sprintf("evaluation interrupted %d times", job.Attempts-1),
+		})
+	}
+
 	imageDigest, _ := h.resolveImageDigest(ctx, parsed.Eval.Image)
 	progress := startProgressReporter(ctx, h.queue, job.ID, h.workerID, h.progressInterval())
 	result, err := h.evaluate(ctx, job, submission, parsed, progress.report)
@@ -127,14 +137,29 @@ func (h *runtimeHandler) Handle(ctx context.Context, job *sqlc.EvaluationJobs) e
 		return h.queue.Retry(ctx, job.ID, h.workerID, h.timestamp().Add(retryDelay), result.Message)
 	}
 
-	if err := h.persister.Persist(ctx, evaluation.PersistInput{
+	return h.finish(ctx, job, parsed, submission, imageDigest, startedAt, result)
+}
+
+// finish records the result and closes the job. A result that fails
+// validation against the manifest is the evaluator's fault: it is recorded
+// as an error rather than stopping the worker, which would only meet the
+// same job again after the restart.
+func (h *runtimeHandler) finish(ctx context.Context, job *sqlc.EvaluationJobs, parsed *manifest.Problem, submission sqlc.Submissions, imageDigest string, startedAt time.Time, result evaluator.Result) error {
+	input := evaluation.PersistInput{
 		Manifest:    parsed,
 		Submission:  submission,
 		Result:      result,
 		ImageDigest: imageDigest,
 		StartedAt:   startedAt,
 		FinishedAt:  h.timestamp(),
-	}); err != nil {
+	}
+	err := h.persister.Persist(ctx, input)
+	if err != nil && result.Verdict != evaluator.VerdictError && labkit.ClassifyError(err) == labkit.ErrorClassEvaluator {
+		result = evaluator.Result{Verdict: evaluator.VerdictError, Message: err.Error()}
+		input.Result = result
+		err = h.persister.Persist(ctx, input)
+	}
+	if err != nil {
 		return err
 	}
 

@@ -54,12 +54,12 @@ WHERE id = $1
 
 -- name: ReclaimWorkerEvaluationJobs :many
 -- Requeue the jobs a worker held when it stopped: those claimed under its
--- id or one of its slots' ids ("<id>/<n>"). The interruption was not the
--- job's doing, so the claim does not count as an attempt.
+-- id or one of its slots' ids ("<id>/<n>"). The claim still counts as an
+-- attempt, so a job that stops the worker every time it runs ends after
+-- the attempts run out instead of stopping it forever.
 WITH reclaimed AS (
     UPDATE evaluation_jobs
     SET status = 'queued',
-        attempts = attempts - 1,
         worker_id = NULL,
         started_at = NULL,
         progress = NULL,

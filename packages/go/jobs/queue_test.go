@@ -559,7 +559,7 @@ func freePort() (int, error) {
 	return addr.Port, nil
 }
 
-func TestQueueReclaimRequeuesOnlyThatWorkersJobsWithoutAnAttempt(t *testing.T) {
+func TestQueueReclaimRequeuesOnlyThatWorkersJobs(t *testing.T) {
 	tctx := context.Background()
 	pool := openTestPool(t, tctx)
 	resetTestDatabase(t, tctx, pool)
@@ -597,8 +597,8 @@ func TestQueueReclaimRequeuesOnlyThatWorkersJobsWithoutAnAttempt(t *testing.T) {
 	if err := pool.QueryRow(tctx, `SELECT status, attempts, worker_id FROM evaluation_jobs WHERE id = $1`, mine.ID).Scan(&status, &attempts, &workerID); err != nil {
 		t.Fatalf("read reclaimed job: %v", err)
 	}
-	if status != jobs.StatusQueued || attempts != 0 || workerID != nil {
-		t.Fatalf("reclaimed job = %s/%d/%v, want queued/0/nil", status, attempts, workerID)
+	if status != jobs.StatusQueued || attempts != 1 || workerID != nil {
+		t.Fatalf("reclaimed job = %s/%d/%v, want queued/1/nil", status, attempts, workerID)
 	}
 	var subStatus, otherStatus string
 	var startedSet bool

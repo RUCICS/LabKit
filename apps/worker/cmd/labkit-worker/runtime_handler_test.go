@@ -240,6 +240,65 @@ func TestRuntimeHandlerRetriesSystemErrorsButNotEvaluatorFaults(t *testing.T) {
 	}
 }
 
+func newAnswerHandler(t *testing.T, runner *fakeRuntimeRunner, persister *fakeRuntimePersister) (*runtimeHandler, *fakeRuntimeQueue, uuid.UUID) {
+	t.Helper()
+	submissionID := uuid.MustParse("33333333-3333-7333-8333-333333333333")
+	artifactRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(artifactRoot, "lab/1"), 0o755); err != nil {
+		t.Fatalf("mkdir artifact dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(artifactRoot, "lab/1/artifact.tar.gz"), mustArchive(t, map[string]string{"answer.txt": "42\n"}), 0o644); err != nil {
+		t.Fatalf("write artifact: %v", err)
+	}
+	queue := &fakeRuntimeQueue{}
+	return &runtimeHandler{
+		workerID: "worker-test/1",
+		queue:    queue,
+		queries: newFakeRuntimeQueries(t, sqlc.Submissions{
+			ID: submissionID, UserID: 1, LabID: "runtime-lab", ProblemID: "answer", ArtifactKey: "lab/1/artifact.tar.gz",
+		}),
+		persister:      persister,
+		artifactRoot:   artifactRoot,
+		now:            func() time.Time { return time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC) },
+		runner:         runner,
+		imageInspector: fakeImageInspector{},
+	}, queue, submissionID
+}
+
+func TestRuntimeHandlerEndsAJobInterruptedMoreOftenThanItMayRun(t *testing.T) {
+	runner := &fakeRuntimeRunner{}
+	persister := &fakeRuntimePersister{}
+	handler, queue, submissionID := newAnswerHandler(t, runner, persister)
+
+	if err := handler.Handle(context.Background(), &sqlc.EvaluationJobs{ID: uuid.New(), SubmissionID: submissionID, Attempts: jobs.MaxAttempts + 1}); err != nil {
+		t.Fatalf("Handle() error = %v", err)
+	}
+	if runner.req.Image != "" {
+		t.Fatal("the job ran again")
+	}
+	if queue.status != jobs.StatusError || persister.input.Result.Verdict != evaluator.VerdictError || !strings.Contains(persister.input.Result.Message, "interrupted") {
+		t.Fatalf("ack %q result %+v, want a final interruption error", queue.status, persister.input.Result)
+	}
+}
+
+func TestRuntimeHandlerRecordsAnInvalidResultAsAnError(t *testing.T) {
+	runner := &fakeRuntimeRunner{result: runtime.RunResult{Result: evaluator.Result{Verdict: evaluator.VerdictScored, Scores: map[string]float64{"bogus": 1}}}}
+	persister := &fakeRuntimePersister{reject: func(in evaluation.PersistInput) error {
+		if in.Result.Verdict == evaluator.VerdictScored {
+			return labkit.WrapEvaluatorError("invalid evaluator output", errors.New("unknown metric \"bogus\""))
+		}
+		return nil
+	}}
+	handler, queue, submissionID := newAnswerHandler(t, runner, persister)
+
+	if err := handler.Handle(context.Background(), &sqlc.EvaluationJobs{ID: uuid.New(), SubmissionID: submissionID, Attempts: 1}); err != nil {
+		t.Fatalf("Handle() error = %v, want the bad result recorded, not returned", err)
+	}
+	if persister.persistCalls != 2 || persister.input.Result.Verdict != evaluator.VerdictError || queue.status != jobs.StatusError {
+		t.Fatalf("persist calls %d, result %+v, ack %q", persister.persistCalls, persister.input.Result, queue.status)
+	}
+}
+
 func TestRuntimeHandlerFailsWhenSubmissionProblemIsNotInLab(t *testing.T) {
 	queue := &fakeRuntimeQueue{}
 	persister := &fakeRuntimePersister{}
@@ -442,8 +501,11 @@ func (q *fakeRuntimeQueue) Acknowledge(_ context.Context, _ uuid.UUID, _ string,
 }
 
 type fakeRuntimePersister struct {
-	input               evaluation.PersistInput
-	persisted           bool
+	input        evaluation.PersistInput
+	persisted    bool
+	persistCalls int
+	// reject, when set, fails a Persist whose verdict it returns an error for.
+	reject              func(evaluation.PersistInput) error
 	queuedSubmissionID  uuid.UUID
 	markRunningCalls    int
 	runningSubmissionID uuid.UUID
@@ -458,6 +520,12 @@ func (p *fakeRuntimePersister) MarkRunning(_ context.Context, submissionID uuid.
 }
 
 func (p *fakeRuntimePersister) Persist(_ context.Context, input evaluation.PersistInput) error {
+	p.persistCalls++
+	if p.reject != nil {
+		if err := p.reject(input); err != nil {
+			return err
+		}
+	}
 	p.input = input
 	p.persisted = true
 	return nil
