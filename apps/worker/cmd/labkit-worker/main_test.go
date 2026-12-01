@@ -126,6 +126,7 @@ func TestRunDelegatesToRealWorkerByDefault(t *testing.T) {
 	t.Setenv("LABKIT_WORKER_MEMORY_LIMIT", "768m")
 	t.Setenv("LABKIT_WORKER_CPU_LIMIT", "1.5")
 	t.Setenv("LABKIT_WORKER_CPUSET", "1,3,5,7")
+	t.Setenv("LABKIT_WORKER_SECURITY_OPTS", "seccomp=unconfined, no-new-privileges ,")
 
 	previousRunRealWorker := runRealWorker
 	t.Cleanup(func() {
@@ -152,6 +153,9 @@ func TestRunDelegatesToRealWorkerByDefault(t *testing.T) {
 		}
 		if opts.cpuSet != "1,3,5,7" {
 			t.Fatalf("cpuSet = %q", opts.cpuSet)
+		}
+		if len(opts.securityOpts) != 2 || opts.securityOpts[0] != "seccomp=unconfined" || opts.securityOpts[1] != "no-new-privileges" {
+			t.Fatalf("securityOpts = %q", opts.securityOpts)
 		}
 		return nil
 	}

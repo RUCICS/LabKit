@@ -60,6 +60,7 @@ type realWorkerOptions struct {
 	memoryLimit   string
 	cpuLimit      string
 	cpuSet        string
+	securityOpts  []string
 }
 
 var newLoop = func(cfg loopConfig) loopRunner {
@@ -114,6 +115,7 @@ func run(ctx context.Context, workerID string) error {
 		memoryLimit:   strings.TrimSpace(os.Getenv("LABKIT_WORKER_MEMORY_LIMIT")),
 		cpuLimit:      strings.TrimSpace(os.Getenv("LABKIT_WORKER_CPU_LIMIT")),
 		cpuSet:        strings.TrimSpace(os.Getenv("LABKIT_WORKER_CPUSET")),
+		securityOpts:  splitList(os.Getenv("LABKIT_WORKER_SECURITY_OPTS")),
 	})
 }
 
@@ -200,9 +202,10 @@ func defaultRunRealWorker(ctx context.Context, opts realWorkerOptions) error {
 		artifactRoot: artifactRoot,
 		now:          time.Now,
 		runner: runtime.DockerRunner{
-			Memory: opts.memoryLimit,
-			CPUs:   opts.cpuLimit,
-			CPUSet: opts.cpuSet,
+			Memory:       opts.memoryLimit,
+			CPUs:         opts.cpuLimit,
+			CPUSet:       opts.cpuSet,
+			SecurityOpts: opts.securityOpts,
 			Workspaces: runtime.TempDirManager{
 				Root: opts.workspaceRoot,
 			},
@@ -282,4 +285,15 @@ type bootstrapHandler struct{}
 
 func (bootstrapHandler) Handle(context.Context, *sqlc.EvaluationJobs) error {
 	return nil
+}
+
+// splitList parses a comma-separated environment value, dropping blanks.
+func splitList(raw string) []string {
+	var items []string
+	for _, item := range strings.Split(raw, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			items = append(items, item)
+		}
+	}
+	return items
 }

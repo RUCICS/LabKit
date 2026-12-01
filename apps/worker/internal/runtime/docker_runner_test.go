@@ -64,7 +64,7 @@ func TestDockerRunnerFollowsDocumentedLifecycle(t *testing.T) {
 		assertCall(t, exec.calls[3], "docker", []string{"rm", "-f", "container-123"})
 }
 
-func TestDockerRunnerPinsContainerToCPUSetWhenConfigured(t *testing.T) {
+func TestDockerRunnerPinsCoresAndPassesSecurityOptsWhenConfigured(t *testing.T) {
 	t.Parallel()
 
 	submissionDir := t.TempDir()
@@ -81,8 +81,9 @@ func TestDockerRunnerPinsContainerToCPUSetWhenConfigured(t *testing.T) {
 		exec:       exec,
 		Memory:     "1g",
 		CPUs:       "4",
-		CPUSet:     "1,3,5,7",
-		Workspaces: TempDirManager{Root: t.TempDir()},
+		CPUSet:       "1,3,5,7",
+		SecurityOpts: []string{"seccomp=unconfined"},
+		Workspaces:   TempDirManager{Root: t.TempDir()},
 	}
 
 	if _, err := runner.Evaluate(context.Background(), RunRequest{
@@ -100,6 +101,7 @@ func TestDockerRunnerPinsContainerToCPUSetWhenConfigured(t *testing.T) {
 		"--memory", "1g",
 		"--cpus", "4",
 		"--cpuset-cpus", "1,3,5,7",
+		"--security-opt", "seccomp=unconfined",
 		"labkit-perf:latest",
 	})
 }

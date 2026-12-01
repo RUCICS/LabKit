@@ -55,8 +55,12 @@ type DockerRunner struct {
 	// Empty leaves scheduling to the host. Benchmark labs need it: a CPU
 	// quota alone lets the timed process migrate between cores and throttles
 	// multi-threaded submissions mid-measurement.
-	CPUSet     string
-	Workspaces TempDirManager
+	CPUSet string
+	// SecurityOpts are passed as docker --security-opt, e.g.
+	// "seccomp=unconfined" for an evaluator image that installs its own,
+	// stricter seccomp filter on the processes running student code.
+	SecurityOpts []string
+	Workspaces   TempDirManager
 }
 
 func (r DockerRunner) Evaluate(ctx context.Context, req RunRequest) (RunResult, error) {
@@ -88,7 +92,7 @@ func (r DockerRunner) Evaluate(ctx context.Context, req RunRequest) (RunResult, 
 		_ = cleanup()
 	}()
 
-	containerID, err := createContainer(ctx, execRunner, req.Image, r.Memory, r.CPUs, r.CPUSet)
+	containerID, err := createContainer(ctx, execRunner, req.Image, r.Memory, r.CPUs, r.CPUSet, r.SecurityOpts)
 	if err != nil {
 		return RunResult{}, labkit.WrapSystemError("create evaluator container", err)
 	}
@@ -129,9 +133,9 @@ func (r DockerRunner) workspaces() TempDirManager {
 	return r.Workspaces
 }
 
-func createContainer(ctx context.Context, execRunner commandExecutor, image, memory, cpus, cpuset string) (string, error) {
+func createContainer(ctx context.Context, execRunner commandExecutor, image, memory, cpus, cpuset string, securityOpts []string) (string, error) {
 	var stdout bytes.Buffer
-	if err := execRunner.Run(ctx, &stdout, io.Discard, "docker", createArgs(image, memory, cpus, cpuset)...); err != nil {
+	if err := execRunner.Run(ctx, &stdout, io.Discard, "docker", createArgs(image, memory, cpus, cpuset, securityOpts)...); err != nil {
 		return "", err
 	}
 
@@ -160,7 +164,7 @@ func removeContainer(execRunner commandExecutor, containerID string) {
 	_ = execRunner.Run(cleanupCtx, io.Discard, io.Discard, "docker", "rm", "-f", containerID)
 }
 
-func createArgs(image, memory, cpus, cpuset string) []string {
+func createArgs(image, memory, cpus, cpuset string, securityOpts []string) []string {
 	args := []string{
 		"create",
 		"--network=none",
@@ -169,6 +173,9 @@ func createArgs(image, memory, cpus, cpuset string) []string {
 	}
 	if cpuset != "" {
 		args = append(args, "--cpuset-cpus", cpuset)
+	}
+	for _, opt := range securityOpts {
+		args = append(args, "--security-opt", opt)
 	}
 	return append(args, image)
 }
