@@ -228,3 +228,54 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// endingExecutor plays an evaluator that asks for the section and exits
+// without waiting for the grant.
+type endingExecutor struct{ sectionExecutor }
+
+func (e *endingExecutor) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, name string, args ...string) error {
+	if args[0] != "start" {
+		return e.sectionExecutor.Run(ctx, stdin, stdout, stderr, name, args...)
+	}
+	e.mu.Lock()
+	token := e.token
+	e.mu.Unlock()
+	fmt.Fprintf(stderr, "@labkit %s {\"type\":\"acquire\"}\n", token)
+	_, err := io.WriteString(stdout, "{\"verdict\":\"build_failed\"}\n")
+	return err
+}
+
+func TestAnEvaluationThatEndsWhileWaitingNeverKeepsTheSection(t *testing.T) {
+	t.Parallel()
+
+	for i := 0; i < 50; i++ {
+		submissionDir := t.TempDir()
+		writeSubmissionFile(t, submissionDir, "kernel.c", "int x;")
+		section := &Exclusive{CPUs: "1,3,5,7"}
+		// Another evaluation holds the section and releases it at about
+		// the moment this one ends, so the grant races the ending.
+		if err := section.Acquire(context.Background(), time.Now()); err != nil {
+			t.Fatalf("Acquire() error = %v", err)
+		}
+		go func() {
+			time.Sleep(time.Duration(i%5) * time.Millisecond)
+			section.Release()
+		}()
+		runner := DockerRunner{
+			exec: &endingExecutor{}, WorkerID: "worker-1", CPUSet: "0,2",
+			Exclusive: section, Workspaces: TempDirManager{Root: t.TempDir()},
+		}
+		if _, err := runner.Evaluate(context.Background(), RunRequest{
+			Image: "labkit-perf:latest", SubmissionDir: submissionDir, Timeout: 5 * time.Second,
+			Manifest: manifestWithFiles("kernel.c"), Order: time.Now(),
+		}); err != nil {
+			t.Fatalf("Evaluate() error = %v", err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		err := section.Acquire(ctx, time.Now())
+		cancel()
+		if err != nil {
+			t.Fatalf("round %d: section still held after the evaluation ended: %v", i, err)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"io"
 	"strconv"
 	"sync"
@@ -67,8 +68,9 @@ type exclusiveHold struct {
 	abort       context.CancelCauseFunc
 	budget      *budget
 
-	mu      sync.Mutex
-	holding bool
+	acquiring sync.WaitGroup
+	mu        sync.Mutex
+	holding   bool
 }
 
 // cpuPlacement is where a container runs: docker's --cpuset-cpus,
@@ -96,7 +98,9 @@ func (p cpuPlacement) updateArgs(containerID string) []string {
 // acquire waits for the section on a goroutine and calls granted once the
 // container runs on it. On failure it aborts the evaluation instead.
 func (h *exclusiveHold) acquire(granted func()) {
+	h.acquiring.Add(1)
 	go func() {
+		defer h.acquiring.Done()
 		if h.section == nil {
 			granted()
 			return
@@ -145,12 +149,16 @@ func (h *exclusiveHold) release() {
 	h.section.Release()
 }
 
-// finish hands the section on if the evaluation still holds it. Call it
-// once the container has been removed.
+// finish ends the evaluation's claim on the section: it stops a pending
+// acquire, waits for it to settle, and hands the section on if the
+// evaluation holds it, including when the grant landed just as the
+// evaluation ended. Call it once the container has been removed.
 func (h *exclusiveHold) finish() {
 	if h.section == nil {
 		return
 	}
+	h.abort(errEvaluationFinished)
+	h.acquiring.Wait()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.holding {
@@ -158,3 +166,6 @@ func (h *exclusiveHold) finish() {
 		h.section.Release()
 	}
 }
+
+// errEvaluationFinished ends a pending acquire once the evaluation is over.
+var errEvaluationFinished = errors.New("evaluation finished")
