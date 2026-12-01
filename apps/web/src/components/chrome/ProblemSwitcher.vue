@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
-import { formatDate, labPath, problemLabel, problemPath, problemWindow, type Lab, type Problem } from '../../lib/labs';
+import { formatDate, labPath, problemPath, problemWindow, type Lab, type Problem } from '../../lib/labs';
 
 const props = defineProps<{
   lab: Lab;
@@ -68,7 +68,7 @@ onBeforeUnmount(() => {
       data-testid="problem-switcher"
       @click="open = !open"
     >
-      {{ problemLabel(lab, problemId) }}
+      {{ problemId }}
       <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6l4 4 4-4" /></svg>
     </button>
     <Transition name="menu">
@@ -82,7 +82,7 @@ onBeforeUnmount(() => {
           :aria-current="problem.id === problemId ? 'page' : undefined"
           role="menuitem"
         >
-          <span class="mono switcher__label">{{ problemLabel(lab, problem.id) }}</span>
+          <span class="mono switcher__label">{{ problem.id }}</span>
           <span class="switcher__name">{{ problem.name }}</span>
           <small>{{ statusLine(problem) }}</small>
         </RouterLink>

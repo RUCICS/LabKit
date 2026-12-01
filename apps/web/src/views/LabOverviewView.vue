@@ -6,7 +6,6 @@ import {
   formatDate,
   formatDateTime,
   labPath,
-  problemLabel,
   problemPath,
   problemWindow,
   type Lab,
@@ -28,7 +27,7 @@ const rows = computed(() =>
     const standing = props.lab.viewer?.problems.find((entry) => entry.problem_id === problem.id) ?? null;
     return {
       problem,
-      label: problemLabel(props.lab, problem.id),
+      label: problem.id,
       sub: subLine(problem),
       when: whenLine(problem),
       rank: rankCell(problem, standing),

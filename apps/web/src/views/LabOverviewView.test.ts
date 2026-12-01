@@ -78,7 +78,7 @@ describe('LabOverviewView', () => {
 
     const rows = problemRows();
     expect(rows.map((row) => row.getAttribute('href'))).toEqual(['/labs/perflab/p1', '/labs/perflab/p2', '/labs/perflab/p3']);
-    expect(rows[0].textContent).toContain('P1');
+    expect(rows[0].textContent).toContain('p1');
     expect(rows[0].textContent).toContain('Speedup · 提交 kernel.c');
     expect(rows[0].textContent).toContain('进行中');
     expect(rows[0].querySelector('[data-testid="overview-rank"]')?.textContent).toContain('#5 / 38');

@@ -65,13 +65,13 @@ describe('LabListView', () => {
 
     expect(fetchSpy).toHaveBeenCalledWith('/api/labs');
     const text = document.body.textContent ?? '';
-    expect(text).toContain('P1Edge Detection');
-    expect(text).toContain('P2Range Query');
+    expect(text).toContain('p1Edge Detection');
+    expect(text).toContain('p2Range Query');
     // A lab with one problem labels it by id.
     expect(text).toContain('graphShortest Paths');
     // The next deadline among open problems, and which problem it is.
     expect(text).toContain('最近截止 6月1日');
-    expect(text).toContain('P1 · 剩');
+    expect(text).toContain('p1 · 剩');
     expect(text).toContain('6月1日 已截止');
     // Open and closed labs are listed in separate groups, open first.
     expect(text).toContain('进行中 / 即将开放');

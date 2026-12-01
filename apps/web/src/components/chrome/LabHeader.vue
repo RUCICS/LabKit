@@ -10,7 +10,6 @@ import {
   formatDateTime,
   labPath,
   labSpan,
-  problemLabel,
   problemPath,
   problemWindow,
   type Lab
@@ -81,7 +80,7 @@ const tabs = computed(() => {
       <h1 class="lab-header__title">
         <template v-if="problemId === undefined">{{ labTitle }}</template>
         <template v-else-if="lab && problem">
-          <span class="lab-header__pid mono">{{ problemLabel(lab, problem.id) }}</span>{{ problem.name }}
+          <span class="lab-header__pid mono">{{ problem.id }}</span>{{ problem.name }}
         </template>
         <template v-else>{{ problemId }}</template>
       </h1>

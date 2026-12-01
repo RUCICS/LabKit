@@ -71,19 +71,6 @@ export function labSpan(lab: Lab): TimeWindow {
   };
 }
 
-/**
- * Short label of a problem: its position (P1, P2, ...) in a lab with several
- * problems, its id when it is the lab's only one. URLs and CLI commands
- * always use the id.
- */
-export function problemLabel(lab: Lab, problemId: string) {
-  const index = lab.problems.findIndex((problem) => problem.id === problemId);
-  if (index < 0) {
-    throw new Error(`problem ${problemId} is not in lab ${lab.id}`);
-  }
-  return lab.problems.length > 1 ? `P${index + 1}` : problemId;
-}
-
 export function labPath(labId: string) {
   return `/labs/${encodeURIComponent(labId)}`;
 }

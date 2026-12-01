@@ -61,7 +61,7 @@ describe('problem pages', () => {
   it('open on the description tab with the problem header', async () => {
     const view = await mountAt('/labs/perflab/p1');
 
-    expect(header().querySelector('h1')?.textContent).toContain('P1');
+    expect(header().querySelector('h1')?.textContent).toContain('p1');
     expect(header().querySelector('h1')?.textContent).toContain('Edge Detection');
     const tabs = Array.from(header().querySelectorAll('.tabs__item')).map((tab) => [tab.textContent?.trim(), tab.getAttribute('aria-current')]);
     expect(tabs).toEqual([
@@ -79,7 +79,7 @@ describe('problem pages', () => {
     const view = await mountAt('/labs/perflab/p1');
 
     const chip = document.querySelector('[data-testid="problem-switcher"]') as HTMLButtonElement;
-    expect(chip.textContent).toContain('P1');
+    expect(chip.textContent).toContain('p1');
     chip.click();
     await nextTick();
     const menu = document.querySelector('[data-testid="problem-switcher-menu"]')!;

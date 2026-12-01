@@ -6,7 +6,7 @@ import SubmitPanel from '../components/submit/SubmitPanel.vue';
 import type { QuotaSummary } from '../components/board/types';
 import { useLab } from '../composables/useLab';
 import { readAPIError } from '../lib/http';
-import { describeSchedule, labPath, problemAPI, problemLabel, problemPath, problemWindow } from '../lib/labs';
+import { describeSchedule, labPath, problemAPI, problemPath, problemWindow } from '../lib/labs';
 import { login } from '../lib/session';
 
 const props = defineProps<{
@@ -74,7 +74,7 @@ watch(() => [props.labId, props.problemId] as const, () => void loadQuota(), { i
       <h1 class="page-header__title">提交新版本</h1>
       <p class="page-header__desc">
         <template v-if="lab && problem">
-          {{ problemLabel(lab, problem.id) }} · {{ problem.name }} · {{ describeSchedule(problem.phase, problemWindow(problem)) }}
+          {{ problem.id }} · {{ problem.name }} · {{ describeSchedule(problem.phase, problemWindow(problem)) }}
         </template>
         <template v-else>&nbsp;</template>
       </p>

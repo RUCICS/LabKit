@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
 import StatusBadge from '../chrome/StatusBadge.vue';
-import { formatDate, formatDateTime, formatRemaining, labPath, labSpan, problemLabel, problemWindow, type Lab } from '../../lib/labs';
+import { formatDate, formatDateTime, formatRemaining, labPath, labSpan, problemWindow, type Lab } from '../../lib/labs';
 
 const props = defineProps<{
   lab: Lab;
@@ -21,7 +21,7 @@ const when = computed(() => {
         .filter((problem) => problem.phase === 'open')
         .map((problem) => ({ problem, close: problemWindow(problem).close }))
         .sort((a, b) => a.close - b.close)[0];
-      const label = props.lab.problems.length > 1 ? `${problemLabel(props.lab, next.problem.id)} · ` : '';
+      const label = props.lab.problems.length > 1 ? `${next.problem.id} · ` : '';
       return { main: `最近截止 ${formatDateTime(next.close)}`, sub: `${label}${formatRemaining(next.close - Date.now())}` };
     }
   }
@@ -34,7 +34,7 @@ const when = computed(() => {
       <div class="lab-row__name">{{ lab.name }}</div>
       <div class="lab-row__problems">
         <span v-for="problem in lab.problems" :key="problem.id">
-          <b class="mono">{{ problemLabel(lab, problem.id) }}</b>{{ problem.name }}
+          <b class="mono">{{ problem.id }}</b>{{ problem.name }}
         </span>
       </div>
     </div>

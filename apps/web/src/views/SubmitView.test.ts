@@ -71,9 +71,9 @@ describe('SubmitView', () => {
     expect(text).toContain('提交新版本');
     expect(text).toContain('256KB');
     expect(text).toContain('3 / 10 次');
-    expect(text).toContain('P1 · Edge Detection');
+    expect(text).toContain('p1 · Edge Detection');
     expect(text).toContain('labkit submit p1');
-    expect(document.querySelector('[data-testid="problem-switcher"]')?.textContent).toContain('P1');
+    expect(document.querySelector('[data-testid="problem-switcher"]')?.textContent).toContain('p1');
 
     const input = document.querySelector<HTMLInputElement>('[data-testid="pick-kernel.c"]')!;
     Object.defineProperty(input, 'files', { value: [new File(['int x;'], 'k.c')], configurable: true });
