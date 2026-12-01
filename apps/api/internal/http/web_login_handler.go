@@ -8,6 +8,7 @@ import (
 	"time"
 
 	authsvc "labkit.local/apps/api/internal/service/auth"
+	"labkit.local/apps/api/internal/service/browsersession"
 )
 
 const (
@@ -26,6 +27,7 @@ const (
 // disambiguated there by the presence of the labkit_oauth_state cookie.
 type WebLoginHandler struct {
 	Service              *authsvc.Service
+	Sessions             BrowserSessions
 	BrowserSessionSecure bool
 }
 
@@ -78,20 +80,20 @@ func (h *WebLoginHandler) handleCallback(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	sessionToken, err := issueWebBrowserSession(result.UserID, result.StudentID)
+	if h.Sessions == nil {
+		http.Error(w, "browser sessions are not configured", http.StatusInternalServerError)
+		return
+	}
+	sessionToken, err := h.Sessions.Issue(r.Context(), browsersession.Session{
+		UserID:    result.UserID,
+		StudentID: result.StudentID,
+		Source:    browsersession.SourceWeb,
+	})
 	if err != nil {
 		http.Error(w, "failed to create browser session", http.StatusInternalServerError)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     browserSessionCookieName,
-		Value:    sessionToken,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   h.BrowserSessionSecure,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   int(browserSessionTTL.Seconds()),
-	})
+	setBrowserSessionCookie(w, sessionToken, h.BrowserSessionSecure)
 
 	next := defaultWebLoginNext
 	if cookie, err := r.Cookie(oauthNextCookieName); err == nil {

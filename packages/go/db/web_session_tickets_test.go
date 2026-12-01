@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -9,8 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"labkit.local/packages/go/db/sqlc"
+
 	embeddedpostgres "github.com/fergusstrange/embedded-postgres"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -331,4 +335,61 @@ func freePort() (int, error) {
 
 func errorsIsNoRows(err error) bool {
 	return err != nil && err == pgx.ErrNoRows
+}
+
+func TestBrowserSessionLifecycle(t *testing.T) {
+	ctx := context.Background()
+	pool := openTestPool(t, ctx)
+	resetTestDatabase(t, ctx, pool)
+	store := New(pool)
+
+	create := func(hash string, keyID pgtype.Int8, source string, expiresIn time.Duration) error {
+		return store.CreateBrowserSession(ctx, sqlc.CreateBrowserSessionParams{
+			TokenHash: hash,
+			UserID:    1,
+			KeyID:     keyID,
+			StudentID: "s1234567",
+			Source:    source,
+			ExpiresAt: pgtype.Timestamptz{Time: time.Now().Add(expiresIn), Valid: true},
+		})
+	}
+	key := pgtype.Int8{Int64: 1, Valid: true}
+	if err := create("web", pgtype.Int8{}, "web", time.Hour); err != nil {
+		t.Fatalf("create web session: %v", err)
+	}
+	if err := create("device", key, "device", time.Hour); err != nil {
+		t.Fatalf("create device session: %v", err)
+	}
+	if err := create("expired", pgtype.Int8{}, "web", -time.Minute); err != nil {
+		t.Fatalf("create expired session: %v", err)
+	}
+	if err := create("web-with-key", key, "web", time.Hour); err == nil {
+		t.Fatal("web session bound to a key was accepted, want check constraint violation")
+	}
+
+	web, err := store.GetActiveBrowserSession(ctx, "web")
+	if err != nil || web.Source != "web" || web.KeyID.Valid || web.StudentID != "s1234567" {
+		t.Fatalf("web session = %+v, %v", web, err)
+	}
+	if _, err := store.GetActiveBrowserSession(ctx, "device"); err != nil {
+		t.Fatalf("device session before revoke: %v", err)
+	}
+	if _, err := store.GetActiveBrowserSession(ctx, "expired"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("expired session error = %v, want ErrNoRows", err)
+	}
+
+	if _, err := pool.Exec(ctx, `UPDATE user_keys SET revoked_at = NOW() WHERE id = 1`); err != nil {
+		t.Fatalf("revoke key: %v", err)
+	}
+	if _, err := store.GetActiveBrowserSession(ctx, "device"); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("device session after revoke error = %v, want ErrNoRows", err)
+	}
+
+	if err := store.DeleteExpiredBrowserSessions(ctx); err != nil {
+		t.Fatalf("DeleteExpiredBrowserSessions() error = %v", err)
+	}
+	var remaining int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM browser_sessions WHERE token_hash = 'expired'`).Scan(&remaining); err != nil || remaining != 0 {
+		t.Fatalf("expired rows remaining = %d, %v; want 0", remaining, err)
+	}
 }

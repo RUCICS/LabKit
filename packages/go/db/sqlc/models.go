@@ -11,6 +11,16 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type BrowserSessions struct {
+	TokenHash string             `json:"token_hash"`
+	UserID    int64              `json:"user_id"`
+	KeyID     pgtype.Int8        `json:"key_id"`
+	StudentID string             `json:"student_id"`
+	Source    string             `json:"source"`
+	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
 type DeviceAuthRequests struct {
 	ID         int64              `json:"id"`
 	DeviceCode string             `json:"device_code"`

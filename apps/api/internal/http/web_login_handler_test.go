@@ -20,7 +20,7 @@ func newWebLoginRouter(repo *routerAuthRepo) *Router {
 		RedirectURL:  "/api/device/verify",
 	}
 	svc := authsvc.NewServiceWithProvider(repo, authproviders.NewCASRUCProvider(verifyOAuthClient{}, casCfg), config.OAuthConfig{CASRUC: casCfg})
-	return NewRouter(WithAuthService(svc))
+	return NewRouter(WithBrowserSessions(newFakeBrowserSessions()), WithAuthService(svc))
 }
 
 func cookieByName(cookies []*http.Cookie, name string) *http.Cookie {

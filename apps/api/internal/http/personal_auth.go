@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"labkit.local/apps/api/internal/http/middleware"
+	"labkit.local/apps/api/internal/service/browsersession"
 	personal "labkit.local/apps/api/internal/service/personal"
 )
 
@@ -69,7 +70,7 @@ func authenticateBrowserSessionOrPersonalRequest(w http.ResponseWriter, r *http.
 // (submit/keys/board), which never accept a browser session at all.
 func authenticateWritableRequest(w http.ResponseWriter, r *http.Request, auth personalAuthenticator, body []byte) (personal.AuthenticatedUser, bool) {
 	if session, ok := browserSessionFromRequest(r); ok {
-		if session.Source == browserSessionSourceWeb {
+		if session.Source == browsersession.SourceWeb {
 			middleware.WriteError(w, r, http.StatusForbidden, "read_only_session", "Web login sessions are read-only")
 			return personal.AuthenticatedUser{}, false
 		}
@@ -84,17 +85,6 @@ func authenticateBrowserSessionRequest(r *http.Request) (personal.AuthenticatedU
 		return personal.AuthenticatedUser{}, false
 	}
 	return personal.AuthenticatedUser{UserID: session.UserID, KeyID: session.KeyID}, true
-}
-
-func browserSessionFromRequest(r *http.Request) (browserSession, bool) {
-	if r == nil {
-		return browserSession{}, false
-	}
-	cookie, err := r.Cookie(browserSessionCookieName)
-	if err != nil {
-		return browserSession{}, false
-	}
-	return lookupBrowserSession(strings.TrimSpace(cookie.Value))
 }
 
 func readRequestBody(r *http.Request) ([]byte, error) {

@@ -10,6 +10,7 @@ import (
 
 type DeviceVerifyHandler struct {
 	Service              *authsvc.Service
+	Sessions             BrowserSessions
 	BrowserSessionSecure bool
 	// WebLogin handles the browser-only login path that shares this callback.
 	WebLogin *WebLoginHandler
@@ -32,7 +33,7 @@ func (h *DeviceVerifyHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			h.WebLogin.handleCallback(w, r, state, code)
 			return
 		}
-		callback := &OAuthCallbackHandler{Service: h.Service, BrowserSessionSecure: h.BrowserSessionSecure}
+		callback := &OAuthCallbackHandler{Service: h.Service, Sessions: h.Sessions, BrowserSessionSecure: h.BrowserSessionSecure}
 		callback.ServeHTTP(w, r)
 		return
 	}

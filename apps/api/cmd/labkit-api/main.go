@@ -16,6 +16,7 @@ import (
 	adminsvc "labkit.local/apps/api/internal/service/admin"
 	authsvc "labkit.local/apps/api/internal/service/auth"
 	authproviders "labkit.local/apps/api/internal/service/auth/providers"
+	"labkit.local/apps/api/internal/service/browsersession"
 	gradesvc "labkit.local/apps/api/internal/service/grade"
 	labsvc "labkit.local/apps/api/internal/service/labs"
 	boardsvc "labkit.local/apps/api/internal/service/leaderboard"
@@ -87,6 +88,7 @@ func main() {
 			httpapi.WithLeaderboardService(leaderboardService),
 			httpapi.WithPersonalService(personalService),
 			httpapi.WithWebSessionService(websession.NewPersistentService(websession.NewRepository(pool))),
+			httpapi.WithBrowserSessions(browsersession.NewService(browsersession.NewRepository(pool))),
 			httpapi.WithSubmissionsService(submissionsService),
 			httpapi.WithAdminToken(adminToken),
 			httpapi.WithDevMode(devMode),

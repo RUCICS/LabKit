@@ -97,15 +97,10 @@ func TestLeaderboardHandlerReturnsInvalidManifest(t *testing.T) {
 func TestLeaderboardHandlerUsesBrowserSessionViewer(t *testing.T) {
 	svc := &capturingLeaderboardHTTPService{}
 	handler := &LeaderboardHandler{Service: svc}
-	sessionToken, err := issueBrowserSession(7, 12, "")
-	if err != nil {
-		t.Fatalf("issueBrowserSession() error = %v", err)
-	}
-
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/labs/sorting/board", nil)
 	req.SetPathValue("labID", "sorting")
-	req.AddCookie(&http.Cookie{Name: browserSessionCookieName, Value: sessionToken})
+	req = withBrowserSession(req, deviceSession(7, 12))
 
 	handler.GetBoard(rr, req)
 

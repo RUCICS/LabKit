@@ -29,7 +29,7 @@ const testAuthorizedKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJW3soU0xa1q9zZXb
 func TestRouterWiresDeviceAuthRoutes(t *testing.T) {
 	repo := newRouterAuthRepo()
 	svc := authsvc.NewService(repo, noopOAuthClient{}, config.OAuthConfig{})
-	router := NewRouter(WithAuthService(svc))
+	router := NewRouter(WithBrowserSessions(newFakeBrowserSessions()), WithAuthService(svc))
 
 	authorizeReq := httptest.NewRequest(http.MethodPost, "/api/device/authorize", bytes.NewBufferString(`{"public_key":"`+testAuthorizedKey+`","device_name":"student-mbp"}`))
 	authorizeRR := httptest.NewRecorder()
@@ -99,7 +99,7 @@ func TestRouterWiresDeviceVerifyRoute(t *testing.T) {
 			RedirectURL:  "/api/device/verify",
 		},
 	})
-	router := NewRouter(WithAuthService(svc))
+	router := NewRouter(WithBrowserSessions(newFakeBrowserSessions()), WithAuthService(svc))
 
 	authorizeReq := httptest.NewRequest(http.MethodPost, "/api/device/authorize", bytes.NewBufferString(`{"public_key":"`+testAuthorizedKey+`"}`))
 	authorizeRR := httptest.NewRecorder()
@@ -167,7 +167,7 @@ func TestRouterWiresDeviceVerifyRoute(t *testing.T) {
 func TestRouterDeviceVerifyRouteNoLongerRendersHTMLForm(t *testing.T) {
 	repo := newRouterAuthRepo()
 	svc := authsvc.NewService(repo, noopOAuthClient{}, config.OAuthConfig{})
-	router := NewRouter(WithAuthService(svc))
+	router := NewRouter(WithBrowserSessions(newFakeBrowserSessions()), WithAuthService(svc))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/device/verify", nil)
 	rr := httptest.NewRecorder()
@@ -186,7 +186,7 @@ func TestRouterDeviceVerifyRouteNoLongerRendersHTMLForm(t *testing.T) {
 
 func TestRouterRequiresSignedAuthForWebSessionTicket(t *testing.T) {
 	repo := newPersonalTestRepo(t, true)
-	router := NewRouter(WithPersonalService(personalsvc.NewService(repo)))
+	router := NewRouter(WithBrowserSessions(newFakeBrowserSessions()), WithPersonalService(personalsvc.NewService(repo)))
 
 	req := httptest.NewRequest(http.MethodPost, "/api/web/session-ticket", bytes.NewBufferString(`{"redirect_path":"/auth/confirm"}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -199,7 +199,7 @@ func TestRouterRequiresSignedAuthForWebSessionTicket(t *testing.T) {
 
 func TestRouterCreatesAndConsumesWebSessionTicket(t *testing.T) {
 	repo := newPersonalTestRepo(t, true)
-	router := NewRouter(WithPersonalService(personalsvc.NewService(repo)))
+	router := NewRouter(WithBrowserSessions(newFakeBrowserSessions()), WithPersonalService(personalsvc.NewService(repo)))
 
 	createBody := []byte(`{"redirect_path":"/auth/confirm"}`)
 	createReq := httptest.NewRequest(http.MethodPost, "/api/web/session-ticket", bytes.NewReader(createBody))
@@ -276,7 +276,7 @@ func TestRouterCreatesAndConsumesWebSessionTicket(t *testing.T) {
 
 func TestRouterRejectsOpenRedirectInWebSessionTicket(t *testing.T) {
 	repo := newPersonalTestRepo(t, true)
-	router := NewRouter(WithPersonalService(personalsvc.NewService(repo)))
+	router := NewRouter(WithBrowserSessions(newFakeBrowserSessions()), WithPersonalService(personalsvc.NewService(repo)))
 
 	body := []byte(`{"redirect_path":"https://evil.example"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/web/session-ticket", bytes.NewReader(body))
@@ -308,7 +308,7 @@ func TestRouterRedirectsOAuthCallbackToAuthConfirmAndIssuesBrowserSession(t *tes
 		},
 	})
 	personalRepo := newPersonalTestRepo(t, true)
-	router := NewRouter(
+	router := NewRouter(WithBrowserSessions(newFakeBrowserSessions()),
 		WithAuthService(authSvc),
 		WithPersonalService(personalsvc.NewService(personalRepo)),
 	)
@@ -376,7 +376,7 @@ func TestRouterRedirectsOAuthCallbackToAuthConfirmAndIssuesBrowserSession(t *tes
 func TestRouterWiresDevDeviceBindRouteWhenDevModeEnabled(t *testing.T) {
 	repo := newRouterAuthRepo()
 	svc := authsvc.NewService(repo, noopOAuthClient{}, config.OAuthConfig{})
-	router := NewRouter(WithAuthService(svc), WithDevMode(true))
+	router := NewRouter(WithBrowserSessions(newFakeBrowserSessions()), WithAuthService(svc), WithDevMode(true))
 
 	repo.requestsByDeviceCode["device-code"] = sqlc.DeviceAuthRequests{
 		DeviceCode: "device-code",
@@ -419,7 +419,7 @@ func TestRouterWiresDevDeviceBindRouteWhenDevModeEnabled(t *testing.T) {
 func TestRouterDoesNotWireDevDeviceBindRouteWhenDevModeDisabled(t *testing.T) {
 	repo := newRouterAuthRepo()
 	svc := authsvc.NewService(repo, noopOAuthClient{}, config.OAuthConfig{})
-	router := NewRouter(WithAuthService(svc))
+	router := NewRouter(WithBrowserSessions(newFakeBrowserSessions()), WithAuthService(svc))
 
 	req := httptest.NewRequest(http.MethodPost, "/api/dev/device/bind", bytes.NewBufferString(`{"device_code":"device-code","student_id":"2026e2e"}`))
 	req.Header.Set("Content-Type", "application/json")

@@ -72,12 +72,10 @@ func TestGradeRouteReturnsGradeForBrowserSession(t *testing.T) {
 		Total:     "86.5",
 		Items:     []gradesvc.GradeItem{{Label: "赛道", Value: "throughput"}},
 	}}
-	router := NewRouter(WithGradeService(svc))
+	sessions := newFakeBrowserSessions()
+	router := NewRouter(WithBrowserSessions(sessions), WithGradeService(svc))
 
-	token, err := issueWebBrowserSession(7, "2026001")
-	if err != nil {
-		t.Fatalf("issueWebBrowserSession() error = %v", err)
-	}
+	token := sessions.mustIssue(t, webSession(7, "2026001"))
 
 	req := httptest.NewRequest(http.MethodGet, "/api/labs/colab-2026-p2/grade", nil)
 	req.AddCookie(&http.Cookie{Name: browserSessionCookieName, Value: token})
@@ -110,9 +108,10 @@ func TestMyGradesRouteListsAcrossLabs(t *testing.T) {
 		{LabID: "colab-2026-p2", StudentID: "2026001", Total: "86.5"},
 		{LabID: "sorting", StudentID: "2026001", Total: "90"},
 	}}
-	router := NewRouter(WithGradeService(svc))
+	sessions := newFakeBrowserSessions()
+	router := NewRouter(WithBrowserSessions(sessions), WithGradeService(svc))
 
-	token, _ := issueWebBrowserSession(7, "2026001")
+	token := sessions.mustIssue(t, webSession(7, "2026001"))
 	req := httptest.NewRequest(http.MethodGet, "/api/grades", nil)
 	req.AddCookie(&http.Cookie{Name: browserSessionCookieName, Value: token})
 	rr := httptest.NewRecorder()
@@ -147,9 +146,10 @@ func TestMyGradesRouteRequiresAuth(t *testing.T) {
 
 func TestGradeRouteReturns404WhenUnpublished(t *testing.T) {
 	svc := &fakeGradeService{getErr: gradesvc.ErrGradeNotFound}
-	router := NewRouter(WithGradeService(svc))
+	sessions := newFakeBrowserSessions()
+	router := NewRouter(WithBrowserSessions(sessions), WithGradeService(svc))
 
-	token, _ := issueWebBrowserSession(7, "2026001")
+	token := sessions.mustIssue(t, webSession(7, "2026001"))
 	req := httptest.NewRequest(http.MethodGet, "/api/labs/colab-2026-p2/grade", nil)
 	req.AddCookie(&http.Cookie{Name: browserSessionCookieName, Value: token})
 	rr := httptest.NewRecorder()

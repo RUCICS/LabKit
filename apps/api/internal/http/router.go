@@ -30,6 +30,7 @@ type routerConfig struct {
 	adminToken         string
 	devMode            bool
 	webSessionService  *websession.Service
+	browserSessions    BrowserSessions
 }
 
 func WithAuthService(service *authsvc.Service) RouterOption {
@@ -86,6 +87,12 @@ func WithWebSessionService(service *websession.Service) RouterOption {
 	}
 }
 
+func WithBrowserSessions(sessions BrowserSessions) RouterOption {
+	return func(cfg *routerConfig) {
+		cfg.browserSessions = sessions
+	}
+}
+
 func WithDevMode(enabled bool) RouterOption {
 	return func(cfg *routerConfig) {
 		cfg.devMode = enabled
@@ -102,8 +109,8 @@ func NewRouter(options ...RouterOption) *Router {
 
 	mux := http.NewServeMux()
 	authHandler := &AuthHandler{Service: cfg.authService}
-	webLoginHandler := &WebLoginHandler{Service: cfg.authService, BrowserSessionSecure: !cfg.devMode}
-	verifyHandler := &DeviceVerifyHandler{Service: cfg.authService, BrowserSessionSecure: !cfg.devMode, WebLogin: webLoginHandler}
+	webLoginHandler := &WebLoginHandler{Service: cfg.authService, Sessions: cfg.browserSessions, BrowserSessionSecure: !cfg.devMode}
+	verifyHandler := &DeviceVerifyHandler{Service: cfg.authService, Sessions: cfg.browserSessions, BrowserSessionSecure: !cfg.devMode, WebLogin: webLoginHandler}
 	devDeviceHandler := &DevDeviceHandler{Service: cfg.authService}
 	labsHandler := &LabsHandler{Service: cfg.labsService}
 	leaderboardHandler := &LeaderboardHandler{Service: cfg.leaderboardService, Personal: cfg.personalService}
@@ -120,6 +127,7 @@ func NewRouter(options ...RouterOption) *Router {
 	webSessionHandler := &WebSessionHandler{
 		Personal:             cfg.personalService,
 		Service:              webSessionService,
+		Sessions:             cfg.browserSessions,
 		BrowserSessionSecure: !cfg.devMode,
 	}
 	adminGuard := adminAuthMiddleware(cfg.adminToken)
@@ -140,7 +148,7 @@ func NewRouter(options ...RouterOption) *Router {
 	registerV2Routes(mux, cfg.labsService)
 
 	return &Router{
-		handler: middleware.RequestIDMiddleware(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		handler: middleware.RequestIDMiddleware(browserSessionMiddleware(cfg.browserSessions, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			handler, pattern := mux.Handler(req)
 			if pattern != "" {
 				mux.ServeHTTP(w, req)
@@ -169,7 +177,7 @@ func NewRouter(options ...RouterOption) *Router {
 				_, _ = w.Write(rr.Body.Bytes())
 				return
 			}
-		})),
+		}))),
 	}
 }
 

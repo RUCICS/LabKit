@@ -1,84 +1,71 @@
 package httpapi
 
 import (
-	"crypto/rand"
-	"encoding/base64"
-	"errors"
-	"sync"
-	"time"
+	"context"
+	"net/http"
+	"strings"
+
+	"labkit.local/apps/api/internal/http/middleware"
+	"labkit.local/apps/api/internal/service/browsersession"
 )
 
-const (
-	browserSessionCookieName = "labkit_browser_session"
-	browserSessionTTL        = 8 * time.Hour
+const browserSessionCookieName = "labkit_browser_session"
 
-	// browserSessionSource* records how a browser session was minted, for
-	// auditing and for any future "web sessions are read-only" enforcement.
-	browserSessionSourceDevice = "device"
-	browserSessionSourceWeb    = "web"
-)
+type browserSession = browsersession.Session
 
-var browserSessions sync.Map
-
-type browserSession struct {
-	UserID    int64
-	KeyID     int64
-	StudentID string
-	Source    string
-	ExpiresAt time.Time
+// BrowserSessions issues and resolves cookie sessions.
+type BrowserSessions interface {
+	Issue(context.Context, browsersession.Session) (string, error)
+	Lookup(context.Context, string) (browsersession.Session, bool, error)
 }
 
-// issueBrowserSession mints a session for the CLI device flow (key-bound).
-func issueBrowserSession(userID, keyID int64, studentID string) (string, error) {
-	return issueBrowserSessionWithSource(userID, keyID, studentID, browserSessionSourceDevice)
-}
+type browserSessionContextKey struct{}
 
-// issueWebBrowserSession mints a session for the 微人大 web login. It is not
-// bound to a device key (KeyID == 0); read handlers rely on UserID/StudentID.
-func issueWebBrowserSession(userID int64, studentID string) (string, error) {
-	return issueBrowserSessionWithSource(userID, 0, studentID, browserSessionSourceWeb)
-}
-
-func issueBrowserSessionWithSource(userID, keyID int64, studentID, source string) (string, error) {
-	token, err := randomBrowserSessionToken()
-	if err != nil {
-		return "", err
-	}
-	browserSessions.Store(token, browserSession{
-		UserID:    userID,
-		KeyID:     keyID,
-		StudentID: studentID,
-		Source:    source,
-		ExpiresAt: time.Now().UTC().Add(browserSessionTTL),
+// browserSessionMiddleware resolves the session cookie once per request and
+// stores the session in the request context for the auth helpers.
+func browserSessionMiddleware(sessions BrowserSessions, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cookie, err := r.Cookie(browserSessionCookieName)
+		if err != nil || strings.TrimSpace(cookie.Value) == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if sessions == nil {
+			middleware.WriteError(w, r, http.StatusInternalServerError, "internal_server_error", "browser sessions are not configured")
+			return
+		}
+		session, ok, err := sessions.Lookup(r.Context(), strings.TrimSpace(cookie.Value))
+		if err != nil {
+			middleware.WriteError(w, r, http.StatusInternalServerError, "internal_server_error", http.StatusText(http.StatusInternalServerError))
+			return
+		}
+		if ok {
+			r = withBrowserSession(r, session)
+		}
+		next.ServeHTTP(w, r)
 	})
-	return token, nil
 }
 
-func lookupBrowserSession(token string) (browserSession, bool) {
-	value, ok := browserSessions.Load(token)
-	if !ok {
-		return browserSession{}, false
-	}
-	session, ok := value.(browserSession)
-	if !ok {
-		browserSessions.Delete(token)
-		return browserSession{}, false
-	}
-	if time.Now().UTC().After(session.ExpiresAt) {
-		browserSessions.Delete(token)
-		return browserSession{}, false
-	}
-	return session, true
+func withBrowserSession(r *http.Request, session browserSession) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), browserSessionContextKey{}, session))
 }
 
-func randomBrowserSessionToken() (string, error) {
-	buf := make([]byte, 32)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
+func browserSessionFromRequest(r *http.Request) (browserSession, bool) {
+	if r == nil {
+		return browserSession{}, false
 	}
-	token := base64.RawURLEncoding.EncodeToString(buf)
-	if token == "" {
-		return "", errors.New("failed to generate browser session token")
-	}
-	return token, nil
+	session, ok := r.Context().Value(browserSessionContextKey{}).(browserSession)
+	return session, ok
+}
+
+func setBrowserSessionCookie(w http.ResponseWriter, token string, secure bool) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     browserSessionCookieName,
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   int(browsersession.TTL.Seconds()),
+	})
 }

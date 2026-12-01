@@ -74,15 +74,10 @@ func TestHistoryHandlerListsSubmissionHistoryFromBrowserSession(t *testing.T) {
 	svc.SetNow(func() time.Time { return time.Date(2026, 3, 31, 13, 30, 0, 0, time.UTC) })
 	handler := &HistoryHandler{Service: svc}
 
-	sessionToken, err := issueBrowserSession(7, 12, "")
-	if err != nil {
-		t.Fatalf("issueBrowserSession() error = %v", err)
-	}
-
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/labs/sorting/history", nil)
 	req.SetPathValue("labID", "sorting")
-	req.AddCookie(&http.Cookie{Name: browserSessionCookieName, Value: sessionToken})
+	req = withBrowserSession(req, deviceSession(7, 12))
 
 	handler.ListHistory(rr, req)
 
@@ -384,11 +379,7 @@ func TestKeysHandlerListsAndRevokesKeys(t *testing.T) {
 
 	listRR = httptest.NewRecorder()
 	listReq = httptest.NewRequest(http.MethodGet, "/api/keys", nil)
-	sessionToken, err := issueBrowserSession(7, 12, "")
-	if err != nil {
-		t.Fatalf("issueBrowserSession() error = %v", err)
-	}
-	listReq.AddCookie(&http.Cookie{Name: browserSessionCookieName, Value: sessionToken})
+	listReq = withBrowserSession(listReq, deviceSession(7, 12))
 	handler.ListKeys(listRR, listReq)
 
 	if listRR.Code != http.StatusOK {
@@ -437,14 +428,9 @@ func TestBrowserSessionAuthorizesMutatingPersonalRequests(t *testing.T) {
 	svc := personal.NewService(repo)
 	handler := &ProfileHandler{Service: svc}
 
-	sessionToken, err := issueBrowserSession(7, 12, "")
-	if err != nil {
-		t.Fatalf("issueBrowserSession() error = %v", err)
-	}
-
 	req := httptest.NewRequest(http.MethodPut, "/api/labs/sorting/nickname", bytes.NewBufferString(`{"nickname":"Cat"}`))
 	req.SetPathValue("labID", "sorting")
-	req.AddCookie(&http.Cookie{Name: browserSessionCookieName, Value: sessionToken})
+	req = withBrowserSession(req, deviceSession(7, 12))
 	rr := httptest.NewRecorder()
 
 	handler.UpdateNickname(rr, req)
@@ -460,14 +446,9 @@ func TestWebLoginSessionCannotMutateProfile(t *testing.T) {
 	handler := &ProfileHandler{Service: svc}
 
 	// A read-only web-login session (Source=="web") must be rejected on writes.
-	sessionToken, err := issueWebBrowserSession(7, "2026001")
-	if err != nil {
-		t.Fatalf("issueWebBrowserSession() error = %v", err)
-	}
-
 	req := httptest.NewRequest(http.MethodPut, "/api/labs/sorting/nickname", bytes.NewBufferString(`{"nickname":"Cat"}`))
 	req.SetPathValue("labID", "sorting")
-	req.AddCookie(&http.Cookie{Name: browserSessionCookieName, Value: sessionToken})
+	req = withBrowserSession(req, webSession(7, "2026001"))
 	rr := httptest.NewRecorder()
 
 	handler.UpdateNickname(rr, req)

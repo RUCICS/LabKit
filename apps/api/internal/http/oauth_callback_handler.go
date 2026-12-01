@@ -6,10 +6,12 @@ import (
 	"strconv"
 
 	authsvc "labkit.local/apps/api/internal/service/auth"
+	"labkit.local/apps/api/internal/service/browsersession"
 )
 
 type OAuthCallbackHandler struct {
 	Service              *authsvc.Service
+	Sessions             BrowserSessions
 	BrowserSessionSecure bool
 }
 
@@ -29,20 +31,21 @@ func (h *OAuthCallbackHandler) ServeHTTP(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	sessionToken, err := issueBrowserSession(result.UserID, result.UserKeyID, result.StudentID)
+	if h.Sessions == nil {
+		http.Error(w, "browser sessions are not configured", http.StatusInternalServerError)
+		return
+	}
+	sessionToken, err := h.Sessions.Issue(r.Context(), browsersession.Session{
+		UserID:    result.UserID,
+		KeyID:     result.UserKeyID,
+		StudentID: result.StudentID,
+		Source:    browsersession.SourceDevice,
+	})
 	if err != nil {
 		http.Error(w, "failed to create browser session", http.StatusInternalServerError)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     browserSessionCookieName,
-		Value:    sessionToken,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   h.BrowserSessionSecure,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   int(browserSessionTTL.Seconds()),
-	})
+	setBrowserSessionCookie(w, sessionToken, h.BrowserSessionSecure)
 	location := "/auth/confirm?student_id=" + result.StudentID + "&user_key_id=" + strconv.FormatInt(result.UserKeyID, 10)
 	http.Redirect(w, r, location, http.StatusFound)
 }

@@ -8,12 +8,14 @@ import (
 	"strings"
 
 	"labkit.local/apps/api/internal/http/middleware"
+	"labkit.local/apps/api/internal/service/browsersession"
 	websession "labkit.local/apps/api/internal/service/websession"
 )
 
 type WebSessionHandler struct {
 	Personal             PersonalService
 	Service              *websession.Service
+	Sessions             BrowserSessions
 	BrowserSessionSecure bool
 }
 
@@ -88,20 +90,20 @@ func (h *WebSessionHandler) ExchangeSessionTicket(w http.ResponseWriter, r *http
 	}
 
 	w.Header().Set("Cache-Control", "no-store")
-	sessionToken, err := issueBrowserSession(result.UserID, result.KeyID, "")
+	if h.Sessions == nil {
+		middleware.WriteError(w, r, http.StatusInternalServerError, "internal_server_error", "browser sessions are not configured")
+		return
+	}
+	sessionToken, err := h.Sessions.Issue(r.Context(), browsersession.Session{
+		UserID: result.UserID,
+		KeyID:  result.KeyID,
+		Source: browsersession.SourceDevice,
+	})
 	if err != nil {
 		middleware.WriteError(w, r, http.StatusInternalServerError, "internal_server_error", "failed to create browser session")
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     browserSessionCookieName,
-		Value:    sessionToken,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   h.BrowserSessionSecure,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   int(browserSessionTTL.Seconds()),
-	})
+	setBrowserSessionCookie(w, sessionToken, h.BrowserSessionSecure)
 	location := result.RedirectPath
 	if strings.TrimSpace(location) == "" {
 		location = "/auth/confirm"
