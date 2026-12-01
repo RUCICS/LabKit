@@ -1,417 +1,257 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick } from 'vue';
-import { createMemoryHistory, createRouter } from 'vue-router';
 import LabEditDrawer from './LabEditDrawer.vue';
 import { adminTokenStorageKey } from '../../lib/admin';
+import { manifestToToml } from '../../lib/manifest';
+import { json, makeManifest } from '../../test/fixtures';
 
 async function flush() {
-  await Promise.resolve();
-  await Promise.resolve();
-  await nextTick();
-  await nextTick();
-}
-
-function jsonResponse(payload: unknown, status = 200) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => payload,
-    text: async () => JSON.stringify(payload)
-  } as Response;
-}
-
-const labDetail = {
-  id: 'sorting',
-  name: 'Sorting Lab',
-  manifest: {
-    Lab: { ID: 'sorting', Name: 'Sorting Lab', Tags: {} },
-    Submit: { Files: ['main.c'], MaxSize: '2MB' },
-    Eval: { Image: 'grader:v1', Timeout: 120 },
-    Quota: { Daily: 5, Free: [] },
-    Metrics: [
-      { ID: 'score', Name: 'Score', Sort: 'desc', Unit: 'pts' },
-      { ID: 'time_ms', Name: 'Time', Sort: 'asc', Unit: 'ms' }
-    ],
-    Board: { RankBy: 'score', Pick: false },
-    Schedule: {
-      Visible: '0001-01-01T00:00:00Z',
-      Open: '2026-03-10T00:00:00Z',
-      Close: '0001-01-01T00:00:00Z'
-    }
+  for (let i = 0; i < 4; i++) {
+    await Promise.resolve();
   }
-};
+  await nextTick();
+  await nextTick();
+}
+
+/** A fresh payload per request: the drawer edits the object it was given. */
+function adminLab() {
+  return { id: 'perflab', name: 'Perf Lab', manifest: makeManifest(), manifest_updated_at: '2026-12-01T00:00:00Z' };
+}
+
+type Call = { url: string; init?: RequestInit };
+
+/** Serves the lab manifest and records every request; writes answer with `saveResponse`. */
+function stubAPI(saveResponse: () => Response = () => json({ id: 'perflab' })) {
+  const calls: Call[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, init });
+      if (!init?.method && url === '/api/admin/labs/perflab') return json(adminLab());
+      if (init?.method === 'PUT' || init?.method === 'POST') return saveResponse();
+      throw new Error(`unexpected fetch ${init?.method ?? 'GET'} ${url}`);
+    })
+  );
+  return calls;
+}
+
+function mountDrawer(labId: string | null) {
+  window.sessionStorage.setItem(adminTokenStorageKey, 'test-token');
+  const el = document.createElement('div');
+  document.body.appendChild(el);
+  const onSaved = vi.fn();
+  const app = createApp(LabEditDrawer, { labId, open: true, onClose: vi.fn(), onSaved });
+  app.mount(el);
+  return {
+    onSaved,
+    unmount() {
+      app.unmount();
+      el.remove();
+    }
+  };
+}
+
+function drawer() {
+  return document.querySelector('[data-testid="lab-edit-drawer"]') as HTMLElement;
+}
+
+function button(label: string) {
+  return Array.from(drawer().querySelectorAll('button')).find((b) => b.textContent?.trim() === label) as HTMLButtonElement;
+}
+
+function groups() {
+  return Array.from(drawer().querySelectorAll<HTMLElement>('[data-testid="problem-group"]'));
+}
+
+function setInput(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  input.value = value;
+  input.dispatchEvent(new Event('input'));
+}
+
+async function save() {
+  (drawer().querySelector('[data-testid="save-lab"]') as HTMLButtonElement).click();
+  await flush();
+}
+
+function writes(calls: Call[]) {
+  return calls.filter((call) => call.init?.method === 'PUT' || call.init?.method === 'POST');
+}
 
 afterEach(() => {
   document.body.innerHTML = '';
-  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   window.sessionStorage.clear();
-  window.localStorage.clear();
 });
 
-function mountDrawer(props: { labId: string | null; open: boolean }) {
-  window.sessionStorage.setItem(adminTokenStorageKey, 'test-token');
-  const router = createRouter({
-    history: createMemoryHistory(),
-    routes: [{ path: '/', component: { template: '<div/>' } }]
-  });
-  const el = document.createElement('div');
-  document.body.appendChild(el);
-  const app = createApp(LabEditDrawer, {
-    labId: props.labId,
-    open: props.open,
-    onClose: vi.fn(),
-    onSaved: vi.fn()
-  });
-  app.use(router);
-  app.mount(el);
-  return { app, el };
-}
-
 describe('LabEditDrawer', () => {
-  it('renders nothing when closed', () => {
-    vi.stubGlobal('fetch', vi.fn());
-    const { app, el } = mountDrawer({ labId: 'sorting', open: false });
+  it('shows each problem as a collapsible group with its schedule override', async () => {
+    stubAPI();
+    const view = mountDrawer('perflab');
+    await flush();
 
-    expect(document.querySelector('[data-testid="lab-edit-drawer"]')).toBeNull();
+    expect(drawer().textContent).toContain('Perf Lab');
+    expect(groups()).toHaveLength(2);
+    const [p1, p2] = groups();
+    expect(p1.textContent).toContain('Edge Detection');
+    expect(p1.querySelector('.group__tag')?.textContent).toBe('截止单独设置');
+    expect(p2.querySelector('.group__tag')).toBeNull();
+    const head = p1.querySelector('.group__head') as HTMLButtonElement;
+    expect(head.getAttribute('aria-expanded')).toBe('false');
+    head.click();
+    await nextTick();
+    expect(head.getAttribute('aria-expanded')).toBe('true');
+    expect((p1.querySelector('[data-testid="problem-daily"]') as HTMLInputElement).value).toBe('10');
 
-    app.unmount();
-    el.remove();
+    view.unmount();
   });
 
-  it('shows Edit title and Save changes button for existing lab', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(labDetail)));
-    const { app, el } = mountDrawer({ labId: 'sorting', open: true });
+  it('saves the whole lab manifest with PUT, keeping unedited times as written', async () => {
+    const calls = stubAPI();
+    const view = mountDrawer('perflab');
     await flush();
 
-    const drawer = document.querySelector('[data-testid="lab-edit-drawer"]')!;
-    expect(drawer).not.toBeNull();
-    expect(drawer.textContent).toContain('编辑实验');
-    const saveBtn = Array.from(document.querySelectorAll('button')).find((b) =>
-      b.textContent?.trim() === '保存修改'
-    );
-    expect(saveBtn).toBeDefined();
+    setInput(groups()[1].querySelector('[data-testid="problem-name"]') as HTMLInputElement, 'Range Query II');
+    await save();
 
-    app.unmount();
-    el.remove();
+    const [put] = writes(calls);
+    expect(put.url).toBe('/api/admin/labs/perflab');
+    expect(put.init?.method).toBe('PUT');
+    const headers = new Headers(put.init?.headers);
+    expect(headers.get('Authorization')).toBe('Bearer test-token');
+    expect(headers.get('Content-Type')).toBe('application/json');
+    const expected = makeManifest();
+    expected.problems[1].name = 'Range Query II';
+    expect(JSON.parse(String(put.init?.body))).toEqual(expected);
+    expect(view.onSaved).toHaveBeenCalledWith('perflab');
+
+    view.unmount();
   });
 
-  it('shows Lab ID field and Create lab button for new lab', async () => {
-    vi.stubGlobal('fetch', vi.fn());
-    const { app, el } = mountDrawer({ labId: null, open: true });
+  it('adds and removes problems before saving', async () => {
+    const calls = stubAPI();
+    const view = mountDrawer('perflab');
     await flush();
 
-    const drawer = document.querySelector('[data-testid="lab-edit-drawer"]')!;
-    expect(drawer.textContent).toContain('新建实验');
-    const createBtn = Array.from(document.querySelectorAll('button')).find((b) =>
-      b.textContent?.trim() === '创建实验'
-    );
-    expect(createBtn).toBeDefined();
+    (drawer().querySelector('[data-testid="remove-problem"]') as HTMLButtonElement).click();
+    (drawer().querySelector('[data-testid="add-problem"]') as HTMLButtonElement).click();
+    await nextTick();
+    expect(groups()).toHaveLength(2);
+    const added = groups()[1];
+    expect(added.querySelector('.group__head')?.getAttribute('aria-expanded')).toBe('true');
+    setInput(added.querySelector('[data-testid="problem-id"]') as HTMLInputElement, 'p3');
+    await save();
 
-    // Lab ID input must be present (placeholder text)
-    const inputs = Array.from(document.querySelectorAll('input[type="text"]')) as HTMLInputElement[];
-    const labIdInput = inputs.find((i) => i.placeholder?.includes('perf-p1-edge'));
-    expect(labIdInput).toBeDefined();
+    const body = JSON.parse(String(writes(calls)[0].init?.body));
+    expect(body.problems.map((problem: { id: string }) => problem.id)).toEqual(['p2', 'p3']);
 
-    app.unmount();
-    el.remove();
+    view.unmount();
   });
 
-  it('populates form fields from fetched manifest', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(labDetail)));
-    const { app, el } = mountDrawer({ labId: 'sorting', open: true });
+  it('switching a problem back to the lab schedule drops its override', async () => {
+    const calls = stubAPI();
+    const view = mountDrawer('perflab');
     await flush();
 
-    const nameInput = document.querySelector('input[type="text"]') as HTMLInputElement;
-    expect(nameInput.value).toBe('Sorting Lab');
+    const p1 = groups()[0];
+    const inherit = Array.from(p1.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find((tab) => tab.textContent?.trim() === '沿用实验')!;
+    inherit.click();
+    await nextTick();
+    expect(p1.querySelector('.group__tag')).toBeNull();
+    await save();
 
-    const numberInputs = Array.from(document.querySelectorAll('input[type="number"]')) as HTMLInputElement[];
-    const timeoutInput = numberInputs.find((i) => i.value === '120');
-    expect(timeoutInput).toBeDefined();
+    expect(JSON.parse(String(writes(calls)[0].init?.body)).problems[0].schedule).toEqual({});
 
-    app.unmount();
-    el.remove();
+    view.unmount();
   });
 
-  it('shows both existing metrics and an add-metric form', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(labDetail)));
-    const { app, el } = mountDrawer({ labId: 'sorting', open: true });
+  it('edits the whole file as TOML and saves the text as written', async () => {
+    const calls = stubAPI();
+    const view = mountDrawer('perflab');
     await flush();
 
-    const body = document.querySelector('[data-testid="lab-edit-drawer"]')!;
-    expect(body.textContent).toContain('score');
-    expect(body.textContent).toContain('time_ms');
+    button('TOML').click();
+    await nextTick();
+    const editor = drawer().querySelector('[data-testid="toml-editor"]') as HTMLTextAreaElement;
+    expect(editor.value).toBe(manifestToToml(makeManifest()));
+    const edited = editor.value.replace('name = "Edge Detection"', 'name = "Edge Detection v2"');
+    setInput(editor, edited);
+    await save();
 
-    // remove buttons: one per metric
-    const removeButtons = Array.from(document.querySelectorAll('.metric-row__remove'));
-    expect(removeButtons).toHaveLength(2);
+    const [put] = writes(calls);
+    expect(put.url).toBe('/api/admin/labs/perflab');
+    expect(put.init?.body).toBe(edited);
+    expect(new Headers(put.init?.headers).get('Content-Type')).toBe('text/plain');
 
-    // add-metric form inputs exist
-    const addInputs = Array.from(document.querySelectorAll('.metric-add input')) as HTMLInputElement[];
-    expect(addInputs.length).toBeGreaterThanOrEqual(2);
-
-    app.unmount();
-    el.remove();
+    view.unmount();
   });
 
-  it('removes a metric when its remove button is clicked', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(labDetail)));
-    const { app, el } = mountDrawer({ labId: 'sorting', open: true });
+  it('carries TOML edits back into the form', async () => {
+    stubAPI();
+    const view = mountDrawer('perflab');
     await flush();
 
-    const removeBtns = Array.from(document.querySelectorAll('.metric-row__remove')) as HTMLButtonElement[];
-    expect(removeBtns).toHaveLength(2);
+    button('TOML').click();
+    await nextTick();
+    const editor = drawer().querySelector('[data-testid="toml-editor"]') as HTMLTextAreaElement;
+    setInput(editor, editor.value.replace('daily = 10', 'daily = 12'));
+    button('表单').click();
+    await nextTick();
 
-    removeBtns[0].click();
-    await flush();
+    expect(groups()).toHaveLength(2);
+    expect((groups()[0].querySelector('[data-testid="problem-daily"]') as HTMLInputElement).value).toBe('12');
 
-    const remainingRemoveBtns = Array.from(document.querySelectorAll('.metric-row__remove'));
-    expect(remainingRemoveBtns).toHaveLength(1);
-    expect(document.querySelector('[data-testid="lab-edit-drawer"]')!.textContent).not.toContain('score');
-    expect(document.querySelector('[data-testid="lab-edit-drawer"]')!.textContent).toContain('time_ms');
-
-    app.unmount();
-    el.remove();
+    view.unmount();
   });
 
-  it('adds a new metric via the add-metric form', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(labDetail)));
-    const { app, el } = mountDrawer({ labId: 'sorting', open: true });
+  it('stays in TOML mode and says why when the text cannot become the form', async () => {
+    stubAPI();
+    const view = mountDrawer('perflab');
     await flush();
 
-    const idInput = document.querySelector('.metric-add__id') as HTMLInputElement;
-    const nameInput = document.querySelector('.metric-add__name') as HTMLInputElement;
-    const unitInput = document.querySelector('.metric-add__unit') as HTMLInputElement;
-    idInput.value = 'accuracy';
-    idInput.dispatchEvent(new Event('input'));
-    nameInput.value = 'Accuracy';
-    nameInput.dispatchEvent(new Event('input'));
-    unitInput.value = '%';
-    unitInput.dispatchEvent(new Event('input'));
+    button('TOML').click();
+    await nextTick();
+    const editor = drawer().querySelector('[data-testid="toml-editor"]') as HTMLTextAreaElement;
+    setInput(editor, editor.value.replace('[problem.board]', '[problem.board]\ncolour = "red"'));
+    button('表单').click();
+    await nextTick();
 
-    const addForm = document.querySelector('.metric-add') as HTMLFormElement;
-    addForm.dispatchEvent(new Event('submit'));
-    await flush();
+    expect(drawer().querySelector('[data-testid="toml-editor"]')).not.toBeNull();
+    expect(drawer().querySelector('[data-testid="toml-error"]')?.textContent).toContain('problem[0].board.colour');
 
-    const metricRows = Array.from(document.querySelectorAll('.metric-row'));
-    expect(metricRows).toHaveLength(3);
-    expect(document.querySelector('[data-testid="lab-edit-drawer"]')!.textContent).toContain('accuracy');
-
-    app.unmount();
-    el.remove();
+    view.unmount();
   });
 
-  it('switches to TOML mode and shows a textarea with generated TOML', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(labDetail)));
-    const { app, el } = mountDrawer({ labId: 'sorting', open: true });
+  it('imports a new lab with POST', async () => {
+    const calls = stubAPI(() => json({ id: 'newlab' }, 201));
+    const view = mountDrawer(null);
     await flush();
 
-    const tomlTab = Array.from(document.querySelectorAll('.drawer__tab')).find((b) =>
-      b.textContent?.trim() === 'TOML'
-    ) as HTMLButtonElement;
-    expect(tomlTab).toBeDefined();
-    tomlTab.click();
-    await flush();
+    expect(groups()).toHaveLength(1);
+    setInput(drawer().querySelector('[data-testid="lab-id"]') as HTMLInputElement, 'newlab');
+    setInput(drawer().querySelector('[data-testid="lab-name"]') as HTMLInputElement, 'New Lab');
+    await save();
 
-    const textarea = document.querySelector('.toml-editor') as HTMLTextAreaElement;
-    expect(textarea).not.toBeNull();
-    expect(textarea.value).toContain('[lab]');
-    expect(textarea.value).toContain('name = "Sorting Lab"');
-    expect(textarea.value).toContain('[[metric]]');
-    expect(textarea.value).toContain('id = "score"');
+    const [post] = writes(calls);
+    expect(post.url).toBe('/api/admin/labs');
+    expect(post.init?.method).toBe('POST');
+    expect(JSON.parse(String(post.init?.body)).lab).toEqual({ id: 'newlab', name: 'New Lab', description: '' });
+    expect(view.onSaved).toHaveBeenCalledWith('newlab');
 
-    app.unmount();
-    el.remove();
+    view.unmount();
   });
 
-  it('switches back to form mode by parsing TOML from textarea', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(labDetail)));
-    const { app, el } = mountDrawer({ labId: 'sorting', open: true });
+  it('explains a rejected update', async () => {
+    stubAPI(() => json({ error: { code: 'problem_has_submissions', message: 'problem has submissions: "p1"' } }, 409));
+    const view = mountDrawer('perflab');
     await flush();
 
-    // switch to TOML
-    const tomlTab = Array.from(document.querySelectorAll('.drawer__tab')).find((b) =>
-      b.textContent?.trim() === 'TOML'
-    ) as HTMLButtonElement;
-    tomlTab.click();
-    await flush();
+    (drawer().querySelector('[data-testid="remove-problem"]') as HTMLButtonElement).click();
+    await save();
 
-    // edit TOML to change name
-    const textarea = document.querySelector('.toml-editor') as HTMLTextAreaElement;
-    textarea.value = textarea.value.replace('name = "Sorting Lab"', 'name = "Renamed Lab"');
-    textarea.dispatchEvent(new Event('input'));
-    await flush();
+    expect(drawer().querySelector('[data-testid="save-error"]')?.textContent).toBe('已有提交的题目不能删除：problem has submissions: "p1"');
+    expect(view.onSaved).not.toHaveBeenCalled();
 
-    // switch back to form
-    const formTab = Array.from(document.querySelectorAll('.drawer__tab')).find((b) =>
-      b.textContent?.trim() === '表单'
-    ) as HTMLButtonElement;
-    formTab.click();
-    await flush();
-
-    // form fields should reflect the TOML edit
-    const nameInput = document.querySelector('input[type="text"]') as HTMLInputElement;
-    expect(nameInput.value).toBe('Renamed Lab');
-
-    app.unmount();
-    el.remove();
-  });
-
-  it('shows TOML parse error when TOML is invalid and stays in TOML mode', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(labDetail)));
-    const { app, el } = mountDrawer({ labId: 'sorting', open: true });
-    await flush();
-
-    const tomlTab = Array.from(document.querySelectorAll('.drawer__tab')).find((b) =>
-      b.textContent?.trim() === 'TOML'
-    ) as HTMLButtonElement;
-    tomlTab.click();
-    await flush();
-
-    const textarea = document.querySelector('.toml-editor') as HTMLTextAreaElement;
-    textarea.value = '[invalid toml !!!';
-    textarea.dispatchEvent(new Event('input'));
-
-    const formTab = Array.from(document.querySelectorAll('.drawer__tab')).find((b) =>
-      b.textContent?.trim() === '表单'
-    ) as HTMLButtonElement;
-    formTab.click();
-    await flush();
-
-    expect(document.querySelector('.drawer__toml-error')).not.toBeNull();
-    // still in TOML mode
-    expect(document.querySelector('.toml-editor')).not.toBeNull();
-
-    app.unmount();
-    el.remove();
-  });
-
-  it('sends PUT request when saving an existing lab in form mode', async () => {
-    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
-      if (url.includes('/api/admin/labs/sorting') && !url.includes('PUT')) return jsonResponse(labDetail);
-      return jsonResponse({ id: 'sorting', name: 'Sorting Lab', manifest: labDetail.manifest });
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    const { app, el } = mountDrawer({ labId: 'sorting', open: true });
-    await flush();
-
-    const saveBtn = Array.from(document.querySelectorAll('button')).find((b) =>
-      b.textContent?.trim() === '保存修改'
-    ) as HTMLButtonElement;
-    saveBtn.click();
-    await flush();
-
-    const saveCalls = fetchMock.mock.calls.filter(([url, opts]) =>
-      String(url).includes('/api/admin/labs/sorting') && (opts as RequestInit)?.method === 'PUT'
-    );
-    expect(saveCalls).toHaveLength(1);
-    const body = JSON.parse((saveCalls[0][1] as RequestInit).body as string);
-    expect(body.Lab.Name).toBe('Sorting Lab');
-
-    app.unmount();
-    el.remove();
-  });
-
-  it('saves the schedule unchanged when the browser is not in UTC', async () => {
-    // datetime-local shows wall-clock time; a UTC display parsed back as
-    // local time used to shift every saved schedule by the zone offset.
-    const originalTZ = process.env.TZ;
-    process.env.TZ = 'Asia/Shanghai';
-    try {
-      const fetchMock = vi.fn(async (_url: string, opts?: RequestInit) =>
-        opts?.method === 'PUT' ? jsonResponse({ id: 'sorting' }) : jsonResponse(labDetail)
-      );
-      vi.stubGlobal('fetch', fetchMock);
-      const { app, el } = mountDrawer({ labId: 'sorting', open: true });
-      await flush();
-
-      const openInput = document.querySelectorAll<HTMLInputElement>('input[type="datetime-local"]')[1];
-      expect(openInput.value).toBe('2026-03-10T08:00');
-
-      (Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === '保存修改') as HTMLButtonElement).click();
-      await flush();
-
-      const put = fetchMock.mock.calls.find(([, opts]) => (opts as RequestInit | undefined)?.method === 'PUT');
-      const body = JSON.parse((put![1] as RequestInit).body as string);
-      expect(Date.parse(body.Schedule.Open)).toBe(Date.parse('2026-03-10T00:00:00Z'));
-
-      app.unmount();
-      el.remove();
-    } finally {
-      // Assigning undefined to an env var stores the string "undefined".
-      if (originalTZ === undefined) delete process.env.TZ;
-      else process.env.TZ = originalTZ;
-    }
-  });
-
-  it('sends POST request when creating a new lab in form mode', async () => {
-    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
-      jsonResponse({ id: 'new-lab', name: 'New Lab', manifest: {} }, 201)
-    );
-    vi.stubGlobal('fetch', fetchMock);
-    const { app, el } = mountDrawer({ labId: null, open: true });
-    await flush();
-
-    const idInput = document.querySelector('input[placeholder*="perf-p1-edge"]') as HTMLInputElement;
-    idInput.value = 'new-lab';
-    idInput.dispatchEvent(new Event('input'));
-
-    const nameInput = document.querySelector('input[type="text"]') as HTMLInputElement;
-    // find the Name input (second text input after Lab ID)
-    const textInputs = Array.from(document.querySelectorAll('input[type="text"]')) as HTMLInputElement[];
-    const nameField = textInputs[1];
-    nameField.value = 'New Lab';
-    nameField.dispatchEvent(new Event('input'));
-    await flush();
-
-    const createBtn = Array.from(document.querySelectorAll('button')).find((b) =>
-      b.textContent?.trim() === '创建实验'
-    ) as HTMLButtonElement;
-    createBtn.click();
-    await flush();
-
-    const postCalls = fetchMock.mock.calls.filter(([url, opts]) =>
-      String(url) === '/api/admin/labs' && (opts as RequestInit)?.method === 'POST'
-    );
-    expect(postCalls).toHaveLength(1);
-    const body = JSON.parse((postCalls[0][1] as RequestInit).body as string);
-    expect(body.Lab.ID).toBe('new-lab');
-
-    app.unmount();
-    el.remove();
-  });
-
-  it('sends raw TOML body when saving in TOML mode', async () => {
-    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
-      if (url.includes('/api/admin/labs/sorting')) return jsonResponse(labDetail);
-      return jsonResponse({ id: 'sorting' });
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    const { app, el } = mountDrawer({ labId: 'sorting', open: true });
-    await flush();
-
-    const tomlTab = Array.from(document.querySelectorAll('.drawer__tab')).find((b) =>
-      b.textContent?.trim() === 'TOML'
-    ) as HTMLButtonElement;
-    tomlTab.click();
-    await flush();
-
-    const saveBtn = Array.from(document.querySelectorAll('button')).find((b) =>
-      b.textContent?.trim() === '保存修改'
-    ) as HTMLButtonElement;
-    saveBtn.click();
-    await flush();
-
-    const saveCalls = fetchMock.mock.calls.filter(([url, opts]) =>
-      String(url).includes('/api/admin/labs/sorting') && (opts as RequestInit)?.method === 'PUT'
-    );
-    expect(saveCalls).toHaveLength(1);
-    const opts = saveCalls[0][1] as RequestInit;
-    const headers = opts.headers as Headers;
-    expect(headers.get('Content-Type')).toContain('text/plain');
-    expect(typeof opts.body).toBe('string');
-    expect(opts.body as string).toContain('[lab]');
-
-    app.unmount();
-    el.remove();
+    view.unmount();
   });
 });

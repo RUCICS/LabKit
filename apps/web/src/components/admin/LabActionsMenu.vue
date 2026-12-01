@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 
 type Action = 'reset-daily' | 'grant-bonus' | 'reset-bonus';
 
-defineProps<{
+const props = defineProps<{
   labId: string;
+  problemId: string;
 }>();
+
+/** Identifies this problem's menu in test ids and labels. */
+const target = computed(() => `${props.labId}-${props.problemId}`);
 
 const emit = defineEmits<{
   (e: 'pick', action: Action): void;
@@ -54,33 +58,33 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="root" class="lab-actions" :data-testid="`lab-actions-${labId}`">
+  <div ref="root" class="lab-actions" :data-testid="`lab-actions-${target}`">
     <button
       type="button"
       class="button button--sm button--ghost button--icon lab-actions__trigger"
       :class="{ 'is-open': open }"
       :aria-expanded="open"
       :aria-haspopup="true"
-      :aria-label="`${labId} 的更多操作`"
-      :data-testid="`lab-actions-trigger-${labId}`"
+      :aria-label="`${labId}/${problemId} 的更多操作`"
+      :data-testid="`lab-actions-trigger-${target}`"
       @click.stop="toggle"
     >
       ⋯
     </button>
     <Transition name="menu">
       <div v-if="open" class="lab-actions__menu" role="menu">
-        <button type="button" class="lab-actions__item" role="menuitem" :data-testid="`lab-actions-${labId}-reset-daily`" @click="pick('reset-daily')">
+        <button type="button" class="lab-actions__item" role="menuitem" :data-testid="`lab-actions-${target}-reset-daily`" @click="pick('reset-daily')">
           重置今日配额
-          <span class="lab-actions__sub">清空所有人今天的已用次数</span>
+          <span class="lab-actions__sub">清空本题所有人今天的已用次数</span>
         </button>
-        <button type="button" class="lab-actions__item" role="menuitem" :data-testid="`lab-actions-${labId}-grant-bonus`" @click="pick('grant-bonus')">
+        <button type="button" class="lab-actions__item" role="menuitem" :data-testid="`lab-actions-${target}-grant-bonus`" @click="pick('grant-bonus')">
           发放额外次数
-          <span class="lab-actions__sub">给每位参与者增加若干次</span>
+          <span class="lab-actions__sub">给本题每位参与者增加若干次</span>
         </button>
         <div class="lab-actions__divider" role="separator" />
-        <button type="button" class="lab-actions__item lab-actions__item--danger" role="menuitem" :data-testid="`lab-actions-${labId}-reset-bonus`" @click="pick('reset-bonus')">
+        <button type="button" class="lab-actions__item lab-actions__item--danger" role="menuitem" :data-testid="`lab-actions-${target}-reset-bonus`" @click="pick('reset-bonus')">
           清零额外次数
-          <span class="lab-actions__sub">移除本实验所有额外次数</span>
+          <span class="lab-actions__sub">移除本题所有额外次数</span>
         </button>
       </div>
     </Transition>

@@ -1,5 +1,6 @@
-import type { LabManifest, LeaderboardMetricSort, QuotaSummary } from '../components/board/types';
+import type { LeaderboardMetricSort, QuotaSummary } from '../components/board/types';
 
+/** Where a lab or problem stands in its schedule; the API computes it. */
 export type LabPhase = 'upcoming' | 'open' | 'closed';
 
 export interface LabMetric {
@@ -9,51 +10,96 @@ export interface LabMetric {
   unit: string;
 }
 
-export interface LabSchedule {
+/** A problem as `GET /api/labs[/{lab}]` returns it (evaluator image removed). */
+export interface Problem {
+  id: string;
+  name: string;
+  description: string;
+  submit: { files: string[]; max_size: string };
+  eval: { timeout: number };
+  quota: { daily: number; free: string[] };
+  metrics: LabMetric[];
+  board: { rank_by: string; pick: boolean; rank_all: boolean | null };
+  /** The effective window: the problem's overrides on top of the lab schedule. */
+  schedule: { open: string; close: string };
+  /** Only what the problem sets itself; a missing key inherits the lab. */
+  schedule_override: { open?: string; close?: string };
+  phase: LabPhase;
+}
+
+/** The viewer's standing on one problem's default board. */
+export interface Standing {
+  problem_id: string;
+  /** Omitted while the viewer has no rank on the default board. */
+  rank?: number;
+  ranked: number;
+  score?: { metric_id: string; value: number };
+  quota?: QuotaSummary;
+}
+
+export interface Lab {
+  id: string;
+  name: string;
+  description: string;
+  schedule: { visible: string; open: string; close: string };
+  phase: LabPhase;
+  visible: boolean;
+  problems: Problem[];
+  manifest_updated_at: string;
+  /** Present on `GET /api/labs/{lab}` when the request carries a browser session. */
+  viewer?: { problems: Standing[] };
+}
+
+export interface TimeWindow {
   open: number;
   close: number;
 }
 
+export function problemWindow(problem: Problem): TimeWindow {
+  return { open: Date.parse(problem.schedule.open), close: Date.parse(problem.schedule.close) };
+}
+
 /**
- * The API serialises the manifest with Go field names (`Metrics[].ID`,
- * `Schedule.Close`, ...). Every view reads the manifest through these
- * accessors so that casing is handled in exactly one place.
+ * The span a lab actually runs: from the earliest problem opening to the
+ * latest problem closing. Problem overrides can reach past the lab default.
  */
-export function getLabMetrics(manifest: LabManifest | undefined): LabMetric[] {
-  return (manifest?.Metrics ?? []).map((metric) => ({
-    id: metric.ID,
-    name: metric.Name,
-    sort: metric.Sort,
-    unit: metric.Unit ?? ''
-  }));
-}
-
-export function getLabSubmit(manifest: LabManifest | undefined) {
+export function labSpan(lab: Lab): TimeWindow {
+  const windows = lab.problems.map(problemWindow);
   return {
-    files: manifest?.Submit?.Files ?? [],
-    maxSize: manifest?.Submit?.MaxSize ?? ''
+    open: Math.min(...windows.map((window) => window.open)),
+    close: Math.max(...windows.map((window) => window.close))
   };
 }
 
-export function getLabDailyQuota(manifest: LabManifest | undefined) {
-  return manifest?.Quota?.Daily ?? 0;
+/**
+ * Short label of a problem: its position (P1, P2, ...) in a lab with several
+ * problems, its id when it is the lab's only one. URLs and CLI commands
+ * always use the id.
+ */
+export function problemLabel(lab: Lab, problemId: string) {
+  const index = lab.problems.findIndex((problem) => problem.id === problemId);
+  if (index < 0) {
+    throw new Error(`problem ${problemId} is not in lab ${lab.id}`);
+  }
+  return lab.problems.length > 1 ? `P${index + 1}` : problemId;
 }
 
-export function getLabSchedule(manifest: LabManifest | undefined): LabSchedule {
-  return {
-    open: Date.parse(manifest?.Schedule?.Open ?? ''),
-    close: Date.parse(manifest?.Schedule?.Close ?? '')
-  };
+export function labPath(labId: string) {
+  return `/labs/${encodeURIComponent(labId)}`;
 }
 
-export function getLabPhase(schedule: LabSchedule, now = Date.now()): LabPhase {
-  if (!Number.isNaN(schedule.open) && now < schedule.open) {
-    return 'upcoming';
-  }
-  if (!Number.isNaN(schedule.close) && now > schedule.close) {
-    return 'closed';
-  }
-  return 'open';
+export function problemPath(labId: string, problemId: string) {
+  return `${labPath(labId)}/${encodeURIComponent(problemId)}`;
+}
+
+/** Base of the per-problem student API. */
+export function problemAPI(labId: string, problemId: string) {
+  return `/api/labs/${encodeURIComponent(labId)}/problems/${encodeURIComponent(problemId)}`;
+}
+
+/** The metric a problem ranks by, which history and standings summarise. */
+export function rankMetric(problem: Problem): LabMetric | null {
+  return problem.metrics.find((metric) => metric.id === problem.board.rank_by) ?? problem.metrics[0] ?? null;
 }
 
 export function labPhaseLabel(phase: LabPhase) {
@@ -80,19 +126,15 @@ export function labPhaseTone(phase: LabPhase) {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** One line describing where a lab is in its schedule, e.g. "12月14日 23:59 截止 · 剩 13 天". */
-export function describeSchedule(schedule: LabSchedule, now = Date.now()) {
-  const phase = getLabPhase(schedule, now);
+/** One line describing where a window stands, e.g. "12月14日 23:59 截止 · 剩 13 天". */
+export function describeSchedule(phase: LabPhase, window: TimeWindow, now = Date.now()) {
   if (phase === 'upcoming') {
-    return `${formatDate(schedule.open)} 开放`;
+    return `${formatDate(window.open)} 开放`;
   }
   if (phase === 'closed') {
-    return `${formatDate(schedule.close)} 已截止`;
+    return `${formatDate(window.close)} 已截止`;
   }
-  if (Number.isNaN(schedule.close)) {
-    return '';
-  }
-  return `${formatDateTime(schedule.close)} 截止 · ${formatRemaining(schedule.close - now)}`;
+  return `${formatDateTime(window.close)} 截止 · ${formatRemaining(window.close - now)}`;
 }
 
 export function formatRemaining(ms: number) {

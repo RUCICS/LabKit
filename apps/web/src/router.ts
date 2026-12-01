@@ -9,7 +9,10 @@ import GradesIndexView from './views/GradesIndexView.vue';
 import HistoryView from './views/HistoryView.vue';
 import LabLayout from './views/LabLayout.vue';
 import LabListView from './views/LabListView.vue';
+import LabOverviewView from './views/LabOverviewView.vue';
 import LoginView from './views/LoginView.vue';
+import ProblemIntroView from './views/ProblemIntroView.vue';
+import ProblemLayout from './views/ProblemLayout.vue';
 import ProfileView from './views/ProfileView.vue';
 import SubmitView from './views/SubmitView.vue';
 import LeaderboardView from './views/LeaderboardView.vue';
@@ -25,26 +28,42 @@ export function createAppRouter(history = createWebHistory()) {
         component: LabListView
       },
       {
-        // Board, history and grade share one header (title, schedule, tabs)
-        // that stays mounted while the tab content changes underneath it.
+        // The lab overview and grade share one header that stays mounted
+        // while the tab content changes underneath it. `grade` is a static
+        // segment, so it outranks the problem route below; the API reserves
+        // it (and `board`) as problem ids for the same reason.
         path: '/labs/:labID',
         component: LabLayout,
         props: (route) => ({
           labId: String(route.params.labID)
         }),
         children: [
-          { path: '', redirect: (to) => `/labs/${encodeURIComponent(String(to.params.labID))}/board` },
-          { path: 'board', name: 'leaderboard', component: LeaderboardView },
-          { path: 'history', name: 'history', component: HistoryView },
+          { path: '', name: 'lab-overview', component: LabOverviewView },
           { path: 'grade', name: 'lab-grade', component: GradeView }
         ]
       },
       {
-        path: '/labs/:labID/submit',
+        // A problem opens on its description; board and history are tabs
+        // under the same header.
+        path: '/labs/:labID/:problemID',
+        component: ProblemLayout,
+        props: (route) => ({
+          labId: String(route.params.labID),
+          problemId: String(route.params.problemID)
+        }),
+        children: [
+          { path: '', name: 'problem-intro', component: ProblemIntroView },
+          { path: 'board', name: 'leaderboard', component: LeaderboardView },
+          { path: 'history', name: 'history', component: HistoryView }
+        ]
+      },
+      {
+        path: '/labs/:labID/:problemID/submit',
         name: 'submit',
         component: SubmitView,
         props: (route) => ({
-          labId: String(route.params.labID)
+          labId: String(route.params.labID),
+          problemId: String(route.params.problemID)
         })
       },
       {
@@ -94,11 +113,12 @@ export function createAppRouter(history = createWebHistory()) {
         component: AdminLabsView
       },
       {
-        path: '/admin/labs/:labID/queue',
+        path: '/admin/labs/:labID/problems/:problemID/queue',
         name: 'admin-queue',
         component: AdminQueueView,
         props: (route) => ({
-          labId: String(route.params.labID)
+          labId: String(route.params.labID),
+          problemId: String(route.params.problemID)
         })
       }
     ]

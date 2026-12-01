@@ -2,9 +2,19 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 import VerdictBadge from '../components/chrome/VerdictBadge.vue';
-import type { LeaderboardLabDetail, QuotaSummary } from '../components/board/types';
+import type { QuotaSummary } from '../components/board/types';
 import { readAPIError } from '../lib/http';
-import { formatQuotaSummary, formatScore, formatShortTime, getLabMetrics, metricDecimals, type LabMetric } from '../lib/labs';
+import {
+  formatQuotaSummary,
+  formatScore,
+  formatShortTime,
+  metricDecimals,
+  problemAPI,
+  problemPath,
+  rankMetric,
+  type Lab,
+  type Problem
+} from '../lib/labs';
 import { login } from '../lib/session';
 
 type Score = { metric_id: string; value: number };
@@ -27,8 +37,8 @@ type SubmissionDetail = HistoryItem & {
 };
 
 const props = defineProps<{
-  labId: string;
-  lab: LeaderboardLabDetail | null;
+  lab: Lab;
+  problem: Problem;
 }>();
 
 const route = useRoute();
@@ -44,11 +54,9 @@ const quota = ref<QuotaSummary | null>(null);
 /** The submission just made from the submit page, highlighted on arrival. */
 const freshId = computed(() => (typeof route.query.submitted === 'string' ? route.query.submitted : ''));
 
-const metrics = computed(() => getLabMetrics(props.lab?.manifest));
-const primaryMetric = computed<LabMetric | null>(() => {
-  const rankBy = props.lab?.manifest?.Board?.RankBy;
-  return metrics.value.find((metric) => metric.id === rankBy) ?? metrics.value[0] ?? null;
-});
+const api = computed(() => problemAPI(props.lab.id, props.problem.id));
+const metrics = computed(() => props.problem.metrics);
+const primaryMetric = computed(() => rankMetric(props.problem));
 
 const best = computed(() => {
   const metric = primaryMetric.value;
@@ -163,7 +171,7 @@ async function loadHistory(options: { silent?: boolean } = {}) {
     state.value = 'loading';
   }
   try {
-    const response = await fetch(`/api/labs/${encodeURIComponent(props.labId)}/history`, { credentials: 'include' });
+    const response = await fetch(`${api.value}/history`, { credentials: 'include' });
     if (response.status === 401) {
       state.value = 'unauthorized';
       return;
@@ -216,7 +224,7 @@ async function toggleDetail(item: HistoryItem) {
 async function fetchDetail(id: string) {
   detailLoadingId.value = id;
   try {
-    const response = await fetch(`/api/labs/${encodeURIComponent(props.labId)}/submissions/${id}`, {
+    const response = await fetch(`${api.value}/submissions/${encodeURIComponent(id)}`, {
       credentials: 'include'
     });
     if (!response.ok) {
@@ -230,7 +238,7 @@ async function fetchDetail(id: string) {
   }
 }
 
-watch(() => props.labId, () => void loadHistory(), { immediate: true });
+watch(api, () => void loadHistory(), { immediate: true });
 
 onBeforeUnmount(stopPolling);
 </script>
@@ -251,8 +259,14 @@ onBeforeUnmount(stopPolling);
 
     <section v-else-if="history.length === 0" class="state" data-testid="history-empty">
       <p class="state__title">还没有提交</p>
-      <p class="state__desc">在网页上提交，或在终端里运行 <code>labkit submit</code>。</p>
-      <RouterLink :to="`/labs/${encodeURIComponent(labId)}/submit`" class="button button--primary">提交新版本</RouterLink>
+      <p class="state__desc">在网页上提交，或在终端里运行 <code>labkit submit {{ problem.id }}</code>。</p>
+      <RouterLink
+        v-if="problem.phase === 'open'"
+        :to="`${problemPath(lab.id, problem.id)}/submit`"
+        class="button button--primary"
+      >
+        提交新版本
+      </RouterLink>
     </section>
 
     <template v-else>

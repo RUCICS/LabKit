@@ -24,14 +24,14 @@ describe('router', () => {
     expect(router.currentRoute.value.query.user_code).toBe('ABCD-EFGH');
   });
 
-  it('routes lab history URLs to the history screen', async () => {
+  it('routes problem history URLs to the history screen', async () => {
     const router = createAppRouter(createMemoryHistory());
 
-    await router.push('/labs/sorting/history');
+    await router.push('/labs/perflab/p1/history');
     await router.isReady();
 
     expect(router.currentRoute.value.name).toBe('history');
-    expect(router.currentRoute.value.params.labID).toBe('sorting');
+    expect(router.currentRoute.value.params).toMatchObject({ labID: 'perflab', problemID: 'p1' });
   });
 
   it('redirects the legacy /devices path to /profile', async () => {
@@ -74,33 +74,66 @@ describe('router', () => {
     expect(router.currentRoute.value.path).toBe('/grade');
   });
 
-  it('routes lab-scoped grade URLs to the grade screen', async () => {
+  it('routes the lab grade URL to the lab grade tab, not to a problem named grade', async () => {
     const router = createAppRouter(createMemoryHistory());
 
-    await router.push('/labs/colab-2026-p2/grade');
+    await router.push('/labs/perflab/grade');
     await router.isReady();
 
     expect(router.currentRoute.value.name).toBe('lab-grade');
-    expect(router.currentRoute.value.params.labID).toBe('colab-2026-p2');
+    expect(router.currentRoute.value.params.labID).toBe('perflab');
+    expect(router.currentRoute.value.params.problemID).toBeUndefined();
   });
 
-  it('opens a lab on its leaderboard tab', async () => {
+  it('opens a lab on its overview', async () => {
     const router = createAppRouter(createMemoryHistory());
 
-    await router.push('/labs/perf-p1-edge');
+    await router.push('/labs/perflab');
+    await router.isReady();
+
+    expect(router.currentRoute.value.name).toBe('lab-overview');
+    expect(router.currentRoute.value.path).toBe('/labs/perflab');
+  });
+
+  it('opens a problem on its description by default', async () => {
+    const router = createAppRouter(createMemoryHistory());
+
+    await router.push('/labs/perflab/p1');
+    await router.isReady();
+
+    expect(router.currentRoute.value.name).toBe('problem-intro');
+    expect(router.currentRoute.value.path).toBe('/labs/perflab/p1');
+    expect(router.currentRoute.value.params).toMatchObject({ labID: 'perflab', problemID: 'p1' });
+  });
+
+  it('routes a problem board URL to the leaderboard tab', async () => {
+    const router = createAppRouter(createMemoryHistory());
+
+    await router.push('/labs/perflab/p2/board');
     await router.isReady();
 
     expect(router.currentRoute.value.name).toBe('leaderboard');
-    expect(router.currentRoute.value.path).toBe('/labs/perf-p1-edge/board');
+    expect(router.currentRoute.value.params).toMatchObject({ labID: 'perflab', problemID: 'p2' });
   });
 
-  it('routes the submit page outside the lab tabs', async () => {
+  it('routes the submit page outside the problem tabs', async () => {
     const router = createAppRouter(createMemoryHistory());
 
-    await router.push('/labs/perf-p1-edge/submit');
+    await router.push('/labs/perflab/p1/submit');
     await router.isReady();
 
     expect(router.currentRoute.value.name).toBe('submit');
     expect(router.currentRoute.value.matched).toHaveLength(1);
+    expect(router.currentRoute.value.params).toMatchObject({ labID: 'perflab', problemID: 'p1' });
+  });
+
+  it('routes the admin queue per problem', async () => {
+    const router = createAppRouter(createMemoryHistory());
+
+    await router.push('/admin/labs/perflab/problems/p1/queue');
+    await router.isReady();
+
+    expect(router.currentRoute.value.name).toBe('admin-queue');
+    expect(router.currentRoute.value.params).toMatchObject({ labID: 'perflab', problemID: 'p1' });
   });
 });

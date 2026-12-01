@@ -67,3 +67,27 @@ export function fileNameFromDisposition(disposition: string | null, fallback: st
   const match = disposition.match(/filename="?([^"]+)"?/i);
   return match?.[1]?.trim() || fallback;
 }
+
+/** Base of the per-problem admin API. */
+export function adminProblemAPI(labId: string, problemId: string) {
+  return `/api/admin/labs/${encodeURIComponent(labId)}/problems/${encodeURIComponent(problemId)}`;
+}
+
+/** Downloads one problem's ranking as CSV; throws with the API's message on failure. */
+export async function downloadRanking(labId: string, problemId: string): Promise<void> {
+  const response = await fetch(`${adminProblemAPI(labId, problemId)}/ranking.csv`, {
+    headers: authorizedAdminHeaders()
+  });
+  if (!response.ok) {
+    throw new Error(await readAPIError(response, '排名导出失败'));
+  }
+  const blob = await response.blob();
+  const objectURL = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectURL;
+  link.download = fileNameFromDisposition(response.headers.get('Content-Disposition'), `${labId}-${problemId}-ranking.csv`);
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(objectURL);
+}

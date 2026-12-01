@@ -1,27 +1,64 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
+import ProblemSwitcher from './ProblemSwitcher.vue';
 import StatusBadge from './StatusBadge.vue';
 import SlidingTabs from './SlidingTabs.vue';
-import type { LeaderboardLabDetail } from '../board/types';
-import { describeSchedule, getLabPhase, getLabSchedule } from '../../lib/labs';
+import {
+  describeSchedule,
+  formatDate,
+  formatDateTime,
+  labPath,
+  labSpan,
+  problemLabel,
+  problemPath,
+  problemWindow,
+  type Lab
+} from '../../lib/labs';
 
+/**
+ * Header of the lab pages, or of one problem's pages when `problemId` is
+ * set: breadcrumb, title and status, schedule line, tabs.
+ */
 const props = defineProps<{
   labId: string;
   /** Null until the lab detail has loaded, or when it could not be loaded. */
-  lab: LeaderboardLabDetail | null;
+  lab: Lab | null;
+  problemId?: string;
 }>();
 
-const schedule = computed(() => getLabSchedule(props.lab?.manifest));
-const phase = computed(() => getLabPhase(schedule.value));
-const title = computed(() => props.lab?.name?.trim() || props.labId);
-const scheduleLine = computed(() => (props.lab ? describeSchedule(schedule.value) : ''));
-const base = computed(() => `/labs/${encodeURIComponent(props.labId)}`);
-const tabs = computed(() => [
-  { to: `${base.value}/board`, label: '排行榜' },
-  { to: `${base.value}/history`, label: '提交记录' },
-  { to: `${base.value}/grade`, label: '成绩' }
-]);
+const problem = computed(() =>
+  props.problemId === undefined ? null : props.lab?.problems.find((entry) => entry.id === props.problemId) ?? null
+);
+const labTitle = computed(() => props.lab?.name?.trim() || props.labId);
+const phase = computed(() => (props.problemId === undefined ? props.lab?.phase : problem.value?.phase) ?? null);
+const scheduleLine = computed(() => {
+  const lab = props.lab;
+  if (!lab) return '';
+  if (props.problemId === undefined) {
+    const span = labSpan(lab);
+    const count = `${lab.problems.length} 道题`;
+    if (lab.phase === 'closed') return `${formatDate(span.close)} 已截止 · ${count}`;
+    return `${formatDate(span.open)} 开放 · ${formatDateTime(span.close)} 截止 · ${count}`;
+  }
+  if (!problem.value) return '';
+  return `${describeSchedule(problem.value.phase, problemWindow(problem.value))} · 每日 ${problem.value.quota.daily} 次`;
+});
+const tabs = computed(() => {
+  if (props.problemId === undefined) {
+    const base = labPath(props.labId);
+    return [
+      { to: base, label: '概览' },
+      { to: `${base}/grade`, label: '成绩' }
+    ];
+  }
+  const base = problemPath(props.labId, props.problemId);
+  return [
+    { to: base, label: '题目说明' },
+    { to: `${base}/board`, label: '排行榜' },
+    { to: `${base}/history`, label: '提交记录' }
+  ];
+});
 </script>
 
 <template>
@@ -29,19 +66,33 @@ const tabs = computed(() => [
     <nav class="lab-header__crumbs" aria-label="面包屑">
       <RouterLink to="/" class="lab-header__crumb">实验</RouterLink>
       <span aria-hidden="true">/</span>
-      <span class="mono">{{ labId }}</span>
+      <template v-if="problemId === undefined">
+        <span>{{ labTitle }}</span>
+      </template>
+      <template v-else>
+        <RouterLink :to="labPath(labId)" class="lab-header__crumb">{{ labTitle }}</RouterLink>
+        <span aria-hidden="true">/</span>
+        <ProblemSwitcher v-if="lab && problem" :lab="lab" :problem-id="problemId" />
+        <span v-else class="mono">{{ problemId }}</span>
+      </template>
     </nav>
 
     <div class="lab-header__row">
-      <h1 class="lab-header__title">{{ title }}</h1>
+      <h1 class="lab-header__title">
+        <template v-if="problemId === undefined">{{ labTitle }}</template>
+        <template v-else-if="lab && problem">
+          <span class="lab-header__pid mono">{{ problemLabel(lab, problem.id) }}</span>{{ problem.name }}
+        </template>
+        <template v-else>{{ problemId }}</template>
+      </h1>
       <Transition name="fade">
-        <StatusBadge v-if="lab" :phase="phase" />
+        <StatusBadge v-if="phase" :phase="phase" />
       </Transition>
     </div>
 
     <RouterLink
-      v-if="lab && phase === 'open'"
-      :to="`${base}/submit`"
+      v-if="problemId !== undefined && problem?.phase === 'open'"
+      :to="`${problemPath(labId, problemId)}/submit`"
       class="button button--primary lab-header__submit"
       data-testid="submit-link"
     >
@@ -50,7 +101,7 @@ const tabs = computed(() => [
 
     <p class="lab-header__meta">{{ scheduleLine }}&nbsp;</p>
 
-    <SlidingTabs :tabs="tabs" label="实验导航" />
+    <SlidingTabs :tabs="tabs" :label="problemId === undefined ? '实验导航' : '题目导航'" />
   </header>
 </template>
 
@@ -97,6 +148,12 @@ const tabs = computed(() => [
   font-weight: 650;
   line-height: 1.3;
   letter-spacing: -0.015em;
+}
+
+.lab-header__pid {
+  margin-right: 10px;
+  color: var(--text-3);
+  font-weight: 500;
 }
 
 .lab-header__submit {

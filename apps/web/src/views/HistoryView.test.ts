@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import HistoryView from './HistoryView.vue';
-import type { LeaderboardLabDetail } from '../components/board/types';
+import { json as jsonResponse, makeLab, makeProblem } from '../test/fixtures';
 
 async function flushPromises() {
   await Promise.resolve();
@@ -10,37 +10,26 @@ async function flushPromises() {
   await nextTick();
 }
 
-function jsonResponse(payload: unknown, status = 200) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => payload,
-    text: async () => JSON.stringify(payload)
-  } as Response;
-}
+const kernel = makeProblem({
+  id: 'p1',
+  name: 'Edge Detection',
+  metrics: [{ id: 'speedup', name: 'Speedup', sort: 'desc', unit: 'x' }],
+  board: { rank_by: 'speedup', pick: false, rank_all: null },
+  submit: { files: ['kernel.c'], max_size: '1MB' }
+});
+const perfLab = makeLab({ id: 'perf', name: 'Perf', problems: [kernel] });
 
-const perfLab: LeaderboardLabDetail = {
-  id: 'perf',
-  name: 'Perf',
-  manifest: {
-    Metrics: [{ ID: 'speedup', Name: 'Speedup', Sort: 'desc', Unit: 'x' }],
-    Board: { RankBy: 'speedup' },
-    Schedule: { Open: '2026-01-01T00:00:00Z', Close: '2099-01-01T00:00:00Z' },
-    Submit: { Files: ['kernel.c'], MaxSize: '1MB' }
-  }
-};
-
-/** HistoryView is a tab of the lab layout, which passes the lab id and detail down. */
-async function mountHistory(labId = 'perf', lab: LeaderboardLabDetail | null = perfLab, query = '') {
+/** HistoryView is a tab of the problem layout, which passes the lab and problem down. */
+async function mountHistory(query = '') {
   const el = document.createElement('div');
   document.body.appendChild(el);
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/labs/:labID/:tab', component: { render: () => null } }]
+    routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }]
   });
-  await router.push(`/labs/${labId}/history${query}`);
+  await router.push(`/labs/perf/p1/history${query}`);
   await router.isReady();
-  const app = createApp(defineComponent({ render: () => h(HistoryView, { labId, lab }) }));
+  const app = createApp(defineComponent({ render: () => h(HistoryView, { lab: perfLab, problem: kernel }) }));
   app.use(router);
   app.mount(el);
   await flushPromises();
@@ -69,7 +58,7 @@ describe('HistoryView', () => {
   it('lists submissions with their scores and expands a detail with the evaluator report', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.endsWith('/api/labs/perf/history')) {
+      if (url.endsWith('/api/labs/perf/problems/p1/history')) {
         return jsonResponse({
           submissions: [
             { id: '22222222-2222-7222-8222-222222222222', status: 'queued', created_at: '2026-03-31T11:00:00Z' },
@@ -92,7 +81,7 @@ describe('HistoryView', () => {
           quota: { daily: 3, used: 1, left: 2, reset_hint: '00:00 Asia/Shanghai' }
         });
       }
-      if (url.endsWith('/api/labs/perf/submissions/11111111-1111-7111-8111-111111111111')) {
+      if (url.endsWith('/api/labs/perf/problems/p1/submissions/11111111-1111-7111-8111-111111111111')) {
         return jsonResponse({
           id: '11111111-1111-7111-8111-111111111111',
           status: 'done',
@@ -132,7 +121,7 @@ describe('HistoryView', () => {
     let historyCalls = 0;
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.endsWith('/api/labs/perf/history')) {
+      if (url.endsWith('/api/labs/perf/problems/p1/history')) {
         historyCalls++;
         const status = historyCalls === 1 ? 'queued' : 'done';
         return jsonResponse({
@@ -166,12 +155,12 @@ describe('HistoryView', () => {
     let detailCalls = 0;
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.endsWith('/api/labs/perf/history')) {
+      if (url.endsWith('/api/labs/perf/problems/p1/history')) {
         return jsonResponse({
           submissions: [{ id, status: finished ? 'done' : 'queued', verdict: finished ? 'scored' : undefined, created_at: '2026-12-01T10:00:00Z' }]
         });
       }
-      if (url.endsWith(`/api/labs/perf/submissions/${id}`)) {
+      if (url.endsWith(`/api/labs/perf/problems/p1/submissions/${id}`)) {
         detailCalls++;
         return jsonResponse(
           finished
@@ -215,7 +204,7 @@ describe('HistoryView', () => {
       )
     );
 
-    const view = await mountHistory('perf', perfLab, '?submitted=new-1');
+    const view = await mountHistory('?submitted=new-1');
 
     const items = document.querySelectorAll('[data-testid="history-item"]');
     expect(items[0]?.classList.contains('history-item--fresh')).toBe(true);

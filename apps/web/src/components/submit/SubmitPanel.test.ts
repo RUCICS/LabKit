@@ -82,7 +82,7 @@ afterEach(() => {
 
 describe('SubmitPanel', () => {
   it('enables submit only once every required file has content', async () => {
-    const view = mountPanel({ labId: 'perf', files: ['kernel.c', 'README.md'], open: true });
+    const view = mountPanel({ labId: 'perf', problemId: 'p1', files: ['kernel.c', 'README.md'], open: true });
     await nextTick();
 
     expect(submitButton().disabled).toBe(true);
@@ -103,7 +103,7 @@ describe('SubmitPanel', () => {
       jsonResponse({ id: 'sub-1', status: 'queued', quota: { daily: 5, used: 1, left: 4, reset_hint: '' } }, 201)
     );
     vi.stubGlobal('fetch', fetchMock);
-    const view = mountPanel({ labId: 'perf', files: ['kernel.c', 'README.md'], maxSize: '1MB', open: true });
+    const view = mountPanel({ labId: 'perf', problemId: 'p1', files: ['kernel.c', 'README.md'], maxSize: '1MB', open: true });
     await nextTick();
 
     await usePaste('kernel.c');
@@ -120,7 +120,7 @@ describe('SubmitPanel', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe('/api/labs/perf/submit');
+    expect(url).toBe('/api/labs/perf/problems/p1/submit');
     expect(init.method).toBe('POST');
     expect(init.credentials).toBe('include');
     expect(new Headers(init.headers).get('X-LabKit-Client')).toBe('web');
@@ -142,7 +142,7 @@ describe('SubmitPanel', () => {
       'fetch',
       vi.fn(async () => jsonResponse({ error: { message: 'Daily submission limit reached (5/5).' } }, 429))
     );
-    const view = mountPanel({ labId: 'perf', files: ['kernel.c'], open: true });
+    const view = mountPanel({ labId: 'perf', problemId: 'p1', files: ['kernel.c'], open: true });
     await nextTick();
 
     await usePaste('kernel.c');
@@ -158,7 +158,7 @@ describe('SubmitPanel', () => {
   });
 
   it('does not offer a form when the lab is not open', async () => {
-    const view = mountPanel({ labId: 'perf', files: ['kernel.c'], open: false });
+    const view = mountPanel({ labId: 'perf', problemId: 'p1', files: ['kernel.c'], open: false });
     await nextTick();
 
     expect(document.querySelector('form')).toBeNull();
@@ -170,6 +170,7 @@ describe('SubmitPanel', () => {
   it('warns that a bonus credit will be spent once the daily quota is used up', async () => {
     const view = mountPanel({
       labId: 'perf',
+      problemId: 'p1',
       files: ['kernel.c'],
       open: true,
       quota: { daily: 5, used: 5, left: 0, reset_hint: '00:00 Asia/Shanghai', bonus: { remaining: 2 } }
@@ -184,6 +185,7 @@ describe('SubmitPanel', () => {
   it('blocks submitting when both daily and bonus quota are used up', async () => {
     const view = mountPanel({
       labId: 'perf',
+      problemId: 'p1',
       files: ['kernel.c'],
       open: true,
       quota: { daily: 5, used: 5, left: 0, reset_hint: '00:00 Asia/Shanghai', bonus: { remaining: 0 } }

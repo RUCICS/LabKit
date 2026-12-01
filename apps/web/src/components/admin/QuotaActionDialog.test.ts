@@ -31,7 +31,8 @@ function mount(initialAction: Action) {
       render: () =>
         h(QuotaActionDialog, {
           labId: 'sorting',
-          labName: 'Sorting Lab',
+          problemId: 'p1',
+          problemName: 'Merge Sort',
           action: action.value,
           onClose: () => {
             closed.value += 1;
@@ -92,7 +93,7 @@ describe('QuotaActionDialog', () => {
         const url = String(input);
         const body = init?.body ? JSON.parse(String(init.body)) : null;
         if (body?.dry_run) {
-          return jsonResponse({ lab_participants: 1, dry_run: true });
+          return jsonResponse({ problem_participants: 1, dry_run: true });
         }
         if (url.endsWith('/quota/reset') || url.endsWith('/quota/bonus/reset')) {
           return jsonResponse({ rows_affected: 1 });
@@ -124,7 +125,7 @@ describe('QuotaActionDialog', () => {
         const body = init?.body ? JSON.parse(String(init.body)) : null;
         calls.push({ url, body });
         if (body?.dry_run) {
-          return jsonResponse({ lab_participants: 42, dry_run: true });
+          return jsonResponse({ problem_participants: 42, dry_run: true });
         }
         return jsonResponse({ users_affected: 42 });
       }),
@@ -149,14 +150,15 @@ describe('QuotaActionDialog', () => {
     expect(dryRun.length).toBeGreaterThanOrEqual(1);
     expect(real.length).toBe(1);
     expect((real[0].body as { delta: number }).delta).toBe(5);
-    expect(real[0].url).toMatch(/quota\/bonus$/);
+    expect(real[0].url).toBe('/api/admin/labs/sorting/problems/p1/quota/bonus');
+    expect(dryRun[0].url).toBe('/api/admin/labs/sorting/problems/p1/quota/bonus');
     view.unmount();
   });
 
   it('blocks confirm when delta is 0 or non-integer', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => jsonResponse({ lab_participants: 5 })),
+      vi.fn(async () => jsonResponse({ problem_participants: 5 })),
     );
     const view = mount('grant-bonus');
     await flush();
@@ -187,7 +189,7 @@ describe('QuotaActionDialog', () => {
         calls.push({ url, init });
         const body = init?.body ? JSON.parse(String(init.body)) : null;
         if (body?.dry_run) {
-          return jsonResponse({ lab_participants: 7 });
+          return jsonResponse({ problem_participants: 7 });
         }
         return jsonResponse({ rows_affected: 7 });
       }),
@@ -205,7 +207,7 @@ describe('QuotaActionDialog', () => {
     await flush();
 
     expect(view.lastSummary.value).toContain('已更新 7 人');
-    const real = calls.find((c) => c.url.endsWith('/quota/reset'));
+    const real = calls.find((c) => c.url === '/api/admin/labs/sorting/problems/p1/quota/reset');
     expect(real).toBeDefined();
     // reset-daily should NOT send any body
     expect(real?.init?.body).toBeUndefined();

@@ -16,6 +16,7 @@ function mount(onPick: (action: string) => void) {
       render: () =>
         h(LabActionsMenu, {
           labId: 'sorting',
+          problemId: 'p1',
           onPick: (action: string) => {
             lastAction.value = action;
             onPick(action);
@@ -27,10 +28,10 @@ function mount(onPick: (action: string) => void) {
   return {
     el,
     lastAction,
-    trigger: () => document.querySelector('[data-testid="lab-actions-trigger-sorting"]') as HTMLButtonElement,
+    trigger: () => document.querySelector('[data-testid="lab-actions-trigger-sorting-p1"]') as HTMLButtonElement,
     menu: () => document.querySelector('[role="menu"]'),
     item: (action: string) =>
-      document.querySelector(`[data-testid="lab-actions-sorting-${action}"]`) as HTMLButtonElement | null,
+      document.querySelector(`[data-testid="lab-actions-sorting-p1-${action}"]`) as HTMLButtonElement | null,
     unmount() {
       app.unmount();
       el.remove();

@@ -4,7 +4,7 @@ import { RouterLink } from 'vue-router';
 import { readAPIError, webClientHeaders } from '../lib/http';
 import DeviceKeyRow from '../components/profile/DeviceKeyRow.vue';
 import VerdictBadge from '../components/chrome/VerdictBadge.vue';
-import { formatShortTime } from '../lib/labs';
+import { formatShortTime, problemPath } from '../lib/labs';
 import { login, refreshSession } from '../lib/session';
 
 type Key = {
@@ -17,6 +17,7 @@ type Key = {
 type RecentSubmission = {
   id: string;
   lab_id: string;
+  problem_id: string;
   status: string;
   created_at: string;
 };
@@ -173,9 +174,9 @@ onMounted(() => {
           <p v-if="(profile?.recent_activity?.length ?? 0) === 0" class="muted profile-view__empty">还没有提交。</p>
           <ul v-else class="profile-view__list">
             <li v-for="item in profile?.recent_activity" :key="item.id">
-              <RouterLink :to="`/labs/${encodeURIComponent(item.lab_id)}/history`" class="profile-view__activity">
+              <RouterLink :to="`${problemPath(item.lab_id, item.problem_id)}/history`" class="profile-view__activity">
                 <VerdictBadge :value="item.status" />
-                <span class="mono profile-view__lab">{{ item.lab_id }}</span>
+                <span class="mono profile-view__lab">{{ item.lab_id }}/{{ item.problem_id }}</span>
                 <span class="num muted">{{ formatShortTime(item.created_at) }}</span>
               </RouterLink>
             </li>

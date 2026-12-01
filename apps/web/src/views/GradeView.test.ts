@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import GradeView from './GradeView.vue';
+import { makeLab } from '../test/fixtures';
 
 async function flush() {
   await Promise.resolve();
@@ -30,7 +31,7 @@ async function mountGradeView(url = '/labs/sorting/grade') {
   });
   // GradeView is a tab of the lab layout, which passes the lab id down.
   const labId = url.match(/^\/labs\/([^/]+)\//)?.[1] ?? '';
-  const app = createApp(defineComponent({ render: () => h('div', [h(GradeView, { labId, lab: null })]) }));
+  const app = createApp(defineComponent({ render: () => h('div', [h(GradeView, { labId, lab: makeLab({ id: labId }) })]) }));
   app.use(router);
   await router.push(url);
   await router.isReady();

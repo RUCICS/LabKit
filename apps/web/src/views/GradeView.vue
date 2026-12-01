@@ -2,13 +2,13 @@
 import { ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import GradeDetail from '../components/grade/GradeDetail.vue';
-import type { LeaderboardLabDetail } from '../components/board/types';
 import { getMyGrade, type FinalGrade } from '../lib/grade';
+import type { Lab } from '../lib/labs';
 import { login } from '../lib/session';
 
 const props = defineProps<{
   labId: string;
-  lab: LeaderboardLabDetail | null;
+  lab: Lab;
 }>();
 
 const route = useRoute();

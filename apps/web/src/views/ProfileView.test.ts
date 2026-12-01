@@ -26,13 +26,13 @@ async function mountView(component: any, url = '/') {
   };
 }
 
-async function mountAdminQueueView(url = '/admin/labs/sorting/queue') {
+async function mountAdminQueueView(url = '/admin/labs/sorting/problems/p1/queue') {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
       { path: '/admin/login', name: 'admin-login', component: { template: '<div>login</div>' } },
       { path: '/admin/labs', name: 'admin-labs', component: { template: '<div>labs</div>' } },
-      { path: '/admin/labs/:labID/queue', name: 'admin-queue', component: AdminQueueView }
+      { path: '/admin/labs/:labID/problems/:problemID/queue', name: 'admin-queue', component: { render: () => null } }
     ]
   });
   await router.push(url);
@@ -41,7 +41,7 @@ async function mountAdminQueueView(url = '/admin/labs/sorting/queue') {
 
   const el = document.createElement('div');
   document.body.appendChild(el);
-  const app = createApp(AdminQueueView);
+  const app = createApp(AdminQueueView, { labId: 'sorting', problemId: 'p1' });
   app.use(router);
   app.mount(el);
   await flush();
@@ -60,8 +60,7 @@ async function mountProfileView(url = '/profile') {
     history: createMemoryHistory(),
     routes: [
       { path: '/profile', component: ProfileView },
-      { path: '/labs/:labID/board', component: { render: () => null } },
-      { path: '/labs/:labID/history', component: { render: () => null } }
+      { path: '/labs/:labID/:problemID/history', component: { render: () => null } }
     ]
   });
   const app = createApp(defineComponent({ render: () => h('div', [h(ProfileView)]) }));
@@ -167,6 +166,7 @@ describe('ProfileView', () => {
             {
               id: '11111111-1111-7111-8111-111111111111',
               lab_id: 'sorting',
+              problem_id: 'p1',
               status: 'done',
               created_at: '2026-03-31T12:00:00Z'
             }
@@ -205,7 +205,8 @@ describe('ProfileView', () => {
 
     expect(document.body.textContent).toContain('Laptop');
     expect(document.body.textContent).toContain('Phone');
-    expect(document.body.textContent).toContain('sorting');
+    expect(document.body.textContent).toContain('sorting/p1');
+    expect(document.querySelector('.profile-view__activity')?.getAttribute('href')).toBe('/labs/sorting/p1/history');
     expect(document.body.textContent).toContain('复制公钥');
     expect(document.body.textContent).not.toContain('已绑定设备与密钥指纹。');
     expect(fetchMock).toHaveBeenCalledWith('/api/profile', expect.objectContaining({ credentials: 'include' }));
@@ -305,7 +306,7 @@ describe('AdminQueueView', () => {
       )
     );
 
-    const view = await mountAdminQueueView('/admin/labs/sorting/queue');
+    const view = await mountAdminQueueView();
 
     expect(document.body.textContent).toContain('评测队列');
     expect(document.body.textContent).toContain('评测中');
@@ -324,10 +325,10 @@ describe('AdminQueueView', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
 
-    const view = await mountAdminQueueView('/admin/labs/sorting/queue');
+    const view = await mountAdminQueueView();
 
     const [, init] = fetchMock.mock.calls[0] ?? [];
-    expect(fetchMock).toHaveBeenCalledWith('/api/admin/labs/sorting/queue', expect.any(Object));
+    expect(fetchMock).toHaveBeenCalledWith('/api/admin/labs/sorting/problems/p1/queue', expect.any(Object));
     expect(new Headers((init as RequestInit | undefined)?.headers).get('Authorization')).toBe(
       'Bearer secret'
     );
@@ -335,7 +336,7 @@ describe('AdminQueueView', () => {
     view.unmount();
   });
 
-  it('keeps the newest queue result when the lab changes quickly', async () => {
+  it('keeps the newest queue result when the problem changes quickly', async () => {
     const first = deferred<Response>();
     const second = deferred<Response>();
     const fetchMock = vi.fn()
@@ -348,16 +349,16 @@ describe('AdminQueueView', () => {
       routes: [
         { path: '/admin/login', name: 'admin-login', component: { template: '<div>login</div>' } },
         { path: '/admin/labs', name: 'admin-labs', component: { template: '<div>labs</div>' } },
-        { path: '/admin/labs/:labID/queue', name: 'admin-queue', component: AdminQueueView }
+        { path: '/admin/labs/:labID/problems/:problemID/queue', name: 'admin-queue', component: { render: () => null } }
       ]
     });
-    await router.push('/admin/labs/sorting/queue');
+    await router.push('/admin/labs/sorting/problems/p1/queue');
     await router.isReady();
 
-    const labId = ref('sorting');
+    const problemId = ref('p1');
     const Root = defineComponent({
       setup() {
-        return () => h(AdminQueueView, { labId: labId.value });
+        return () => h(AdminQueueView, { labId: 'sorting', problemId: problemId.value });
       }
     });
 
@@ -368,12 +369,13 @@ describe('AdminQueueView', () => {
     app.mount(el);
     await flush();
 
-    labId.value = 'systems';
+    problemId.value = 'p2';
     await flush();
 
     second.resolve(
       jsonResponse({
-        lab_id: 'systems',
+        lab_id: 'sorting',
+        problem_id: 'p2',
         jobs: [{ id: 'latest-job', status: 'queued', updated_at: '2026-03-31T10:10:00Z' }]
       })
     );
@@ -382,12 +384,13 @@ describe('AdminQueueView', () => {
     first.resolve(
       jsonResponse({
         lab_id: 'sorting',
+        problem_id: 'p1',
         jobs: [{ id: 'stale-job', status: 'running', updated_at: '2026-03-31T10:09:00Z' }]
       })
     );
     await flush();
 
-    expect(document.body.textContent).toContain('systems');
+    expect(document.body.textContent).toContain('sorting/p2');
     expect(document.body.textContent).toContain('latest-job');
     expect(document.body.textContent).not.toContain('stale-job');
 

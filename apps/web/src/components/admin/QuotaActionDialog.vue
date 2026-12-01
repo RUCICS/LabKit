@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { authorizedAdminHeaders, readAPIError } from '../../lib/admin';
+import { adminProblemAPI, authorizedAdminHeaders, readAPIError } from '../../lib/admin';
 
 type Action = 'reset-daily' | 'grant-bonus' | 'reset-bonus';
 
 const props = defineProps<{
   labId: string;
-  labName: string;
+  problemId: string;
+  problemName: string;
   action: Action | null;
 }>();
+
+const api = computed(() => adminProblemAPI(props.labId, props.problemId));
 
 const emit = defineEmits<{
   (e: 'close'): void;
@@ -31,12 +34,12 @@ const config = computed(() => {
         title: '重置今日配额',
         destructive: true,
         confirmLabel: '确认重置',
-        endpoint: () => `/api/admin/labs/${encodeURIComponent(props.labId)}/quota/reset`,
+        endpoint: () => `${api.value}/quota/reset`,
         previewEndpoint: null as null | (() => string),
         previewPayload: null as null | object,
         applyPayload: () => ({} as Record<string, unknown>),
         description:
-            '清空本实验所有人今天的已用次数。已有提交记录保留，操作不可撤销。',
+            '清空本题所有人今天的已用次数。已有提交记录保留，操作不可撤销。',
         needsDelta: false,
       };
     case 'grant-bonus':
@@ -44,12 +47,12 @@ const config = computed(() => {
         title: '发放额外次数',
         destructive: false,
         confirmLabel: '确认发放',
-        endpoint: () => `/api/admin/labs/${encodeURIComponent(props.labId)}/quota/bonus`,
-        previewEndpoint: () => `/api/admin/labs/${encodeURIComponent(props.labId)}/quota/bonus`,
+        endpoint: () => `${api.value}/quota/bonus`,
+        previewEndpoint: () => `${api.value}/quota/bonus`,
         previewPayload: { dry_run: true, delta: parseDelta() } as Record<string, unknown>,
         applyPayload: () => ({ delta: parseDelta() } as Record<string, unknown>),
         description:
-          '给每位参与者的额外次数加上这个数。负数表示收回（最低到 0），不能为 0。',
+          '给本题每位参与者的额外次数加上这个数。负数表示收回（最低到 0），不能为 0。',
         needsDelta: true,
       };
     case 'reset-bonus':
@@ -57,12 +60,12 @@ const config = computed(() => {
         title: '清零额外次数',
         destructive: true,
         confirmLabel: '确认重置',
-        endpoint: () => `/api/admin/labs/${encodeURIComponent(props.labId)}/quota/bonus/reset`,
-        previewEndpoint: () => `/api/admin/labs/${encodeURIComponent(props.labId)}/quota/bonus/reset`,
+        endpoint: () => `${api.value}/quota/bonus/reset`,
+        previewEndpoint: () => `${api.value}/quota/bonus/reset`,
         previewPayload: { dry_run: true } as Record<string, unknown>,
         applyPayload: () => ({} as Record<string, unknown>),
         description:
-          '把本实验所有参与者的额外次数设为 0，操作不可撤销。',
+          '把本题所有参与者的额外次数设为 0，操作不可撤销。',
         needsDelta: false,
       };
     default:
@@ -118,7 +121,7 @@ async function runPreview() {
   const cfg = config.value;
   if (!cfg?.previewEndpoint || !cfg.previewPayload) {
     // Reset-daily has no preview endpoint; fall back to fetching participant
-    // count via the bonus dry-run (which shares CountLabParticipants).
+    // count via the bonus dry-run (which shares the participant count).
     await previewParticipants();
     return;
   }
@@ -137,8 +140,8 @@ async function runPreview() {
       previewError.value = await readAPIError(res, '人数预估失败');
       return;
     }
-    const data = (await res.json()) as { lab_participants?: number };
-    participants.value = data.lab_participants ?? null;
+    const data = (await res.json()) as { problem_participants: number };
+    participants.value = data.problem_participants;
   } catch {
     previewError.value = '人数预估失败';
   } finally {
@@ -152,7 +155,7 @@ async function previewParticipants() {
   try {
     // Cheapest available count source: bonus dry-run with a no-op delta.
     // Server validates delta != 0, so we send 1 and ignore the response side.
-    const res = await fetch(`/api/admin/labs/${encodeURIComponent(props.labId)}/quota/bonus`, {
+    const res = await fetch(`${api.value}/quota/bonus`, {
       method: 'POST',
       headers: authorizedAdminHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ delta: 1, dry_run: true }),
@@ -161,8 +164,8 @@ async function previewParticipants() {
       previewError.value = await readAPIError(res, '人数预估失败');
       return;
     }
-    const data = (await res.json()) as { lab_participants?: number };
-    participants.value = data.lab_participants ?? null;
+    const data = (await res.json()) as { problem_participants: number };
+    participants.value = data.problem_participants;
   } catch {
     previewError.value = '人数预估失败';
   } finally {
@@ -229,10 +232,10 @@ function onClose() {
         </header>
 
         <dl class="dialog__meta">
-          <dt>实验</dt>
+          <dt>题目</dt>
           <dd>
-            <span>{{ labName }}</span>
-            <code>{{ labId }}</code>
+            <span>{{ problemName }}</span>
+            <code>{{ labId }}/{{ problemId }}</code>
           </dd>
         </dl>
 

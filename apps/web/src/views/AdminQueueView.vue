@@ -1,13 +1,9 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import AdminShell from '../components/admin/AdminShell.vue';
 import VerdictBadge from '../components/chrome/VerdictBadge.vue';
 import { formatShortTime } from '../lib/labs';
-import {
-  authorizedAdminHeaders,
-  fileNameFromDisposition,
-  readAPIError
-} from '../lib/admin';
+import { adminProblemAPI, authorizedAdminHeaders, downloadRanking, readAPIError } from '../lib/admin';
 
 type QueueJob = {
   id: string;
@@ -26,11 +22,13 @@ type QueueJob = {
 
 type QueueStatus = {
   lab_id: string;
+  problem_id: string;
   jobs: QueueJob[];
 };
 
 const props = defineProps<{
-  labId?: string;
+  labId: string;
+  problemId: string;
 }>();
 
 const queue = ref<QueueStatus | null>(null);
@@ -41,7 +39,7 @@ const actionError = ref<string | null>(null);
 const actionNotice = ref<string | null>(null);
 let requestSeq = 0;
 
-const resolvedLabId = computed(() => props.labId ?? labIdFromPath(window.location.pathname));
+const api = computed(() => adminProblemAPI(props.labId, props.problemId));
 const queueStats = computed(() => {
   const jobs = queue.value?.jobs ?? [];
   return {
@@ -51,30 +49,18 @@ const queueStats = computed(() => {
   };
 });
 
-function labIdFromPath(pathname: string) {
-  const match = pathname.match(/\/admin\/labs\/([^/]+)\/queue/);
-  return match?.[1] ?? '';
-}
-
 function formatTime(value: string) {
   return formatShortTime(value);
 }
 
 async function loadQueue() {
   const requestId = ++requestSeq;
-  const labId = resolvedLabId.value;
   loading.value = true;
   error.value = null;
   queue.value = null;
 
-  if (!labId) {
-    error.value = '缺少实验 ID。';
-    loading.value = false;
-    return;
-  }
-
   try {
-    const response = await fetch(`/api/admin/labs/${encodeURIComponent(labId)}/queue`, {
+    const response = await fetch(`${api.value}/queue`, {
       headers: authorizedAdminHeaders()
     });
     if (requestId !== requestSeq) {
@@ -97,14 +83,11 @@ async function loadQueue() {
 }
 
 async function triggerReevaluation() {
-  if (!resolvedLabId.value) {
-    return;
-  }
   actionBusy.value = 'reeval';
   actionError.value = null;
   actionNotice.value = null;
   try {
-    const response = await fetch(`/api/admin/labs/${encodeURIComponent(resolvedLabId.value)}/reeval`, {
+    const response = await fetch(`${api.value}/reeval`, {
       method: 'POST',
       headers: authorizedAdminHeaders()
     });
@@ -123,58 +106,28 @@ async function triggerReevaluation() {
   }
 }
 
-async function exportGrades() {
-  if (!resolvedLabId.value) {
-    return;
-  }
+async function exportRanking() {
   actionBusy.value = 'export';
   actionError.value = null;
   actionNotice.value = null;
   try {
-    const response = await fetch(`/api/admin/labs/${encodeURIComponent(resolvedLabId.value)}/grades`, {
-      headers: authorizedAdminHeaders()
-    });
-    if (!response.ok) {
-      throw new Error(await readAPIError(response, '成绩导出失败'));
-    }
-    const blob = await response.blob();
-    const objectURL = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = objectURL;
-    link.download = fileNameFromDisposition(
-      response.headers.get('Content-Disposition'),
-      `${resolvedLabId.value}-grades.csv`
-    );
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(objectURL);
-    actionNotice.value = '成绩已导出。';
+    await downloadRanking(props.labId, props.problemId);
+    actionNotice.value = '排名已导出。';
   } catch (requestError) {
-    actionError.value =
-      requestError instanceof Error ? requestError.message : '成绩导出失败';
+    actionError.value = requestError instanceof Error ? requestError.message : '排名导出失败';
   } finally {
     actionBusy.value = '';
   }
 }
 
-watch(
-  () => resolvedLabId.value,
-  () => {
-    void loadQueue();
-  }
-);
-
-onMounted(() => {
-  void loadQueue();
-});
+watch(api, () => void loadQueue(), { immediate: true });
 </script>
 
 <template>
   <AdminShell>
     <template #crumbs>
       <span aria-hidden="true">/</span>
-      <span class="mono">{{ resolvedLabId }}</span>
+      <span class="mono">{{ labId }}/{{ problemId }}</span>
       <span aria-hidden="true">/</span>
       <span aria-current="page">评测队列</span>
     </template>
@@ -184,14 +137,14 @@ onMounted(() => {
         <div>
           <h1 class="page-header__title">评测队列</h1>
           <p class="page-header__desc">
-            <span class="mono">{{ resolvedLabId }}</span>
+            <span class="mono">{{ labId }}/{{ problemId }}</span>
             <template v-if="queue"> · 最近 {{ queueStats.total }} 个任务 · {{ queueStats.running }} 个运行中 · {{ queueStats.queued }} 个排队中</template>
           </p>
         </div>
         <div class="page-header__actions">
           <button type="button" class="button button--ghost" :disabled="loading" @click="loadQueue">刷新</button>
-          <button type="button" class="button" :disabled="actionBusy !== ''" @click="exportGrades">
-            {{ actionBusy === 'export' ? '导出中…' : '导出排行 CSV' }}
+          <button type="button" class="button" :disabled="actionBusy !== ''" @click="exportRanking">
+            {{ actionBusy === 'export' ? '导出中…' : '导出排名' }}
           </button>
           <button type="button" class="button button--primary" :disabled="actionBusy !== ''" @click="triggerReevaluation">
             {{ actionBusy === 'reeval' ? '提交中…' : '全部重新评测' }}

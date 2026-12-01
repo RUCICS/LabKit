@@ -18,13 +18,13 @@ function jsonResponse(payload: unknown, status = 200) {
   } as Response;
 }
 
-async function mountQueue(url = '/admin/labs/sorting/queue') {
+async function mountQueue(url = '/admin/labs/sorting/problems/p1/queue') {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
       { path: '/admin/login', name: 'admin-login', component: { template: '<div>login</div>' } },
       { path: '/admin/labs', name: 'admin-labs', component: { template: '<div>labs</div>' } },
-      { path: '/admin/labs/:labID/queue', name: 'admin-queue', component: AdminQueueView }
+      { path: '/admin/labs/:labID/problems/:problemID/queue', name: 'admin-queue', component: { render: () => null } }
     ]
   });
   await router.push(url);
@@ -33,7 +33,7 @@ async function mountQueue(url = '/admin/labs/sorting/queue') {
 
   const el = document.createElement('div');
   document.body.appendChild(el);
-  const app = createApp(AdminQueueView);
+  const app = createApp(AdminQueueView, { labId: 'sorting', problemId: 'p1' });
   app.use(router);
   app.mount(el);
   await flush();
@@ -54,7 +54,7 @@ afterEach(() => {
 describe('AdminQueueView actions', () => {
   it('triggers reevaluation with the stored admin token', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
-      if (String(input) === '/api/admin/labs/sorting/queue') {
+      if (String(input) === '/api/admin/labs/sorting/problems/p1/queue') {
         return jsonResponse({
           lab_id: 'sorting',
           jobs: [
@@ -89,7 +89,7 @@ describe('AdminQueueView actions', () => {
           ]
         });
       }
-      if (String(input) === '/api/admin/labs/sorting/reeval') {
+      if (String(input) === '/api/admin/labs/sorting/problems/p1/reeval') {
         return jsonResponse({ lab_id: 'sorting', jobs_created: 2 }, 202);
       }
       throw new Error(`unexpected fetch ${String(input)}`);
@@ -124,8 +124,8 @@ describe('AdminQueueView actions', () => {
     button!.click();
     await flush();
 
-    const [, init] = fetchMock.mock.calls.find(([input]) => String(input) === '/api/admin/labs/sorting/reeval') ?? [];
-    expect(fetchMock).toHaveBeenCalledWith('/api/admin/labs/sorting/reeval', expect.any(Object));
+    const [, init] = fetchMock.mock.calls.find(([input]) => String(input) === '/api/admin/labs/sorting/problems/p1/reeval') ?? [];
+    expect(fetchMock).toHaveBeenCalledWith('/api/admin/labs/sorting/problems/p1/reeval', expect.any(Object));
     expect((init as RequestInit | undefined)?.method).toBe('POST');
     expect(new Headers((init as RequestInit | undefined)?.headers).get('Authorization')).toBe(
       'Bearer secret'
@@ -135,7 +135,7 @@ describe('AdminQueueView actions', () => {
     view.unmount();
   });
 
-  it('exports grades with the stored admin token', async () => {
+  it('exports the problem ranking with the stored admin token', async () => {
     const createObjectURL = vi.fn(() => 'blob:grades');
     const revokeObjectURL = vi.fn();
     vi.stubGlobal(
@@ -157,15 +157,15 @@ describe('AdminQueueView actions', () => {
     }) as typeof document.createElement);
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
-      if (String(input) === '/api/admin/labs/sorting/queue') {
+      if (String(input) === '/api/admin/labs/sorting/problems/p1/queue') {
         return jsonResponse({ lab_id: 'sorting', jobs: [] });
       }
-      if (String(input) === '/api/admin/labs/sorting/grades') {
+      if (String(input) === '/api/admin/labs/sorting/problems/p1/ranking.csv') {
         return {
           ok: true,
           status: 200,
           headers: new Headers({
-            'Content-Disposition': 'attachment; filename="sorting-grades.csv"'
+            'Content-Disposition': 'attachment; filename="sorting-p1-ranking.csv"'
           }),
           blob: async () => new Blob(['id,rank\n2026001,1\n'], { type: 'text/csv' }),
           text: async () => 'id,rank\n2026001,1\n'
@@ -179,7 +179,7 @@ describe('AdminQueueView actions', () => {
     const view = await mountQueue();
     expect(document.body.textContent).not.toContain('队列状态、成绩导出与重评操作。');
     const button = Array.from(document.querySelectorAll('button')).find((candidate) =>
-      candidate.textContent?.includes('导出排行 CSV')
+      candidate.textContent?.includes('导出排名')
     ) as HTMLButtonElement | undefined;
 
     expect(button).toBeDefined();
@@ -187,8 +187,8 @@ describe('AdminQueueView actions', () => {
     button!.click();
     await flush();
 
-    const [, init] = fetchMock.mock.calls.find(([input]) => String(input) === '/api/admin/labs/sorting/grades') ?? [];
-    expect(fetchMock).toHaveBeenCalledWith('/api/admin/labs/sorting/grades', expect.any(Object));
+    const [, init] = fetchMock.mock.calls.find(([input]) => String(input) === '/api/admin/labs/sorting/problems/p1/ranking.csv') ?? [];
+    expect(fetchMock).toHaveBeenCalledWith('/api/admin/labs/sorting/problems/p1/ranking.csv', expect.any(Object));
     expect(new Headers((init as RequestInit | undefined)?.headers).get('Authorization')).toBe(
       'Bearer secret'
     );

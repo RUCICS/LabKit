@@ -5,14 +5,14 @@ import LeaderboardHiddenState from '../components/board/LeaderboardHiddenState.v
 import LeaderboardTable from '../components/board/LeaderboardTable.vue';
 import MyStandingPanel, { type LatestSubmission } from '../components/board/MyStandingPanel.vue';
 import SegmentedControl from '../components/chrome/SegmentedControl.vue';
-import type { LeaderboardBoard, LeaderboardLabDetail } from '../components/board/types';
+import type { LeaderboardBoard } from '../components/board/types';
 import { readAPIError } from '../lib/http';
-import { formatShortTime, getLabMetrics, getLabPhase, getLabSchedule } from '../lib/labs';
+import { formatShortTime, problemAPI, problemPath, type Lab, type Problem } from '../lib/labs';
 import { isAuthenticated } from '../lib/session';
 
 const props = defineProps<{
-  labId: string;
-  lab: LeaderboardLabDetail | null;
+  lab: Lab;
+  problem: Problem;
 }>();
 
 const board = ref<LeaderboardBoard | null>(null);
@@ -24,10 +24,9 @@ const latest = ref<LatestSubmission | null>(null);
 const pendingMetric = ref<string | null>(null);
 let requestSeq = 0;
 
-const metricUnits = computed(() =>
-  Object.fromEntries(getLabMetrics(props.lab?.manifest).map((metric) => [metric.id, metric.unit]))
-);
-const acceptingSubmissions = computed(() => getLabPhase(getLabSchedule(props.lab?.manifest)) === 'open');
+const api = computed(() => problemAPI(props.lab.id, props.problem.id));
+const metricUnits = computed(() => Object.fromEntries(props.problem.metrics.map((metric) => [metric.id, metric.unit])));
+const acceptingSubmissions = computed(() => props.problem.phase === 'open');
 const selectedMetric = computed(
   () => board.value?.metrics.find((metric) => metric.id === board.value?.selected_metric) ?? null
 );
@@ -67,7 +66,7 @@ async function loadBoard(metricId: string) {
   error.value = null;
   try {
     const query = metricId ? `?by=${encodeURIComponent(metricId)}` : '';
-    const response = await fetch(`/api/labs/${encodeURIComponent(props.labId)}/board${query}`, { credentials: 'include' });
+    const response = await fetch(`${api.value}/board${query}`, { credentials: 'include' });
     if (requestId !== requestSeq) return;
     if (response.status === 404) {
       const apiError = await readErrorCode(response);
@@ -77,7 +76,7 @@ async function loadBoard(metricId: string) {
         hidden.value = true;
         return;
       }
-      throw new Error(apiError?.message ?? '实验不存在');
+      throw new Error(apiError?.message ?? '题目不存在');
     }
     if (!response.ok) {
       throw new Error(await readAPIError(response, '排行榜加载失败'));
@@ -98,7 +97,7 @@ async function loadBoard(metricId: string) {
 
 async function loadLatest() {
   latest.value = null;
-  const response = await fetch(`/api/labs/${encodeURIComponent(props.labId)}/history`, { credentials: 'include' });
+  const response = await fetch(`${api.value}/history`, { credentials: 'include' });
   if (!response.ok) {
     throw new Error(await readAPIError(response, '提交记录加载失败'));
   }
@@ -114,7 +113,7 @@ function selectMetric(metricId: string) {
 }
 
 watch(
-  () => props.labId,
+  api,
   () => {
     board.value = null;
     void loadBoard(metricFromLocation());
@@ -123,7 +122,7 @@ watch(
 );
 
 watch(
-  () => [props.labId, isAuthenticated.value] as const,
+  () => [api.value, isAuthenticated.value] as const,
   ([, signedIn]) => {
     if (!signedIn) {
       latest.value = null;
@@ -172,7 +171,7 @@ watch(
       </div>
 
       <MyStandingPanel
-        :lab-id="labId"
+        :history-to="`${problemPath(lab.id, problem.id)}/history`"
         :signed-in="isAuthenticated"
         :rows="board.rows"
         :metric="selectedMetric"

@@ -10,12 +10,19 @@ import './styles/main.css';
 const BARE_ROUTES = new Set(['auth-device', 'auth-confirm', 'login', 'admin-login']);
 
 /**
- * Pages inside one lab share a layout whose header must stay mounted while
- * its tabs change, so they share one transition key.
+ * The lab tabs, and the problem tabs of one lab, each share a layout whose
+ * header must stay mounted while the tab or problem changes, so each group
+ * shares one transition key.
  */
 function pageKey(route: RouteLocationNormalizedLoaded) {
-  const top = route.matched[0]?.path;
-  return top === '/labs/:labID' ? `lab:${String(route.params.labID)}` : route.path;
+  switch (route.matched[0]?.path) {
+    case '/labs/:labID':
+      return `lab:${String(route.params.labID)}`;
+    case '/labs/:labID/:problemID':
+      return `problem:${String(route.params.labID)}`;
+    default:
+      return route.path;
+  }
 }
 
 const App = defineComponent({

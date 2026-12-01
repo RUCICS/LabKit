@@ -2,48 +2,47 @@
 import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
 import StatusBadge from '../chrome/StatusBadge.vue';
-import type { PublicLab } from '../board/types';
-import { formatDate, formatDateTime, formatRemaining, getLabMetrics, getLabPhase, getLabSchedule, getLabSubmit } from '../../lib/labs';
+import { formatDate, formatDateTime, formatRemaining, labPath, labSpan, problemLabel, problemWindow, type Lab } from '../../lib/labs';
 
 const props = defineProps<{
-  lab: PublicLab;
+  lab: Lab;
 }>();
 
-const schedule = computed(() => getLabSchedule(props.lab.manifest));
-const phase = computed(() => getLabPhase(schedule.value));
-const metrics = computed(() => getLabMetrics(props.lab.manifest).map((metric) => metric.name).join(' / '));
-const files = computed(() => getLabSubmit(props.lab.manifest).files.join(', '));
-const isTrackBased = computed(() => Boolean(props.lab.manifest?.Board?.Pick));
-
 const when = computed(() => {
-  const { open, close } = schedule.value;
-  switch (phase.value) {
+  const span = labSpan(props.lab);
+  switch (props.lab.phase) {
     case 'upcoming':
-      return { main: `${formatDate(open)} 开放`, sub: `${formatDate(close)} 截止` };
+      return { main: `${formatDate(span.open)} 开放`, sub: `${formatDate(span.close)} 截止` };
     case 'closed':
-      return { main: `${formatDate(close)} 已截止`, sub: '' };
-    default:
-      return { main: `${formatDateTime(close)} 截止`, sub: formatRemaining(close - Date.now()) };
+      return { main: `${formatDate(span.close)} 已截止`, sub: '' };
+    default: {
+      // The next deadline that matters is the earliest among open problems.
+      const next = props.lab.problems
+        .filter((problem) => problem.phase === 'open')
+        .map((problem) => ({ problem, close: problemWindow(problem).close }))
+        .sort((a, b) => a.close - b.close)[0];
+      const label = props.lab.problems.length > 1 ? `${problemLabel(props.lab, next.problem.id)} · ` : '';
+      return { main: `最近截止 ${formatDateTime(next.close)}`, sub: `${label}${formatRemaining(next.close - Date.now())}` };
+    }
   }
 });
 </script>
 
 <template>
-  <RouterLink class="lab-row" :to="`/labs/${encodeURIComponent(lab.id)}/board`" :aria-label="`打开 ${lab.name}`">
+  <RouterLink class="lab-row" :to="labPath(lab.id)" :aria-label="`打开 ${lab.name}`">
     <div class="lab-row__main">
       <div class="lab-row__name">{{ lab.name }}</div>
-      <div class="lab-row__sub">
-        <span class="mono">{{ lab.id }}</span>
-        <span v-if="metrics">{{ metrics }}</span>
-        <span v-if="isTrackBased">赛道制</span>
-        <span v-if="files">提交 <span class="mono">{{ files }}</span></span>
+      <div class="lab-row__problems">
+        <span v-for="problem in lab.problems" :key="problem.id">
+          <b class="mono">{{ problemLabel(lab, problem.id) }}</b>{{ problem.name }}
+        </span>
       </div>
     </div>
     <div class="lab-row__when">
-      <div>{{ when.main }}</div>
+      <div class="lab-row__when-main">{{ when.main }}</div>
       <div v-if="when.sub" class="muted">{{ when.sub }}</div>
     </div>
-    <div class="lab-row__status"><StatusBadge :phase="phase" /></div>
+    <div class="lab-row__status"><StatusBadge :phase="lab.phase" /></div>
     <svg class="lab-row__chevron" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 3l5 5-5 5" /></svg>
   </RouterLink>
 </template>
@@ -51,7 +50,7 @@ const when = computed(() => {
 <style scoped>
 .lab-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 220px 80px 16px;
+  grid-template-columns: minmax(0, 1fr) 240px 88px 16px;
   align-items: center;
   gap: 24px;
   margin: 0 -10px;
@@ -69,22 +68,30 @@ const when = computed(() => {
   font-weight: 600;
 }
 
-.lab-row__sub {
+.lab-row__problems {
   display: flex;
   flex-wrap: wrap;
-  column-gap: 6px;
-  margin-top: 2px;
-  color: var(--text-3);
+  gap: 4px 16px;
+  margin-top: 4px;
+  color: var(--text-2);
   font-size: 13px;
 }
 
-.lab-row__sub > * + *::before {
-  content: '·';
-  margin-right: 6px;
+.lab-row__problems b {
+  margin-right: 4px;
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .lab-row__when {
+  color: var(--text-2);
   font-size: 13px;
+}
+
+.lab-row__when-main {
+  color: var(--text);
+  font-weight: 500;
 }
 
 .lab-row__chevron {

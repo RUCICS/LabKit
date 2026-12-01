@@ -1,21 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import type { PublicLab } from '../components/board/types';
 import LabRow from '../components/labs/LabRow.vue';
 import { readAPIError } from '../lib/http';
-import { getLabPhase, getLabSchedule } from '../lib/labs';
+import type { Lab } from '../lib/labs';
 
-const labs = ref<PublicLab[]>([]);
+const labs = ref<Lab[]>([]);
 const loading = ref(true);
 const loadError = ref<string | null>(null);
 
-const groups = computed(() => {
-  const withPhase = labs.value.map((lab) => ({ lab, phase: getLabPhase(getLabSchedule(lab.manifest)) }));
-  return [
-    { key: 'active', title: '进行中 / 即将开放', labs: withPhase.filter((entry) => entry.phase !== 'closed').map((entry) => entry.lab) },
-    { key: 'closed', title: '已结束', labs: withPhase.filter((entry) => entry.phase === 'closed').map((entry) => entry.lab) }
-  ].filter((group) => group.labs.length > 0);
-});
+const groups = computed(() =>
+  [
+    { key: 'active', title: '进行中 / 即将开放', labs: labs.value.filter((lab) => lab.phase !== 'closed') },
+    { key: 'closed', title: '已结束', labs: labs.value.filter((lab) => lab.phase === 'closed') }
+  ].filter((group) => group.labs.length > 0)
+);
 
 async function loadLabs() {
   loading.value = true;
@@ -25,7 +23,7 @@ async function loadLabs() {
     if (!response.ok) {
       throw new Error(await readAPIError(response, `实验列表加载失败（${response.status}）`));
     }
-    const payload = (await response.json()) as { labs: PublicLab[] };
+    const payload = (await response.json()) as { labs: Lab[] };
     labs.value = payload.labs ?? [];
   } catch (error) {
     loadError.value = error instanceof Error ? error.message : '实验列表加载失败';
@@ -45,7 +43,7 @@ onMounted(() => {
       <div>
         <h1 class="page-header__title">实验</h1>
         <p class="page-header__desc">
-          <template v-if="!loading && !loadError">共 {{ labs.length }} 个实验，点击进入排行榜</template>
+          <template v-if="!loading && !loadError">共 {{ labs.length }} 个实验，点击查看题目与排行榜</template>
           <template v-else>&nbsp;</template>
         </p>
       </div>

@@ -14,7 +14,8 @@ export interface LatestSubmission {
 }
 
 const props = defineProps<{
-  labId: string;
+  /** The viewer's submission history for this problem. */
+  historyTo: string;
   signedIn: boolean;
   rows: LeaderboardRow[];
   metric: LeaderboardMetric | null;
@@ -99,7 +100,7 @@ const bonus = computed(() => props.quota?.bonus?.remaining ?? 0);
         </div>
       </template>
 
-      <RouterLink :to="`/labs/${encodeURIComponent(labId)}/history`" class="standing__link">查看提交记录 →</RouterLink>
+      <RouterLink :to="historyTo" class="standing__link">查看提交记录 →</RouterLink>
     </template>
   </aside>
 </template>

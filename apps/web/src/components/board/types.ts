@@ -35,27 +35,10 @@ export interface LeaderboardRow {
 
 export interface LeaderboardBoard {
   lab_id: string;
+  problem_id: string;
   selected_metric: string;
   rank_all: boolean;
   metrics: LeaderboardMetric[];
   rows: LeaderboardRow[];
   quota?: QuotaSummary;
 }
-
-/** Manifest projection as the API serialises it (Go field names, no JSON tags). */
-export interface LabManifest {
-  Lab?: { ID?: string; Name?: string; Tags?: Record<string, string> | null };
-  Submit?: { Files?: string[] | null; MaxSize?: string };
-  Quota?: { Daily?: number };
-  Metrics?: Array<{ ID: string; Name: string; Sort: LeaderboardMetricSort; Unit?: string }> | null;
-  Board?: { RankBy?: string; Pick?: boolean };
-  Schedule?: { Visible?: string; Open?: string; Close?: string };
-}
-
-export interface LeaderboardLabDetail {
-  id: string;
-  name: string;
-  manifest?: LabManifest;
-}
-
-export type PublicLab = LeaderboardLabDetail;

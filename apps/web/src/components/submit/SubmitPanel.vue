@@ -3,6 +3,7 @@ import { computed, reactive, ref, watch } from 'vue';
 import SegmentedControl from '../chrome/SegmentedControl.vue';
 import type { QuotaSummary } from '../board/types';
 import { readAPIError, webClientHeaders } from '../../lib/http';
+import { problemAPI } from '../../lib/labs';
 
 type Mode = 'upload' | 'paste';
 
@@ -17,6 +18,7 @@ type FileEntry = {
 
 const props = defineProps<{
   labId: string;
+  problemId: string;
   /** File names the manifest requires, in manifest order. */
   files: string[];
   maxSize?: string;
@@ -100,7 +102,7 @@ async function submit() {
       const blob = entry.mode === 'upload' && entry.picked ? entry.picked : new Blob([entry.text], { type: 'text/plain' });
       form.append('files', blob, name);
     }
-    const response = await fetch(`/api/labs/${encodeURIComponent(props.labId)}/submit`, {
+    const response = await fetch(`${problemAPI(props.labId, props.problemId)}/submit`, {
       method: 'POST',
       credentials: 'include',
       headers: { ...webClientHeaders },
@@ -123,7 +125,7 @@ async function submit() {
   <section class="submit-panel" data-testid="submit-panel">
     <div v-if="!open" class="state">
       <p class="state__title">当前不接受提交</p>
-      <p class="state__desc">这个实验还没开放或已经截止。</p>
+      <p class="state__desc">这道题还没开放或已经截止。</p>
     </div>
 
     <form v-else class="submit-panel__form" @submit.prevent="submit">

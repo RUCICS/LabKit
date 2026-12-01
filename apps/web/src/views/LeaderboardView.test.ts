@@ -2,39 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import LeaderboardView from './LeaderboardView.vue';
-import type { LeaderboardBoard, LeaderboardLabDetail } from '../components/board/types';
+import type { LeaderboardBoard } from '../components/board/types';
+import type { Problem } from '../lib/labs';
+import { json, makeLab, makeProblem } from '../test/fixtures';
 import { refreshSession } from '../lib/session';
-
-function json(payload: unknown, status = 200) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => payload,
-    text: async () => JSON.stringify(payload)
-  } as Response;
-}
 
 async function flushPromises() {
   for (let i = 0; i < 4; i++) {
     await Promise.resolve();
   }
   await nextTick();
-}
-
-/** The API serialises the manifest with Go field names. */
-function labDetail(close = '2099-06-01T00:00:00Z'): LeaderboardLabDetail {
-  return {
-    id: 'sorting',
-    name: 'Sorting Lab',
-    manifest: {
-      Metrics: [
-        { ID: 'runtime_ms', Name: 'Runtime', Sort: 'asc', Unit: 'ms' },
-        { ID: 'latency_ms', Name: 'Latency', Sort: 'asc', Unit: 'ms' }
-      ],
-      Board: { RankBy: 'runtime_ms', Pick: false },
-      Schedule: { Open: '2026-01-01T00:00:00Z', Close: close }
-    }
-  };
 }
 
 const metrics = [
@@ -47,7 +24,8 @@ function board(selected: 'runtime_ms' | 'latency_ms', overrides: Partial<Leaderb
   const bob = { nickname: 'Bob', scores: [{ metric_id: 'runtime_ms', value: 88.25 }, { metric_id: 'latency_ms', value: 12 }], updated_at: '2026-03-31T10:00:00Z' };
   const ordered = selected === 'runtime_ms' ? [ada, bob] : [bob, ada];
   return {
-    lab_id: 'sorting',
+    lab_id: 'algo',
+    problem_id: 'p1',
     selected_metric: selected,
     rank_all: true,
     metrics: metrics.map((metric) => ({ ...metric, selected: metric.id === selected })),
@@ -64,17 +42,18 @@ async function signIn(signedIn: boolean) {
   await refreshSession();
 }
 
-async function mountBoard(lab: LeaderboardLabDetail | null = labDetail(), url = '/labs/sorting/board') {
+async function mountBoard(problem: Problem = makeProblem(), url = '/labs/algo/p1/board') {
   window.history.replaceState({}, '', url);
   const el = document.createElement('div');
   document.body.appendChild(el);
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/labs/:labID/:tab', component: { render: () => null } }]
+    routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }]
   });
   await router.push(url);
   await router.isReady();
-  const app = createApp(defineComponent({ render: () => h(LeaderboardView, { labId: 'sorting', lab }) }));
+  const lab = makeLab({ problems: [problem] });
+  const app = createApp(defineComponent({ render: () => h(LeaderboardView, { lab, problem }) }));
   app.use(router);
   app.mount(el);
   await flushPromises();
@@ -131,7 +110,7 @@ describe('LeaderboardView', () => {
     await flushPromises();
     await flushPromises();
 
-    expect(fetchMock).toHaveBeenCalledWith('/api/labs/sorting/board?by=latency_ms', expect.any(Object));
+    expect(fetchMock).toHaveBeenCalledWith('/api/labs/algo/problems/p1/board?by=latency_ms', expect.any(Object));
     expect(latencyTab!.getAttribute('aria-selected')).toBe('true');
     expect(rowTexts()[0]).toContain('Bob');
     expect(window.location.search).toBe('?by=latency_ms');
@@ -183,25 +162,25 @@ describe('LeaderboardView', () => {
       vi.fn(async () => json({ error: { code: 'lab_hidden', message: 'Leaderboard is hidden' } }, 404))
     );
 
-    const view = await mountBoard(null);
+    const view = await mountBoard();
 
     expect(document.querySelector('[data-testid="board-hidden-state"]')).not.toBeNull();
 
     view.unmount();
   });
 
-  it('does not present an unknown lab as hidden', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => json({ error: { code: 'lab_not_found', message: 'Lab not found' } }, 404)));
+  it('does not present an unknown problem as hidden', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ error: { code: 'problem_not_found', message: 'Problem not found' } }, 404)));
 
-    const view = await mountBoard(null);
+    const view = await mountBoard();
 
     expect(document.querySelector('[data-testid="board-hidden-state"]')).toBeNull();
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Lab not found');
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Problem not found');
 
     view.unmount();
   });
 
-  it('offers no metric switch for a single-metric lab', async () => {
+  it('offers no metric switch for a single-metric problem', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => json(board('runtime_ms', { metrics: [{ ...metrics[0], selected: true }] })))
@@ -253,6 +232,9 @@ describe('LeaderboardView', () => {
     expect(panel).toContain('2 / 3');
     expect(panel).toContain('另有 1 次额外次数');
     expect(document.querySelector('.board-table__row--current')?.textContent).toContain('Bob');
+    expect(fetchMock).toHaveBeenCalledWith('/api/labs/algo/problems/p1/board', expect.any(Object));
+    expect(fetchMock).toHaveBeenCalledWith('/api/labs/algo/problems/p1/history', expect.any(Object));
+    expect(document.querySelector('[data-testid="my-standing"] a')?.getAttribute('href')).toBe('/labs/algo/p1/history');
 
     view.unmount();
   });
@@ -278,7 +260,7 @@ describe('LeaderboardView', () => {
     view.unmount();
   });
 
-  it('leaves the daily quota out once the lab has closed', async () => {
+  it('leaves the daily quota out once the problem has closed', async () => {
     await signIn(true);
     vi.stubGlobal(
       'fetch',
@@ -289,7 +271,7 @@ describe('LeaderboardView', () => {
       )
     );
 
-    const view = await mountBoard(labDetail('2026-02-01T00:00:00Z'));
+    const view = await mountBoard(makeProblem({ phase: 'closed', schedule: { open: '2026-01-01T00:00:00Z', close: '2026-02-01T00:00:00Z' } }));
 
     expect(document.querySelector('[data-testid="my-standing"]')?.textContent).not.toContain('今日剩余');
 
