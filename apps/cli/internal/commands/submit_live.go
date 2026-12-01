@@ -83,6 +83,7 @@ type submitLiveRenderer struct {
 	barWidth   int  // cached at construction; adapts to terminal width
 	promptLine string
 	hintLine   string
+	progress   *submissionProgress
 }
 
 func newSubmitLiveRenderer(out io.Writer, now func() time.Time, startedAt time.Time, status string) *submitLiveRenderer {
@@ -150,6 +151,15 @@ func (r *submitLiveRenderer) Update(status string) error {
 	return r.renderCurrentFrameLocked()
 }
 
+// UpdateProgress shows what the platform reports about the pending
+// submission; nil clears it.
+func (r *submitLiveRenderer) UpdateProgress(p *submissionProgress) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.progress = p
+	return r.renderCurrentFrameLocked()
+}
+
 func (r *submitLiveRenderer) Stop() error {
 	if r.ticker != nil {
 		r.ticker.Stop()
@@ -199,6 +209,9 @@ func (r *submitLiveRenderer) renderLines() [liveBlockLines]string {
 	spinnerStr := theme.InfoStyle.Render(frame)
 
 	statusDisplay := r.status
+	if described := describeProgress(r.progress); described != "" && strings.EqualFold(r.progress.State, r.status) {
+		statusDisplay = described
+	}
 	if statusDisplay == "" {
 		statusDisplay = "waiting"
 	}
@@ -212,8 +225,13 @@ func (r *submitLiveRenderer) renderLines() [liveBlockLines]string {
 	}
 	line1 := line1content + "  " + elapsedStr
 
-	// Line 2: progress bar — completedStages/totalStages (active stage not counted as done)
+	// Line 2: progress bar — completedStages/totalStages (active stage not
+	// counted as done), with the running stage filled in by the evaluator's
+	// steps when it reports them.
 	fraction := float64(stageIdx) / float64(len(submitLiveStages))
+	if steps, ok := stepFraction(r.progress); ok && stageIdx == 2 && strings.EqualFold(r.progress.State, r.status) {
+		fraction = (float64(stageIdx) + steps) / float64(len(submitLiveStages))
+	}
 	barWidth := r.barWidth
 	bar := renderAnimatedSubmitBar(theme, barWidth, fraction, r.frameIndex)
 	pct := int(fraction * 100)

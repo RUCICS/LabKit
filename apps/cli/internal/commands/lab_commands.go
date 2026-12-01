@@ -189,6 +189,7 @@ type submissionDetailResponse struct {
 	CreatedAt  time.Time             `json:"created_at"`
 	FinishedAt *time.Time            `json:"finished_at,omitempty"`
 	Quota      *quotaSummaryResponse `json:"quota,omitempty"`
+	Progress   *submissionProgress   `json:"progress,omitempty"`
 }
 
 type submissionScoreItem struct {
@@ -504,6 +505,11 @@ func runSubmit(ctx context.Context, deps *Dependencies, args []string, detach, n
 		}
 		current.Status = fetched.Status
 		detail = fetched
+		if live != nil {
+			if err := live.UpdateProgress(fetched.Progress); err != nil {
+				return err
+			}
+		}
 	}
 
 	if live != nil {
