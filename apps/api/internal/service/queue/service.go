@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -35,7 +36,16 @@ type Service struct {
 	repo  Repository
 	slots int
 	now   func() time.Time
+
+	// The typical durations change only as evaluations finish, but every
+	// poll of a pending submission reads them; they are kept this long.
+	mu        sync.Mutex
+	typical   map[problemKey]typicalSeconds
+	typicalAt time.Time
 }
+
+// typicalTTL is how long the typical durations are reused.
+const typicalTTL = 10 * time.Second
 
 // NewService builds the service for a worker that runs slots evaluations
 // at a time.
@@ -104,15 +114,9 @@ func (s *Service) Snapshot(ctx context.Context) (*Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	stats, err := s.repo.ListTypicalEvaluationSeconds(ctx)
+	typical, err := s.typicalSeconds(ctx)
 	if err != nil {
 		return nil, err
-	}
-	typical := make(map[problemKey]typicalSeconds, len(stats))
-	for _, row := range stats {
-		if row.Samples >= minSamples {
-			typical[problemKey{row.LabID, row.ProblemID}] = typicalSeconds{total: row.MedianSeconds, exclusive: row.MedianExclusiveSeconds}
-		}
 	}
 	reported := make([]*evaluator.Progress, len(pending))
 	for i, job := range pending {
@@ -126,6 +130,27 @@ func (s *Service) Snapshot(ctx context.Context) (*Snapshot, error) {
 		reported[i] = &p
 	}
 	return &Snapshot{pending: pending, reported: reported, typical: typical, slots: s.slots, now: s.now()}, nil
+}
+
+func (s *Service) typicalSeconds(ctx context.Context) (map[problemKey]typicalSeconds, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now()
+	if s.typical != nil && now.Sub(s.typicalAt) < typicalTTL {
+		return s.typical, nil
+	}
+	stats, err := s.repo.ListTypicalEvaluationSeconds(ctx)
+	if err != nil {
+		return nil, err
+	}
+	typical := make(map[problemKey]typicalSeconds, len(stats))
+	for _, row := range stats {
+		if row.Samples >= minSamples {
+			typical[problemKey{row.LabID, row.ProblemID}] = typicalSeconds{total: row.MedianSeconds, exclusive: row.MedianExclusiveSeconds}
+		}
+	}
+	s.typical, s.typicalAt = typical, now
+	return typical, nil
 }
 
 // Progress returns where submissionID stands, or nil when it is not
@@ -229,10 +254,20 @@ func (sn *Snapshot) wait(before []int) *int {
 			return nil
 		}
 		remaining, held := seconds.total, seconds.exclusive
+		p := sn.reported[i]
 		if job.Status == jobs.StatusRunning && job.StartedAt.Valid {
-			remaining = math.Max(remaining-sn.now.Sub(job.StartedAt.Time).Seconds(), 0)
+			// Typical durations leave out the wait for the section, so
+			// the time this evaluation spent waiting does not count as work.
+			worked := sn.now.Sub(job.StartedAt.Time).Seconds()
+			if p != nil {
+				worked -= p.ExclusiveWaitSeconds
+				if p.Exclusive == evaluator.ExclusiveWaiting && p.ExclusiveSince != nil {
+					worked -= sn.now.Sub(*p.ExclusiveSince).Seconds()
+				}
+			}
+			remaining = math.Max(remaining-worked, 0)
 		}
-		if p := sn.reported[i]; p != nil {
+		if p != nil {
 			sofar := p.ExclusiveSeconds
 			if p.Exclusive == evaluator.ExclusiveHeld && p.ExclusiveSince != nil {
 				sofar += sn.now.Sub(*p.ExclusiveSince).Seconds()

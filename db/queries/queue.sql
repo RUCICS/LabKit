@@ -15,8 +15,9 @@ WHERE j.status IN ('queued', 'running')
 ORDER BY j.created_at;
 
 -- name: ListTypicalEvaluationSeconds :many
--- The median duration of each problem's last 20 scored evaluations, and of
--- the time they held the exclusive section. Other verdicts end early (a
+-- The median duration of each problem's last 20 scored evaluations, not
+-- counting the wait for the exclusive section (that depends on the queue),
+-- and the median time they held the section. Other verdicts end early (a
 -- build failure takes a second) and would understate how long an
 -- evaluation takes.
 SELECT
@@ -29,7 +30,8 @@ FROM (
     SELECT
         s.lab_id,
         s.problem_id,
-        EXTRACT(EPOCH FROM j.finished_at - j.started_at)::float8 AS seconds,
+        EXTRACT(EPOCH FROM j.finished_at - j.started_at)::float8
+            - COALESCE((j.progress ->> 'exclusive_wait_seconds')::float8, 0) AS seconds,
         COALESCE((j.progress ->> 'exclusive_seconds')::float8, 0) AS exclusive_seconds,
         row_number() OVER (PARTITION BY s.lab_id, s.problem_id ORDER BY j.finished_at DESC) AS recency
     FROM evaluation_jobs j

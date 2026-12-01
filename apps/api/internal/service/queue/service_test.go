@@ -190,3 +190,51 @@ func TestTheExclusiveSectionBoundsTheWaitWithSeveralSlots(t *testing.T) {
 		t.Fatalf("holder has exclusive_ahead %v", deref(h.ExclusiveAhead))
 	}
 }
+
+type countingRepo struct {
+	fakeRepo
+	typicalCalls int
+}
+
+func (r *countingRepo) ListTypicalEvaluationSeconds(ctx context.Context) ([]sqlc.ListTypicalEvaluationSecondsRow, error) {
+	r.typicalCalls++
+	return r.fakeRepo.ListTypicalEvaluationSeconds(ctx)
+}
+
+func TestTypicalDurationsAreReusedForAWhile(t *testing.T) {
+	repo := &countingRepo{}
+	s := NewService(repo, 1)
+	clock := now
+	s.SetNow(func() time.Time { return clock })
+	for i := 0; i < 3; i++ {
+		if _, err := s.Snapshot(context.Background()); err != nil {
+			t.Fatalf("Snapshot() error = %v", err)
+		}
+		clock = clock.Add(2 * time.Second)
+	}
+	if repo.typicalCalls != 1 {
+		t.Fatalf("typical read %d times within the TTL, want 1", repo.typicalCalls)
+	}
+	clock = clock.Add(typicalTTL)
+	if _, err := s.Snapshot(context.Background()); err != nil {
+		t.Fatalf("Snapshot() error = %v", err)
+	}
+	if repo.typicalCalls != 2 {
+		t.Fatalf("typical read %d times, want a fresh read after the TTL", repo.typicalCalls)
+	}
+}
+
+func TestTimeWaitingForTheSectionIsNotCountedAsWork(t *testing.T) {
+	// Running for 30 s, 20 of them waiting for the section: 10 s of a
+	// typical 28 done, 18 left.
+	running := job("p2", "running", 1, 30*time.Second, `{"exclusive":"held","exclusive_since":"`+now.Format(time.RFC3339)+`","exclusive_wait_seconds":20}`)
+	mine := job("p2", "queued", 0, 0, "")
+	sn := snapshot(t, 1, fakeRepo{
+		pending: []sqlc.ListPendingEvaluationJobsRow{running, mine},
+		typical: []sqlc.ListTypicalEvaluationSecondsRow{{LabID: "perflab", ProblemID: "p2", MedianSeconds: 28, MedianExclusiveSeconds: 0, Samples: 5}},
+	})
+	p, _ := sn.Progress(mine.SubmissionID)
+	if p.WaitSeconds == nil || *p.WaitSeconds != 18 {
+		t.Fatalf("wait = %v, want 18", deref(p.WaitSeconds))
+	}
+}

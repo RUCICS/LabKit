@@ -87,6 +87,10 @@ type Progress struct {
 	// section so far, not counting a hold in progress. The platform uses
 	// it to estimate waits: the section, not the slots, is the bottleneck.
 	ExclusiveSeconds float64 `json:"exclusive_seconds,omitempty"`
+	// ExclusiveWaitSeconds is how long the evaluation waited for the
+	// section. It depends on the queue, not the submission, so the
+	// platform leaves it out of how long evaluations usually take.
+	ExclusiveWaitSeconds float64 `json:"exclusive_wait_seconds,omitempty"`
 }
 
 // Action tells the runner what a control message asks of it.
@@ -287,6 +291,9 @@ func (c *Control) step(msg controlMessage) (Action, error) {
 func (c *Control) setExclusive(state ExclusiveState) {
 	if c.progress.Exclusive == ExclusiveHeld && state == ExclusiveNone {
 		c.progress.ExclusiveSeconds += c.now().UTC().Sub(*c.progress.ExclusiveSince).Seconds()
+	}
+	if c.progress.Exclusive == ExclusiveWaiting && state == ExclusiveHeld {
+		c.progress.ExclusiveWaitSeconds += c.now().UTC().Sub(*c.progress.ExclusiveSince).Seconds()
 	}
 	c.progress.Exclusive = state
 	if state == ExclusiveNone {

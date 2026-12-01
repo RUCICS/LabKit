@@ -74,6 +74,10 @@ func TestControlFollowsPlanStepsAndExclusiveSection(t *testing.T) {
 	if p.ExclusiveSeconds != 2 {
 		t.Fatalf("exclusive seconds = %v, want 2", p.ExclusiveSeconds)
 	}
+	// Asked at one reading, granted at the next.
+	if p.ExclusiveWaitSeconds != 1 {
+		t.Fatalf("exclusive wait seconds = %v, want 1", p.ExclusiveWaitSeconds)
+	}
 }
 
 func TestControlIgnoresLinesWithoutTheToken(t *testing.T) {
