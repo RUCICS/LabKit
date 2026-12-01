@@ -1,3 +1,9 @@
+/**
+ * Headers the API requires on every write authenticated by the browser
+ * session cookie; a cross-site page cannot set them, which blocks CSRF.
+ */
+export const webClientHeaders = { 'X-LabKit-Client': 'web' } as const;
+
 export async function readAPIError(response: Response, fallback: string) {
   try {
     const payload = (await response.json()) as {

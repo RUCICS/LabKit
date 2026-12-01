@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"labkit.local/apps/api/internal/http/middleware"
-	"labkit.local/apps/api/internal/service/browsersession"
 	personal "labkit.local/apps/api/internal/service/personal"
 )
 
@@ -63,15 +62,12 @@ func authenticateBrowserSessionOrPersonalRequest(w http.ResponseWriter, r *http.
 	return authenticatePersonalRequest(w, r, auth, body)
 }
 
-// authenticateWritableRequest authenticates a mutating request. Read-only
-// web-login sessions (Source=="web", not bound to a device key) are rejected;
-// device-paired browser sessions and CLI signatures are accepted. This keeps
-// the web login strictly read-only without touching the key-only write paths
-// (submit/keys/board), which never accept a browser session at all.
+// authenticateWritableRequest authenticates a mutating request from a
+// browser session of either kind or a CLI signature. Session writes must
+// carry the web client header (see requireWebClientHeader).
 func authenticateWritableRequest(w http.ResponseWriter, r *http.Request, auth personalAuthenticator, body []byte) (personal.AuthenticatedUser, bool) {
 	if session, ok := browserSessionFromRequest(r); ok {
-		if session.Source == browsersession.SourceWeb {
-			middleware.WriteError(w, r, http.StatusForbidden, "read_only_session", "Web login sessions are read-only")
+		if !requireWebClientHeader(w, r) {
 			return personal.AuthenticatedUser{}, false
 		}
 		return personal.AuthenticatedUser{UserID: session.UserID, KeyID: session.KeyID}, true

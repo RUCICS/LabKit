@@ -430,6 +430,7 @@ func TestBrowserSessionAuthorizesMutatingPersonalRequests(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPut, "/api/labs/sorting/nickname", bytes.NewBufferString(`{"nickname":"Cat"}`))
 	req.SetPathValue("labID", "sorting")
+	req.Header.Set(webClientHeader, "web")
 	req = withBrowserSession(req, deviceSession(7, 12))
 	rr := httptest.NewRecorder()
 
@@ -440,12 +441,29 @@ func TestBrowserSessionAuthorizesMutatingPersonalRequests(t *testing.T) {
 	}
 }
 
-func TestWebLoginSessionCannotMutateProfile(t *testing.T) {
+func TestWebLoginSessionCanMutateProfile(t *testing.T) {
 	repo := newPersonalTestRepo(t, true)
 	svc := personal.NewService(repo)
 	handler := &ProfileHandler{Service: svc}
 
-	// A read-only web-login session (Source=="web") must be rejected on writes.
+	req := httptest.NewRequest(http.MethodPut, "/api/labs/sorting/nickname", bytes.NewBufferString(`{"nickname":"Cat"}`))
+	req.SetPathValue("labID", "sorting")
+	req.Header.Set(webClientHeader, "web")
+	req = withBrowserSession(req, webSession(7, "2026001"))
+	rr := httptest.NewRecorder()
+
+	handler.UpdateNickname(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d body=%s", rr.Code, http.StatusOK, rr.Body.String())
+	}
+}
+
+func TestBrowserSessionWriteRequiresWebClientHeader(t *testing.T) {
+	repo := newPersonalTestRepo(t, true)
+	svc := personal.NewService(repo)
+	handler := &ProfileHandler{Service: svc}
+
 	req := httptest.NewRequest(http.MethodPut, "/api/labs/sorting/nickname", bytes.NewBufferString(`{"nickname":"Cat"}`))
 	req.SetPathValue("labID", "sorting")
 	req = withBrowserSession(req, webSession(7, "2026001"))
@@ -453,12 +471,7 @@ func TestWebLoginSessionCannotMutateProfile(t *testing.T) {
 
 	handler.UpdateNickname(rr, req)
 
-	if rr.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want %d body=%s", rr.Code, http.StatusForbidden, rr.Body.String())
-	}
-	if !strings.Contains(rr.Body.String(), "read_only_session") {
-		t.Fatalf("body = %s, want read_only_session", rr.Body.String())
-	}
+	assertStructuredErrorResponse(t, rr, http.StatusForbidden, "", "missing_client_header", webClientHeader+" header is required for browser-session writes")
 }
 
 func wantStringField(t *testing.T, payload map[string]any, key, want string) {

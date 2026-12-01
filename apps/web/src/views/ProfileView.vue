@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
-import { readAPIError } from '../lib/http';
+import { readAPIError, webClientHeaders } from '../lib/http';
 import PageTitleBlock from '../components/chrome/PageTitleBlock.vue';
 import SectionHeader from '../components/chrome/SectionHeader.vue';
 import DeviceKeyRow from '../components/profile/DeviceKeyRow.vue';
@@ -86,7 +86,7 @@ async function saveNickname() {
     const response = await fetch('/api/profile', {
       method: 'PUT',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...webClientHeaders },
       body: JSON.stringify({ nickname: nicknameDraft.value })
     });
     if (!response.ok) {

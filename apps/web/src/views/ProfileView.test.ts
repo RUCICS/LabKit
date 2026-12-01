@@ -214,6 +214,35 @@ describe('ProfileView', () => {
     view.unmount();
   });
 
+  it('sends the web client header when saving the nickname', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/profile' && init?.method === 'PUT') {
+        return jsonResponse({ user_id: 7, student_id: 's123', nickname: 'Neko', recent_activity: [] });
+      }
+      if (url === '/api/profile') {
+        return jsonResponse({ user_id: 7, student_id: 's123', nickname: 'Aki', recent_activity: [] });
+      }
+      if (url === '/api/keys') {
+        return jsonResponse({ keys: [] });
+      }
+      return jsonResponse({ error: { message: 'not found' } }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const view = await mountProfileView('/profile');
+    const form = document.querySelector('.profile-view__button')?.closest('form');
+    expect(form).not.toBeNull();
+    form!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await flush();
+
+    const putCall = fetchMock.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === 'PUT');
+    expect(putCall).toBeDefined();
+    expect(new Headers((putCall![1] as RequestInit).headers).get('X-LabKit-Client')).toBe('web');
+
+    view.unmount();
+  });
+
   it('renders an empty state when no keys exist', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
