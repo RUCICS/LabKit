@@ -25,17 +25,24 @@ else
     --pattern "labkit_${version}_*" --pattern checksums.txt
 fi
 
+# PUT a body to an admin path. curl -f lets redirects through as success
+# (a plain-http server URL answers 308 and the upload never happens), so
+# anything but 2xx fails here.
+put() {
+  local code
+  code=$(curl -sS -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $token" "$@")
+  [[ $code == 2?? ]] || { echo "PUT ${*: -1} answered $code" >&2; exit 1; }
+}
+
 [[ -f "$dir/checksums.txt" ]] || { echo "no checksums.txt in $dir" >&2; exit 1; }
 # Upload exactly what checksums.txt lists, and check each file against it.
 while read -r sum name; do
   [[ -f "$dir/$name" ]] || { echo "checksums.txt lists $name but it is missing" >&2; exit 1; }
   got=$(sha256sum "$dir/$name" 2>/dev/null || shasum -a 256 "$dir/$name")
   [[ "${got%% *}" == "$sum" ]] || { echo "$name does not match checksums.txt" >&2; exit 1; }
-  curl -fsS -X PUT -H "Authorization: Bearer $token" --upload-file "$dir/$name" \
-    "$server/api/admin/cli/dist/$version/$name" >/dev/null
+  put --upload-file "$dir/$name" "$server/api/admin/cli/dist/$version/$name"
   echo "uploaded $name"
 done < "$dir/checksums.txt"
-curl -fsS -X PUT -H "Authorization: Bearer $token" --upload-file "$dir/checksums.txt" \
-  "$server/api/admin/cli/dist/$version/checksums.txt" >/dev/null
-curl -fsS -X PUT -H "Authorization: Bearer $token" --data-binary "$version" "$server/api/admin/cli/latest" >/dev/null
+put --upload-file "$dir/checksums.txt" "$server/api/admin/cli/dist/$version/checksums.txt"
+put --data-binary "$version" "$server/api/admin/cli/latest"
 echo "$server/api/cli/latest now serves $version"
