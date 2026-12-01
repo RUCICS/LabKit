@@ -104,6 +104,6 @@
 
     Write-Host ''
     Write-Host '当前窗口已经可以使用 labkit；新开的 PowerShell 或 cmd 窗口也可以。'
-    Write-Host '下一步：绑定你的账号（只需一次）：'
-    Write-Host "  labkit --server-url $BaseUrl auth"
+    Write-Host '下一步：在实验材料包的文件夹里运行 labkit auth，绑定你的账号（只需一次）。'
+    Write-Host "在材料包以外的目录绑定时，请写上服务器地址：labkit --server-url $BaseUrl auth"
 }

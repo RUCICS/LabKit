@@ -59,12 +59,13 @@ async function copy(text: string) {
 
     <section class="section">
       <h2 class="cli__heading">2. 绑定账号</h2>
-      <p class="cli__text">第一次使用前运行一次，按提示在浏览器里用学校账号登录。之后 labkit 会记住这台服务器：</p>
+      <p class="cli__text">第一次使用前，在实验材料包的文件夹里运行一次，按提示在浏览器里用学校账号登录：</p>
+      <code class="cli__code">labkit auth</code>
+      <p class="cli__text">材料包里已经写好了服务器地址。如果要在材料包以外的目录绑定，请写上地址：</p>
       <div class="cli__command">
         <code data-testid="cli-auth">{{ authCommand }}</code>
         <button type="button" class="button button--sm" @click="copy(authCommand)">{{ copied === authCommand ? '已复制' : '复制' }}</button>
       </div>
-      <p class="cli__note">在材料包的文件夹里，直接运行 <span class="mono">labkit auth</span> 也可以。</p>
     </section>
 
     <section class="section">

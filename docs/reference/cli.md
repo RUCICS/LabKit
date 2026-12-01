@@ -44,7 +44,7 @@ irm https://lab.example/api/cli/install.ps1 | iex           # Windows PowerShell
 - 装到 `~/.labkit/bin`（Windows 为 `%USERPROFILE%\.labkit\bin`）；
 - 把这个目录加入 `PATH`：bash 写 `~/.bashrc` 和登录 shell 的启动文件，zsh 写 `${ZDOTDIR:-~}/.zshrc`，fish 写 `conf.d/labkit.fish`，其他 shell 写 `~/.profile`；Windows 写当前用户的 PATH。
 
-安装脚本不改 `labkit` 自己的配置。之后运行一次 `labkit --server-url https://lab.example auth`：认证成功后这台服务器会成为默认服务器。在带 `.labkit/config.toml` 的材料包里，直接 `labkit auth` 也可以。
+安装脚本不改 `labkit` 自己的配置。之后在带 `.labkit/config.toml` 的材料包里运行一次 `labkit auth` 即可，服务器地址取自材料包；在其他目录则写 `labkit --server-url https://lab.example auth`。认证成功后这台服务器会成为默认服务器。
 
 脚本可以重复运行（用来更新），不会重复添加 PATH。`LABKIT_INSTALL_DIR`、`LABKIT_VERSION`、`LABKIT_NO_MODIFY_PATH=1` 可以改变默认行为。网页上的「命令行工具」页（`/cli`）给出了带本站地址的安装命令。
 

@@ -158,5 +158,5 @@ case ":$PATH:" in
 	;;
 esac
 say ""
-say "下一步：绑定你的账号（只需一次）："
-say "  labkit --server-url $BASE_URL auth"
+say "下一步：在实验材料包的文件夹里运行 labkit auth，绑定你的账号（只需一次）。"
+say "在材料包以外的目录绑定时，请写上服务器地址：labkit --server-url $BASE_URL auth"
