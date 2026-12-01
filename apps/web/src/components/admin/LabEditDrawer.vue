@@ -57,13 +57,20 @@ const form = ref<ManifestForm>({
   boardPick: false
 });
 
+/**
+ * A datetime-local input shows and returns wall-clock time in the browser's
+ * zone, and datetimeLocalToISO parses it back as local time, so the value
+ * shown here must be local too. Formatting it in UTC shifted every saved
+ * schedule by the UTC offset.
+ */
 function isoToDatetimeLocal(iso: string): string {
   if (!iso || iso.startsWith('0001')) return '';
-  try {
-    return new Date(iso).toISOString().slice(0, 16);
-  } catch {
-    return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    throw new Error(`invalid schedule timestamp: ${iso}`);
   }
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 function datetimeLocalToISO(local: string): string {

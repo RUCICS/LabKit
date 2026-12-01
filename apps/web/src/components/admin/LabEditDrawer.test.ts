@@ -311,6 +311,40 @@ describe('LabEditDrawer', () => {
     el.remove();
   });
 
+  it('saves the schedule unchanged when the browser is not in UTC', async () => {
+    // datetime-local shows wall-clock time; a UTC display parsed back as
+    // local time used to shift every saved schedule by the zone offset.
+    // Vitest runs in Node; the app's tsconfig carries no Node types.
+    const env = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
+    const originalTZ = env.TZ;
+    env.TZ = 'Asia/Shanghai';
+    try {
+      const fetchMock = vi.fn(async (_url: string, opts?: RequestInit) =>
+        opts?.method === 'PUT' ? jsonResponse({ id: 'sorting' }) : jsonResponse(labDetail)
+      );
+      vi.stubGlobal('fetch', fetchMock);
+      const { app, el } = mountDrawer({ labId: 'sorting', open: true });
+      await flush();
+
+      const openInput = document.querySelectorAll<HTMLInputElement>('input[type="datetime-local"]')[1];
+      expect(openInput.value).toBe('2026-03-10T08:00');
+
+      (Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Save changes') as HTMLButtonElement).click();
+      await flush();
+
+      const put = fetchMock.mock.calls.find(([, opts]) => (opts as RequestInit | undefined)?.method === 'PUT');
+      const body = JSON.parse((put![1] as RequestInit).body as string);
+      expect(Date.parse(body.Schedule.Open)).toBe(Date.parse('2026-03-10T00:00:00Z'));
+
+      app.unmount();
+      el.remove();
+    } finally {
+      // Assigning undefined to an env var stores the string "undefined".
+      if (originalTZ === undefined) delete env.TZ;
+      else env.TZ = originalTZ;
+    }
+  });
+
   it('sends POST request when creating a new lab in form mode', async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse({ id: 'new-lab', name: 'New Lab', manifest: {} }, 201)
