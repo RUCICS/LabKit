@@ -55,6 +55,10 @@ func (r *repo) ListScoresBySubmission(ctx context.Context, submissionID uuid.UUI
 	return r.store.ListScoresBySubmission(ctx, submissionID)
 }
 
+func (r *repo) ListScoresByUserLab(ctx context.Context, arg sqlc.ListScoresByUserLabParams) ([]sqlc.Scores, error) {
+	return r.store.ListScoresByUserLab(ctx, arg)
+}
+
 func (r *repo) GetUserKeyByFingerprint(ctx context.Context, fingerprint string) (sqlc.UserKeys, error) {
 	fingerprintText := pgtype.Text{String: fingerprint, Valid: strings.TrimSpace(fingerprint) != ""}
 	row, err := r.store.GetUserKeyByFingerprint(ctx, fingerprintText)

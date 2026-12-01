@@ -116,6 +116,13 @@ FROM scores
 WHERE submission_id = $1
 ORDER BY metric_id;
 
+-- name: ListScoresByUserLab :many
+SELECT sc.*
+FROM scores sc
+JOIN submissions s ON s.id = sc.submission_id
+WHERE s.user_id = $1 AND s.lab_id = $2
+ORDER BY sc.submission_id, sc.metric_id;
+
 -- name: AdminResetLabQuotaToday :execrows
 UPDATE submissions
 SET quota_state = 'admin_reset'

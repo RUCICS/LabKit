@@ -268,6 +268,10 @@ func (r *submissionDetailTestRepo) ListScoresBySubmission(context.Context, uuid.
 	return append([]sqlc.Scores(nil), r.scores...), nil
 }
 
+func (r *submissionDetailTestRepo) ListScoresByUserLab(context.Context, sqlc.ListScoresByUserLabParams) ([]sqlc.Scores, error) {
+	return append([]sqlc.Scores(nil), r.scores...), nil
+}
+
 func (r *submissionDetailTestRepo) GetUserKeyByFingerprint(context.Context, string) (sqlc.UserKeys, error) {
 	return sqlc.UserKeys{}, pgx.ErrNoRows
 }
@@ -326,6 +330,10 @@ func (r *profileTestRepo) GetSubmission(context.Context, uuid.UUID) (sqlc.Submis
 }
 
 func (r *profileTestRepo) ListScoresBySubmission(context.Context, uuid.UUID) ([]sqlc.Scores, error) {
+	return nil, nil
+}
+
+func (r *profileTestRepo) ListScoresByUserLab(context.Context, sqlc.ListScoresByUserLabParams) ([]sqlc.Scores, error) {
 	return nil, nil
 }
 

@@ -469,6 +469,39 @@ func (q *Queries) ListScoresBySubmission(ctx context.Context, submissionID uuid.
 	return items, nil
 }
 
+const listScoresByUserLab = `-- name: ListScoresByUserLab :many
+SELECT sc.submission_id, sc.metric_id, sc.value
+FROM scores sc
+JOIN submissions s ON s.id = sc.submission_id
+WHERE s.user_id = $1 AND s.lab_id = $2
+ORDER BY sc.submission_id, sc.metric_id
+`
+
+type ListScoresByUserLabParams struct {
+	UserID int64  `json:"user_id"`
+	LabID  string `json:"lab_id"`
+}
+
+func (q *Queries) ListScoresByUserLab(ctx context.Context, arg ListScoresByUserLabParams) ([]Scores, error) {
+	rows, err := q.db.Query(ctx, listScoresByUserLab, arg.UserID, arg.LabID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Scores{}
+	for rows.Next() {
+		var i Scores
+		if err := rows.Scan(&i.SubmissionID, &i.MetricID, &i.Value); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSubmissionsByUserLab = `-- name: ListSubmissionsByUserLab :many
 SELECT id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source
 FROM submissions

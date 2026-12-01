@@ -60,6 +60,12 @@ func TestHistoryHandlerListsSubmissionHistory(t *testing.T) {
 	if payload.Submissions[0].Status != "queued" {
 		t.Fatalf("first submission status = %q, want %q", payload.Submissions[0].Status, "queued")
 	}
+	if len(payload.Submissions[0].Scores) != 0 {
+		t.Fatalf("queued submission scores = %#v, want none", payload.Submissions[0].Scores)
+	}
+	if len(payload.Submissions[1].Scores) != 2 {
+		t.Fatalf("scored submission scores = %#v, want 2 entries", payload.Submissions[1].Scores)
+	}
 	if payload.Quota == nil {
 		t.Fatal("quota = nil, want summary")
 	}
@@ -740,6 +746,16 @@ func (r *personalTestRepo) GetSubmission(_ context.Context, id uuid.UUID) (sqlc.
 
 func (r *personalTestRepo) ListScoresBySubmission(_ context.Context, submissionID uuid.UUID) ([]sqlc.Scores, error) {
 	rows := append([]sqlc.Scores(nil), r.scores[submissionID]...)
+	return rows, nil
+}
+
+func (r *personalTestRepo) ListScoresByUserLab(_ context.Context, arg sqlc.ListScoresByUserLabParams) ([]sqlc.Scores, error) {
+	rows := make([]sqlc.Scores, 0)
+	for id, submission := range r.submits {
+		if submission.UserID == arg.UserID && submission.LabID == arg.LabID {
+			rows = append(rows, r.scores[id]...)
+		}
+	}
 	return rows, nil
 }
 

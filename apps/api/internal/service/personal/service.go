@@ -39,6 +39,7 @@ type Repository interface {
 	ListRecentSubmissionsByUser(context.Context, sqlc.ListRecentSubmissionsByUserParams) ([]sqlc.Submissions, error)
 	GetSubmission(context.Context, uuid.UUID) (sqlc.Submissions, error)
 	ListScoresBySubmission(context.Context, uuid.UUID) ([]sqlc.Scores, error)
+	ListScoresByUserLab(context.Context, sqlc.ListScoresByUserLabParams) ([]sqlc.Scores, error)
 	GetUserKeyByFingerprint(context.Context, string) (sqlc.UserKeys, error)
 	ReserveNonce(context.Context, string) (bool, error)
 	UpsertLabProfileNickname(context.Context, sqlc.UpsertLabProfileNicknameParams) (sqlc.LabProfiles, error)
@@ -75,6 +76,9 @@ type HistoryItem struct {
 	Message    string     `json:"message,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	// Scores lets the history list show each result without one detail
+	// request per row; empty until the submission is scored.
+	Scores []Score `json:"scores,omitempty"`
 }
 
 type Score struct {
@@ -91,7 +95,6 @@ type SubmissionDetail struct {
 	ContentHash string                      `json:"content_hash"`
 	QuotaState  string                      `json:"quota_state,omitempty"`
 	Detail      json.RawMessage             `json:"detail,omitempty"`
-	Scores      []Score                     `json:"scores,omitempty"`
 	Quota       *submissionsvc.QuotaSummary `json:"quota,omitempty"`
 }
 
@@ -200,9 +203,22 @@ func (s *Service) ListSubmissionHistory(ctx context.Context, userID int64, labID
 	if err != nil {
 		return HistoryResponse{}, err
 	}
+	scoreRows, err := s.repo.ListScoresByUserLab(ctx, sqlc.ListScoresByUserLabParams{
+		UserID: userID,
+		LabID:  labID,
+	})
+	if err != nil {
+		return HistoryResponse{}, err
+	}
+	scoresBySubmission := make(map[uuid.UUID][]sqlc.Scores)
+	for _, score := range scoreRows {
+		scoresBySubmission[score.SubmissionID] = append(scoresBySubmission[score.SubmissionID], score)
+	}
 	items := make([]HistoryItem, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, historyItemFromSubmission(row))
+		item := historyItemFromSubmission(row)
+		item.Scores = scoresFromRows(scoresBySubmission[row.ID])
+		items = append(items, item)
 	}
 	windowStart, windowEnd := submissionsvc.QuotaWindowForTime(s.nowUTC(), s.quotaLocationOrDefault())
 	return HistoryResponse{
@@ -446,16 +462,19 @@ func submissionDetailFromRow(row sqlc.Submissions, scores []sqlc.Scores) Submiss
 	if len(row.Detail) > 0 {
 		detail.Detail = append(json.RawMessage(nil), row.Detail...)
 	}
-	if len(scores) > 0 {
-		detail.Scores = make([]Score, 0, len(scores))
-		for _, score := range scores {
-			detail.Scores = append(detail.Scores, Score{
-				MetricID: score.MetricID,
-				Value:    score.Value,
-			})
-		}
-	}
+	detail.Scores = scoresFromRows(scores)
 	return detail
+}
+
+func scoresFromRows(rows []sqlc.Scores) []Score {
+	if len(rows) == 0 {
+		return nil
+	}
+	scores := make([]Score, 0, len(rows))
+	for _, row := range rows {
+		scores = append(scores, Score{MetricID: row.MetricID, Value: row.Value})
+	}
+	return scores
 }
 
 func (s *Service) quotaLocationOrDefault() *time.Location {
