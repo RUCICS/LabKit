@@ -1,0 +1,265 @@
+package manifest
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+)
+
+const perfLab = `
+[lab]
+id = "perflab"
+name = "Perf Lab"
+description = "## 简介"
+
+[schedule]
+visible = 2026-12-01T00:00:00+08:00
+open    = 2026-12-02T00:00:00+08:00
+close   = 2026-12-21T23:59:00+08:00
+
+[[problem]]
+id = "p1"
+name = "Edge Detection"
+description = "本题要求……"
+
+[problem.submit]
+files = ["kernel.c"]
+max_size = "256KB"
+
+[problem.eval]
+image = "labkit-perf-p1:2026"
+timeout = 120
+
+[problem.quota]
+daily = 10
+free = ["build_failed"]
+
+[[problem.metric]]
+id = "speedup"
+sort = "desc"
+unit = "x"
+
+[problem.board]
+rank_by = "speedup"
+
+[[problem]]
+id = "p2"
+name = "Range Query"
+
+[problem.submit]
+files = ["query.c"]
+
+[problem.eval]
+image = "labkit-perf-p2:2026"
+
+[problem.quota]
+daily = 5
+
+[[problem.metric]]
+id = "speedup"
+sort = "desc"
+
+[problem.schedule]
+open = 2026-12-09T00:00:00+08:00
+`
+
+func mustTime(t *testing.T, s string) time.Time {
+	t.Helper()
+	v, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func parsePerfLab(t *testing.T, mutate func(string) string) (*LabManifest, error) {
+	t.Helper()
+	doc := perfLab
+	if mutate != nil {
+		doc = mutate(doc)
+	}
+	return ParseLab([]byte(doc))
+}
+
+func TestParseLabReadsProblemsAndNormalizesEach(t *testing.T) {
+	m, err := parsePerfLab(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Lab.ID != "perflab" || m.Lab.Description != "## 简介" || len(m.Problems) != 2 {
+		t.Fatalf("unexpected lab: %+v", m.Lab)
+	}
+	p2 := m.Problem("p2")
+	if p2 == nil {
+		t.Fatal("p2 missing")
+	}
+	if p2.Submit.MaxSize != "1MB" || p2.Eval.Timeout != 300 || p2.Board.RankBy != "speedup" || p2.Metrics[0].Name != "speedup" {
+		t.Fatalf("p2 not normalized: %+v", p2)
+	}
+	if p2.Quota.Free == nil {
+		t.Fatal("quota.free should normalize to an empty slice")
+	}
+	if m.Problem("p3") != nil {
+		t.Fatal("unknown problem should be nil")
+	}
+}
+
+func TestScheduleForInheritsLabValuesUnlessOverridden(t *testing.T) {
+	m, err := parsePerfLab(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1 := m.Schedule.For(m.Problem("p1"))
+	if !p1.Open.Equal(m.Schedule.Open) || !p1.Close.Equal(m.Schedule.Close) {
+		t.Fatalf("p1 should inherit the lab schedule: %+v", p1)
+	}
+	p2 := m.Schedule.For(m.Problem("p2"))
+	if !p2.Open.Equal(mustTime(t, "2026-12-09T00:00:00+08:00")) || !p2.Close.Equal(m.Schedule.Close) {
+		t.Fatalf("p2 should override only open: %+v", p2)
+	}
+	if !p2.Visible.Equal(m.Schedule.Visible) {
+		t.Fatal("visibility is lab-wide")
+	}
+}
+
+func TestLabVisibleDefaultsToOpen(t *testing.T) {
+	m, err := parsePerfLab(t, func(s string) string {
+		return strings.Replace(s, "visible = 2026-12-01T00:00:00+08:00\n", "", 1)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.Schedule.Visible.Equal(m.Schedule.Open) {
+		t.Fatalf("visible = %v, want open %v", m.Schedule.Visible, m.Schedule.Open)
+	}
+}
+
+func TestParseLabRejects(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(string) string
+		want   string
+	}{
+		{"reserved problem id", func(s string) string { return strings.Replace(s, `id = "p2"`, `id = "grade"`, 1) }, `problem "grade": id is reserved`},
+		{"board is reserved", func(s string) string { return strings.Replace(s, `id = "p2"`, `id = "board"`, 1) }, `problem "board": id is reserved`},
+		{"duplicate problem id", func(s string) string { return strings.Replace(s, `id = "p2"`, `id = "p1"`, 1) }, `duplicate problem id "p1"`},
+		{"unsafe problem id", func(s string) string { return strings.Replace(s, `id = "p2"`, `id = "p 2"`, 1) }, `problem "p 2": id must be URL-safe`},
+		{"problem rule", func(s string) string { return strings.Replace(s, "daily = 5", "daily = 0", 1) }, `problem "p2": quota.daily must be positive`},
+		{"override after close", func(s string) string {
+			return strings.Replace(s, "open = 2026-12-09T00:00:00+08:00", "open = 2026-12-25T00:00:00+08:00", 1)
+		}, `problem "p2": open must be before or equal to close`},
+		{"override before visible", func(s string) string {
+			return strings.Replace(s, "open = 2026-12-09T00:00:00+08:00", "open = 2026-11-25T00:00:00+08:00", 1)
+		}, `problem "p2": open must not be before schedule.visible`},
+		{"no problems", func(s string) string { return s[:strings.Index(s, "[[problem]]")] }, "at least one problem is required"},
+		{"unknown key", func(s string) string { return strings.Replace(s, "daily = 5", "daily = 5\ndialy = 5", 1) }, "unknown keys: problem.quota.dialy"},
+		{"problem visible", func(s string) string {
+			return strings.Replace(s, "[problem.schedule]\n", "[problem.schedule]\nvisible = 2026-12-01T00:00:00+08:00\n", 1)
+		}, "unknown keys: problem.schedule.visible"},
+		{"lab schedule required", func(s string) string {
+			return strings.Replace(s, "close   = 2026-12-21T23:59:00+08:00\n", "", 1)
+		}, "schedule.close is required"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := parsePerfLab(t, tc.mutate)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to mention %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestLabManifestJSONRoundTripsWithLowercaseKeys(t *testing.T) {
+	m, err := parsePerfLab(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"lab":`, `"problems":`, `"description":`} {
+		if !strings.Contains(string(data), key) {
+			t.Fatalf("missing %s in %s", key, data)
+		}
+	}
+	back, err := ParseLab(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !back.Schedule.For(back.Problem("p2")).Open.Equal(m.Schedule.For(m.Problem("p2")).Open) {
+		t.Fatal("schedule override lost in round trip")
+	}
+	if !back.Problem("p1").Schedule.Open.IsZero() {
+		t.Fatal("an absent override must stay absent")
+	}
+}
+
+func TestAssembleLabRebuildsFromHeaderAndProblems(t *testing.T) {
+	m, err := parsePerfLab(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := AssembleLab(m.Header(), m.Problems)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Lab != m.Lab || len(back.Problems) != 2 {
+		t.Fatalf("unexpected assembly: %+v", back)
+	}
+	if _, err := AssembleLab(m.Header(), nil); err == nil {
+		t.Fatal("a lab without problems must not assemble")
+	}
+}
+
+func TestLabPublicOmitsImagesWithoutAliasing(t *testing.T) {
+	m, err := parsePerfLab(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := m.Public()
+	for _, p := range pub.Problems {
+		if p.Eval.Image != "" {
+			t.Fatalf("problem %s leaks its image", p.ID)
+		}
+	}
+	pub.Problems[0].Submit.Files[0] = "changed"
+	pub.Problems[0].Quota.Free[0] = "changed"
+	pub.Problems[0].Metrics[0].ID = "changed"
+	p1 := m.Problem("p1")
+	if p1.Submit.Files[0] != "kernel.c" || p1.Quota.Free[0] != "build_failed" || p1.Metrics[0].ID != "speedup" {
+		t.Fatal("public projection aliases the source manifest")
+	}
+	if p1.Eval.Image == "" {
+		t.Fatal("projection must not clear the source image")
+	}
+}
+
+func TestLabPhaseSummarizesProblems(t *testing.T) {
+	m, err := parsePerfLab(t, func(s string) string {
+		return strings.Replace(s, "[problem.schedule]\nopen = 2026-12-09T00:00:00+08:00",
+			"[problem.schedule]\nopen = 2026-12-09T00:00:00+08:00\nclose = 2026-12-30T00:00:00+08:00", 1)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		at   string
+		want Phase
+	}{
+		{"2026-12-01T12:00:00+08:00", PhaseUpcoming},
+		{"2026-12-05T00:00:00+08:00", PhaseOpen},   // p1 open, p2 upcoming
+		{"2026-12-25T00:00:00+08:00", PhaseOpen},   // p1 closed, p2 open
+		{"2026-12-31T00:00:00+08:00", PhaseClosed}, // both closed
+	}
+	for _, tc := range cases {
+		if got := m.PhaseAt(mustTime(t, tc.at)); got != tc.want {
+			t.Errorf("PhaseAt(%s) = %s, want %s", tc.at, got, tc.want)
+		}
+	}
+	if m.Schedule.VisibleAt(mustTime(t, "2026-11-30T23:00:00+08:00")) {
+		t.Error("lab should be hidden before visible")
+	}
+}
