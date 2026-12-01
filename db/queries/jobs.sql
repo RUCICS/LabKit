@@ -43,12 +43,13 @@ WHERE id = $1
   AND status = 'running'
   AND worker_id = $2;
 
--- name: ListRecentEvaluationJobsByLab :many
+-- name: ListRecentEvaluationJobsByProblem :many
 SELECT
     ej.id,
     ej.submission_id,
     s.user_id,
     s.lab_id,
+    s.problem_id,
     ej.status,
     ej.attempts,
     ej.available_at,
@@ -60,6 +61,6 @@ SELECT
     ej.updated_at
 FROM evaluation_jobs ej
 JOIN submissions s ON s.id = ej.submission_id
-WHERE s.lab_id = $1
+WHERE s.lab_id = $1 AND s.problem_id = $2
 ORDER BY ej.updated_at DESC, ej.created_at DESC
-LIMIT $2;
+LIMIT $3;

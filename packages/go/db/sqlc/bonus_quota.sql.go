@@ -11,23 +11,28 @@ import (
 	"github.com/google/uuid"
 )
 
-const adjustBonusQuotaForLab = `-- name: AdjustBonusQuotaForLab :execrows
-INSERT INTO user_lab_bonus_quota (user_id, lab_id, remaining, updated_at)
-SELECT s.user_id, $1::text, GREATEST(0, $2::int), NOW()
-FROM (SELECT DISTINCT user_id FROM submissions WHERE lab_id = $1::text) AS s
-ON CONFLICT (user_id, lab_id)
+const adjustBonusQuotaForProblem = `-- name: AdjustBonusQuotaForProblem :execrows
+INSERT INTO user_problem_bonus_quota (user_id, lab_id, problem_id, remaining, updated_at)
+SELECT s.user_id, $1::text, $2::text, GREATEST(0, $3::int), NOW()
+FROM (
+    SELECT DISTINCT user_id
+    FROM submissions
+    WHERE lab_id = $1::text AND problem_id = $2::text
+) AS s
+ON CONFLICT (user_id, lab_id, problem_id)
 DO UPDATE SET
-    remaining = GREATEST(0, user_lab_bonus_quota.remaining + $2::int),
+    remaining = GREATEST(0, user_problem_bonus_quota.remaining + $3::int),
     updated_at = NOW()
 `
 
-type AdjustBonusQuotaForLabParams struct {
-	LabID string `json:"lab_id"`
-	Delta int32  `json:"delta"`
+type AdjustBonusQuotaForProblemParams struct {
+	LabID     string `json:"lab_id"`
+	ProblemID string `json:"problem_id"`
+	Delta     int32  `json:"delta"`
 }
 
-func (q *Queries) AdjustBonusQuotaForLab(ctx context.Context, arg AdjustBonusQuotaForLabParams) (int64, error) {
-	result, err := q.db.Exec(ctx, adjustBonusQuotaForLab, arg.LabID, arg.Delta)
+func (q *Queries) AdjustBonusQuotaForProblem(ctx context.Context, arg AdjustBonusQuotaForProblemParams) (int64, error) {
+	result, err := q.db.Exec(ctx, adjustBonusQuotaForProblem, arg.LabID, arg.ProblemID, arg.Delta)
 	if err != nil {
 		return 0, err
 	}
@@ -35,35 +40,42 @@ func (q *Queries) AdjustBonusQuotaForLab(ctx context.Context, arg AdjustBonusQuo
 }
 
 const consumeBonusQuota = `-- name: ConsumeBonusQuota :one
-UPDATE user_lab_bonus_quota
+UPDATE user_problem_bonus_quota
 SET remaining = remaining - 1,
     updated_at = NOW()
 WHERE user_id = $1
   AND lab_id = $2
+  AND problem_id = $3
   AND remaining > 0
 RETURNING remaining
 `
 
 type ConsumeBonusQuotaParams struct {
-	UserID int64  `json:"user_id"`
-	LabID  string `json:"lab_id"`
+	UserID    int64  `json:"user_id"`
+	LabID     string `json:"lab_id"`
+	ProblemID string `json:"problem_id"`
 }
 
 func (q *Queries) ConsumeBonusQuota(ctx context.Context, arg ConsumeBonusQuotaParams) (int32, error) {
-	row := q.db.QueryRow(ctx, consumeBonusQuota, arg.UserID, arg.LabID)
+	row := q.db.QueryRow(ctx, consumeBonusQuota, arg.UserID, arg.LabID, arg.ProblemID)
 	var remaining int32
 	err := row.Scan(&remaining)
 	return remaining, err
 }
 
-const countLabParticipants = `-- name: CountLabParticipants :one
+const countProblemParticipants = `-- name: CountProblemParticipants :one
 SELECT COUNT(DISTINCT user_id)
 FROM submissions
-WHERE lab_id = $1
+WHERE lab_id = $1 AND problem_id = $2
 `
 
-func (q *Queries) CountLabParticipants(ctx context.Context, labID string) (int64, error) {
-	row := q.db.QueryRow(ctx, countLabParticipants, labID)
+type CountProblemParticipantsParams struct {
+	LabID     string `json:"lab_id"`
+	ProblemID string `json:"problem_id"`
+}
+
+func (q *Queries) CountProblemParticipants(ctx context.Context, arg CountProblemParticipantsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countProblemParticipants, arg.LabID, arg.ProblemID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -71,17 +83,18 @@ func (q *Queries) CountLabParticipants(ctx context.Context, labID string) (int64
 
 const getBonusQuota = `-- name: GetBonusQuota :one
 SELECT remaining
-FROM user_lab_bonus_quota
-WHERE user_id = $1 AND lab_id = $2
+FROM user_problem_bonus_quota
+WHERE user_id = $1 AND lab_id = $2 AND problem_id = $3
 `
 
 type GetBonusQuotaParams struct {
-	UserID int64  `json:"user_id"`
-	LabID  string `json:"lab_id"`
+	UserID    int64  `json:"user_id"`
+	LabID     string `json:"lab_id"`
+	ProblemID string `json:"problem_id"`
 }
 
 func (q *Queries) GetBonusQuota(ctx context.Context, arg GetBonusQuotaParams) (int32, error) {
-	row := q.db.QueryRow(ctx, getBonusQuota, arg.UserID, arg.LabID)
+	row := q.db.QueryRow(ctx, getBonusQuota, arg.UserID, arg.LabID, arg.ProblemID)
 	var remaining int32
 	err := row.Scan(&remaining)
 	return remaining, err
@@ -92,14 +105,15 @@ WITH flipped AS (
     UPDATE submissions
     SET quota_state = 'free'
     WHERE id = $1 AND quota_state = 'bonus'
-    RETURNING user_id, lab_id
+    RETURNING user_id, lab_id, problem_id
 )
-UPDATE user_lab_bonus_quota ulbq
+UPDATE user_problem_bonus_quota upbq
 SET remaining = remaining + 1,
     updated_at = NOW()
 FROM flipped
-WHERE ulbq.user_id = flipped.user_id
-  AND ulbq.lab_id = flipped.lab_id
+WHERE upbq.user_id = flipped.user_id
+  AND upbq.lab_id = flipped.lab_id
+  AND upbq.problem_id = flipped.problem_id
 `
 
 func (q *Queries) RefundBonusSubmission(ctx context.Context, id uuid.UUID) (int64, error) {
@@ -110,16 +124,22 @@ func (q *Queries) RefundBonusSubmission(ctx context.Context, id uuid.UUID) (int6
 	return result.RowsAffected(), nil
 }
 
-const resetBonusQuotaForLab = `-- name: ResetBonusQuotaForLab :execrows
-UPDATE user_lab_bonus_quota
+const resetBonusQuotaForProblem = `-- name: ResetBonusQuotaForProblem :execrows
+UPDATE user_problem_bonus_quota
 SET remaining = 0,
     updated_at = NOW()
 WHERE lab_id = $1
+  AND problem_id = $2
   AND remaining > 0
 `
 
-func (q *Queries) ResetBonusQuotaForLab(ctx context.Context, labID string) (int64, error) {
-	result, err := q.db.Exec(ctx, resetBonusQuotaForLab, labID)
+type ResetBonusQuotaForProblemParams struct {
+	LabID     string `json:"lab_id"`
+	ProblemID string `json:"problem_id"`
+}
+
+func (q *Queries) ResetBonusQuotaForProblem(ctx context.Context, arg ResetBonusQuotaForProblemParams) (int64, error) {
+	result, err := q.db.Exec(ctx, resetBonusQuotaForProblem, arg.LabID, arg.ProblemID)
 	if err != nil {
 		return 0, err
 	}

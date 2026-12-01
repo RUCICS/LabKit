@@ -266,6 +266,7 @@ END $$;`
 
 	statements := []string{
 		"INSERT INTO labs (id, name, manifest) VALUES ('lab-1', 'Lab 1', '{}'::jsonb)",
+		"INSERT INTO problems (lab_id, id, name, manifest, position) VALUES ('lab-1', 'p-1', 'Problem 1', '{}'::jsonb, 0), ('lab-1', 'p-2', 'Problem 2', '{}'::jsonb, 1)",
 		"INSERT INTO users (student_id) VALUES ('s1234567')",
 		"INSERT INTO user_keys (user_id, public_key, device_name) VALUES (1, 'pk-1', 'device-1')",
 	}

@@ -174,3 +174,15 @@ func TestPayloadSigningBytesReturnsMarshalError(t *testing.T) {
 		t.Fatalf("SigningBytes() error = %v, want marshal failed", err)
 	}
 }
+
+func TestPayloadSigningBytesBindProblem(t *testing.T) {
+	base := NewPayload("perflab", time.Unix(1700000000, 0).UTC(), "nonce-8", []string{"a.c"})
+	p1 := mustSigningBytes(t, base.WithProblem("p1"))
+	p2 := mustSigningBytes(t, base.WithProblem("p2"))
+	if bytes.Equal(p1, p2) {
+		t.Fatalf("signing bytes do not depend on the problem: %q", p1)
+	}
+	if bytes.Contains(mustSigningBytes(t, base), []byte("problem_id")) {
+		t.Fatal("payloads without a problem must not carry problem_id")
+	}
+}

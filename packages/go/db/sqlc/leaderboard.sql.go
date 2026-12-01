@@ -12,39 +12,20 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const getLeaderboardEntry = `-- name: GetLeaderboardEntry :one
-SELECT user_id, lab_id, submission_id, updated_at
+const listLeaderboardByProblem = `-- name: ListLeaderboardByProblem :many
+SELECT user_id, lab_id, submission_id, updated_at, problem_id
 FROM leaderboard
-WHERE user_id = $1 AND lab_id = $2
-LIMIT 1
-`
-
-type GetLeaderboardEntryParams struct {
-	UserID int64  `json:"user_id"`
-	LabID  string `json:"lab_id"`
-}
-
-func (q *Queries) GetLeaderboardEntry(ctx context.Context, arg GetLeaderboardEntryParams) (Leaderboard, error) {
-	row := q.db.QueryRow(ctx, getLeaderboardEntry, arg.UserID, arg.LabID)
-	var i Leaderboard
-	err := row.Scan(
-		&i.UserID,
-		&i.LabID,
-		&i.SubmissionID,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const listLeaderboardByLab = `-- name: ListLeaderboardByLab :many
-SELECT user_id, lab_id, submission_id, updated_at
-FROM leaderboard
-WHERE lab_id = $1
+WHERE lab_id = $1 AND problem_id = $2
 ORDER BY updated_at DESC
 `
 
-func (q *Queries) ListLeaderboardByLab(ctx context.Context, labID string) ([]Leaderboard, error) {
-	rows, err := q.db.Query(ctx, listLeaderboardByLab, labID)
+type ListLeaderboardByProblemParams struct {
+	LabID     string `json:"lab_id"`
+	ProblemID string `json:"problem_id"`
+}
+
+func (q *Queries) ListLeaderboardByProblem(ctx context.Context, arg ListLeaderboardByProblemParams) ([]Leaderboard, error) {
+	rows, err := q.db.Query(ctx, listLeaderboardByProblem, arg.LabID, arg.ProblemID)
 	if err != nil {
 		return nil, err
 	}
@@ -57,6 +38,7 @@ func (q *Queries) ListLeaderboardByLab(ctx context.Context, labID string) ([]Lea
 			&i.LabID,
 			&i.SubmissionID,
 			&i.UpdatedAt,
+			&i.ProblemID,
 		); err != nil {
 			return nil, err
 		}
@@ -68,11 +50,12 @@ func (q *Queries) ListLeaderboardByLab(ctx context.Context, labID string) ([]Lea
 	return items, nil
 }
 
-const listLeaderboardByLabAndMetricAsc = `-- name: ListLeaderboardByLabAndMetricAsc :many
+const listLeaderboardByProblemAndMetricAsc = `-- name: ListLeaderboardByProblemAndMetricAsc :many
 SELECT
     lb.user_id,
     u.nickname,
     lb.lab_id,
+    lb.problem_id,
     lb.submission_id,
     lb.updated_at,
     s.metric_id,
@@ -80,38 +63,41 @@ SELECT
 FROM leaderboard lb
 JOIN users u ON u.id = lb.user_id
 JOIN scores s ON s.submission_id = lb.submission_id
-WHERE lb.lab_id = $1 AND s.metric_id = $2
+WHERE lb.lab_id = $1 AND lb.problem_id = $2 AND s.metric_id = $3
 ORDER BY s.value ASC, lb.updated_at ASC
 `
 
-type ListLeaderboardByLabAndMetricAscParams struct {
-	LabID    string `json:"lab_id"`
-	MetricID string `json:"metric_id"`
+type ListLeaderboardByProblemAndMetricAscParams struct {
+	LabID     string `json:"lab_id"`
+	ProblemID string `json:"problem_id"`
+	MetricID  string `json:"metric_id"`
 }
 
-type ListLeaderboardByLabAndMetricAscRow struct {
+type ListLeaderboardByProblemAndMetricAscRow struct {
 	UserID       int64              `json:"user_id"`
 	Nickname     string             `json:"nickname"`
 	LabID        string             `json:"lab_id"`
+	ProblemID    string             `json:"problem_id"`
 	SubmissionID uuid.UUID          `json:"submission_id"`
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
 	MetricID     string             `json:"metric_id"`
 	Value        float32            `json:"value"`
 }
 
-func (q *Queries) ListLeaderboardByLabAndMetricAsc(ctx context.Context, arg ListLeaderboardByLabAndMetricAscParams) ([]ListLeaderboardByLabAndMetricAscRow, error) {
-	rows, err := q.db.Query(ctx, listLeaderboardByLabAndMetricAsc, arg.LabID, arg.MetricID)
+func (q *Queries) ListLeaderboardByProblemAndMetricAsc(ctx context.Context, arg ListLeaderboardByProblemAndMetricAscParams) ([]ListLeaderboardByProblemAndMetricAscRow, error) {
+	rows, err := q.db.Query(ctx, listLeaderboardByProblemAndMetricAsc, arg.LabID, arg.ProblemID, arg.MetricID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListLeaderboardByLabAndMetricAscRow{}
+	items := []ListLeaderboardByProblemAndMetricAscRow{}
 	for rows.Next() {
-		var i ListLeaderboardByLabAndMetricAscRow
+		var i ListLeaderboardByProblemAndMetricAscRow
 		if err := rows.Scan(
 			&i.UserID,
 			&i.Nickname,
 			&i.LabID,
+			&i.ProblemID,
 			&i.SubmissionID,
 			&i.UpdatedAt,
 			&i.MetricID,
@@ -127,11 +113,12 @@ func (q *Queries) ListLeaderboardByLabAndMetricAsc(ctx context.Context, arg List
 	return items, nil
 }
 
-const listLeaderboardByLabAndMetricDesc = `-- name: ListLeaderboardByLabAndMetricDesc :many
+const listLeaderboardByProblemAndMetricDesc = `-- name: ListLeaderboardByProblemAndMetricDesc :many
 SELECT
     lb.user_id,
     u.nickname,
     lb.lab_id,
+    lb.problem_id,
     lb.submission_id,
     lb.updated_at,
     s.metric_id,
@@ -139,38 +126,41 @@ SELECT
 FROM leaderboard lb
 JOIN users u ON u.id = lb.user_id
 JOIN scores s ON s.submission_id = lb.submission_id
-WHERE lb.lab_id = $1 AND s.metric_id = $2
+WHERE lb.lab_id = $1 AND lb.problem_id = $2 AND s.metric_id = $3
 ORDER BY s.value DESC, lb.updated_at DESC
 `
 
-type ListLeaderboardByLabAndMetricDescParams struct {
-	LabID    string `json:"lab_id"`
-	MetricID string `json:"metric_id"`
+type ListLeaderboardByProblemAndMetricDescParams struct {
+	LabID     string `json:"lab_id"`
+	ProblemID string `json:"problem_id"`
+	MetricID  string `json:"metric_id"`
 }
 
-type ListLeaderboardByLabAndMetricDescRow struct {
+type ListLeaderboardByProblemAndMetricDescRow struct {
 	UserID       int64              `json:"user_id"`
 	Nickname     string             `json:"nickname"`
 	LabID        string             `json:"lab_id"`
+	ProblemID    string             `json:"problem_id"`
 	SubmissionID uuid.UUID          `json:"submission_id"`
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
 	MetricID     string             `json:"metric_id"`
 	Value        float32            `json:"value"`
 }
 
-func (q *Queries) ListLeaderboardByLabAndMetricDesc(ctx context.Context, arg ListLeaderboardByLabAndMetricDescParams) ([]ListLeaderboardByLabAndMetricDescRow, error) {
-	rows, err := q.db.Query(ctx, listLeaderboardByLabAndMetricDesc, arg.LabID, arg.MetricID)
+func (q *Queries) ListLeaderboardByProblemAndMetricDesc(ctx context.Context, arg ListLeaderboardByProblemAndMetricDescParams) ([]ListLeaderboardByProblemAndMetricDescRow, error) {
+	rows, err := q.db.Query(ctx, listLeaderboardByProblemAndMetricDesc, arg.LabID, arg.ProblemID, arg.MetricID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListLeaderboardByLabAndMetricDescRow{}
+	items := []ListLeaderboardByProblemAndMetricDescRow{}
 	for rows.Next() {
-		var i ListLeaderboardByLabAndMetricDescRow
+		var i ListLeaderboardByProblemAndMetricDescRow
 		if err := rows.Scan(
 			&i.UserID,
 			&i.Nickname,
 			&i.LabID,
+			&i.ProblemID,
 			&i.SubmissionID,
 			&i.UpdatedAt,
 			&i.MetricID,
@@ -186,19 +176,24 @@ func (q *Queries) ListLeaderboardByLabAndMetricDesc(ctx context.Context, arg Lis
 	return items, nil
 }
 
-const listScoresByLab = `-- name: ListScoresByLab :many
+const listScoresByProblem = `-- name: ListScoresByProblem :many
 SELECT
     s.submission_id,
     s.metric_id,
     s.value
 FROM leaderboard lb
 JOIN scores s ON s.submission_id = lb.submission_id
-WHERE lb.lab_id = $1
+WHERE lb.lab_id = $1 AND lb.problem_id = $2
 ORDER BY s.submission_id, s.metric_id
 `
 
-func (q *Queries) ListScoresByLab(ctx context.Context, labID string) ([]Scores, error) {
-	rows, err := q.db.Query(ctx, listScoresByLab, labID)
+type ListScoresByProblemParams struct {
+	LabID     string `json:"lab_id"`
+	ProblemID string `json:"problem_id"`
+}
+
+func (q *Queries) ListScoresByProblem(ctx context.Context, arg ListScoresByProblemParams) ([]Scores, error) {
+	rows, err := q.db.Query(ctx, listScoresByProblem, arg.LabID, arg.ProblemID)
 	if err != nil {
 		return nil, err
 	}
@@ -218,28 +213,35 @@ func (q *Queries) ListScoresByLab(ctx context.Context, labID string) ([]Scores, 
 }
 
 const upsertLeaderboardEntry = `-- name: UpsertLeaderboardEntry :one
-INSERT INTO leaderboard (user_id, lab_id, submission_id, updated_at)
-VALUES ($1, $2, $3, NOW())
-ON CONFLICT (user_id, lab_id)
+INSERT INTO leaderboard (user_id, lab_id, problem_id, submission_id, updated_at)
+VALUES ($1, $2, $3, $4, NOW())
+ON CONFLICT (user_id, lab_id, problem_id)
 DO UPDATE SET submission_id = EXCLUDED.submission_id,
               updated_at = NOW()
-RETURNING user_id, lab_id, submission_id, updated_at
+RETURNING user_id, lab_id, submission_id, updated_at, problem_id
 `
 
 type UpsertLeaderboardEntryParams struct {
 	UserID       int64     `json:"user_id"`
 	LabID        string    `json:"lab_id"`
+	ProblemID    string    `json:"problem_id"`
 	SubmissionID uuid.UUID `json:"submission_id"`
 }
 
 func (q *Queries) UpsertLeaderboardEntry(ctx context.Context, arg UpsertLeaderboardEntryParams) (Leaderboard, error) {
-	row := q.db.QueryRow(ctx, upsertLeaderboardEntry, arg.UserID, arg.LabID, arg.SubmissionID)
+	row := q.db.QueryRow(ctx, upsertLeaderboardEntry,
+		arg.UserID,
+		arg.LabID,
+		arg.ProblemID,
+		arg.SubmissionID,
+	)
 	var i Leaderboard
 	err := row.Scan(
 		&i.UserID,
 		&i.LabID,
 		&i.SubmissionID,
 		&i.UpdatedAt,
+		&i.ProblemID,
 	)
 	return i, err
 }

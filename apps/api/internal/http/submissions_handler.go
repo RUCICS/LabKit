@@ -17,7 +17,7 @@ import (
 type SubmissionsService interface {
 	Intake(context.Context, submissionsvc.SubmitInput) (submissionsvc.Submission, error)
 	IntakeFromSession(context.Context, submissionsvc.SessionSubmitInput) (submissionsvc.Submission, error)
-	GetSubmitPrecheck(context.Context, int64, string) (submissionsvc.SubmitPrecheck, error)
+	GetSubmitPrecheck(context.Context, int64, submissionsvc.ProblemRef) (submissionsvc.SubmitPrecheck, error)
 }
 
 type SubmissionsHandler struct {
@@ -44,9 +44,10 @@ func (h *SubmissionsHandler) CreateSubmission(w http.ResponseWriter, r *http.Req
 			return
 		}
 		submission, err := h.Service.IntakeFromSession(r.Context(), submissionsvc.SessionSubmitInput{
-			LabID:  r.PathValue("labID"),
-			UserID: session.UserID,
-			Files:  files,
+			LabID:     r.PathValue("labID"),
+			ProblemID: r.PathValue("problemID"),
+			UserID:    session.UserID,
+			Files:     files,
 		})
 		if err != nil {
 			h.writeError(w, r, err)
@@ -74,6 +75,7 @@ func (h *SubmissionsHandler) CreateSubmission(w http.ResponseWriter, r *http.Req
 
 	submission, err := h.Service.Intake(r.Context(), submissionsvc.SubmitInput{
 		LabID:          r.PathValue("labID"),
+		ProblemID:      r.PathValue("problemID"),
 		KeyFingerprint: keyFingerprint,
 		Timestamp:      timestamp,
 		Nonce:          strings.TrimSpace(r.Header.Get("X-LabKit-Nonce")),
@@ -120,7 +122,7 @@ func (h *SubmissionsHandler) GetSubmitPrecheck(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	precheck, err := h.Service.GetSubmitPrecheck(r.Context(), user.UserID, r.PathValue("labID"))
+	precheck, err := h.Service.GetSubmitPrecheck(r.Context(), user.UserID, problemRef(r))
 	if err != nil {
 		h.writeError(w, r, err)
 		return
@@ -132,15 +134,22 @@ func (h *SubmissionsHandler) writeError(w http.ResponseWriter, r *http.Request, 
 	switch {
 	case errors.Is(err, submissionsvc.ErrLabNotFound):
 		middleware.WriteError(w, r, http.StatusNotFound, "lab_not_found", "Lab not found")
+	case errors.Is(err, submissionsvc.ErrProblemNotFound):
+		middleware.WriteError(w, r, http.StatusNotFound, "problem_not_found", "Problem not found")
 	case errors.Is(err, submissionsvc.ErrMissingFiles), errors.Is(err, submissionsvc.ErrInvalidSubmission), errors.Is(err, submissionsvc.ErrSubmissionTooLarge):
 		middleware.WriteError(w, r, http.StatusBadRequest, "invalid_submission", err.Error())
 	case errors.Is(err, submissionsvc.ErrInvalidSignature), errors.Is(err, submissionsvc.ErrSubmissionKey), errors.Is(err, auth.ErrNonceReplayed):
 		middleware.WriteError(w, r, http.StatusUnauthorized, "invalid_signature", "Invalid signature")
-	case errors.Is(err, submissionsvc.ErrLabClosed):
-		middleware.WriteError(w, r, http.StatusConflict, "lab_closed", "Lab is closed")
+	case errors.Is(err, submissionsvc.ErrProblemClosed):
+		middleware.WriteError(w, r, http.StatusConflict, "problem_closed", "Problem is not open for submissions")
 	case errors.Is(err, submissionsvc.ErrDailyQuotaExceeded):
 		middleware.WriteError(w, r, http.StatusTooManyRequests, "daily_quota_exceeded", err.Error())
 	default:
 		middleware.WriteError(w, r, http.StatusInternalServerError, "internal_server_error", http.StatusText(http.StatusInternalServerError))
 	}
+}
+
+// problemRef reads the lab and problem ids from the request path.
+func problemRef(r *http.Request) submissionsvc.ProblemRef {
+	return submissionsvc.ProblemRef{LabID: r.PathValue("labID"), ProblemID: r.PathValue("problemID")}
 }

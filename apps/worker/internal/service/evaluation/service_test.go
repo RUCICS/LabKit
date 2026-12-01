@@ -18,7 +18,7 @@ func TestPersistScoredSubmissionWritesScoresAndRefreshesLeaderboard(t *testing.T
 	repo := newFakeRepository()
 	svc := newTestService(repo)
 
-	submission := seededSubmission("11111111-1111-7111-8111-111111111111", 7, "sorting")
+	submission := seededSubmission("11111111-1111-7111-8111-111111111111", 7, "sorting", "merge-sort")
 	result := evaluator.Result{
 		Verdict: evaluator.VerdictScored,
 		Scores: map[string]float64{
@@ -94,7 +94,7 @@ func TestPersistScoredSubmissionWritesScoresAndRefreshesLeaderboard(t *testing.T
 		t.Fatalf("latency score = %v, want 1.45", got)
 	}
 
-	lb := repo.leaderboard[leaderboardKey{userID: submission.UserID, labID: submission.LabID}]
+	lb := repo.leaderboard[leaderboardKey{userID: submission.UserID, labID: submission.LabID, problemID: submission.ProblemID}]
 	if lb.SubmissionID != submission.ID {
 		t.Fatalf("leaderboard submission id = %v, want %v", lb.SubmissionID, submission.ID)
 	}
@@ -104,7 +104,7 @@ func TestPersistBuildFailedPreservesNoScores(t *testing.T) {
 	repo := newFakeRepository()
 	svc := newTestService(repo)
 
-	submission := seededSubmission("22222222-2222-7222-8222-222222222222", 7, "sorting")
+	submission := seededSubmission("22222222-2222-7222-8222-222222222222", 7, "sorting", "merge-sort")
 	result := evaluator.Result{
 		Verdict: evaluator.VerdictBuildFailed,
 		Message: "build failed",
@@ -173,7 +173,7 @@ func TestPersistSettlesQuotaStateFromVerdict(t *testing.T) {
 			repo := newFakeRepository()
 			svc := newTestService(repo)
 
-			submission := seededSubmission("aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa", 7, "sorting")
+			submission := seededSubmission("aaaaaaaa-aaaa-7aaa-8aaa-aaaaaaaaaaaa", 7, "sorting", "merge-sort")
 			m := testManifest(t)
 			m.Quota.Free = append([]string(nil), tc.freeVerdicts...)
 
@@ -213,7 +213,7 @@ func TestPersistPreservesFreeQuotaState(t *testing.T) {
 	repo := newFakeRepository()
 	svc := newTestService(repo)
 
-	submission := seededSubmission("bbbbbbbb-bbbb-7bbb-8bbb-bbbbbbbbbbbb", 7, "sorting")
+	submission := seededSubmission("bbbbbbbb-bbbb-7bbb-8bbb-bbbbbbbbbbbb", 7, "sorting", "merge-sort")
 	submission.QuotaState = "free"
 	repo.submissions[submission.ID] = submission
 
@@ -239,7 +239,7 @@ func TestPersistBonusSubmissionStaysBonusWhenCharged(t *testing.T) {
 	repo := newFakeRepository()
 	svc := newTestService(repo)
 
-	submission := seededSubmission("cccccccc-cccc-7ccc-8ccc-cccccccccccc", 7, "sorting")
+	submission := seededSubmission("cccccccc-cccc-7ccc-8ccc-cccccccccccc", 7, "sorting", "merge-sort")
 	submission.QuotaState = "bonus"
 	repo.submissions[submission.ID] = submission
 
@@ -262,7 +262,7 @@ func TestPersistBonusSubmissionStaysBonusWhenCharged(t *testing.T) {
 	if repo.lastTx.refundCalls != 0 {
 		t.Fatalf("refund calls = %d, want 0 (scored verdict should not refund)", repo.lastTx.refundCalls)
 	}
-	if repo.bonusRemaining[bonusKey{userID: submission.UserID, labID: submission.LabID}] != 0 {
+	if repo.bonusRemaining[bonusKey{userID: submission.UserID, labID: submission.LabID, problemID: submission.ProblemID}] != 0 {
 		t.Fatalf("bonus remaining was bumped on charged outcome")
 	}
 }
@@ -271,7 +271,7 @@ func TestPersistBonusSubmissionRefundsOnSystemError(t *testing.T) {
 	repo := newFakeRepository()
 	svc := newTestService(repo)
 
-	submission := seededSubmission("dddddddd-dddd-7ddd-8ddd-dddddddddddd", 7, "sorting")
+	submission := seededSubmission("dddddddd-dddd-7ddd-8ddd-dddddddddddd", 7, "sorting", "merge-sort")
 	submission.QuotaState = "bonus"
 	repo.submissions[submission.ID] = submission
 
@@ -296,7 +296,7 @@ func TestPersistBonusSubmissionRefundsOnSystemError(t *testing.T) {
 	if repo.lastTx.quotaStateCalls != 0 {
 		t.Fatalf("quota state direct updates = %d, want 0 (refund path owns the state flip)", repo.lastTx.quotaStateCalls)
 	}
-	if got := repo.bonusRemaining[bonusKey{userID: submission.UserID, labID: submission.LabID}]; got != 1 {
+	if got := repo.bonusRemaining[bonusKey{userID: submission.UserID, labID: submission.LabID, problemID: submission.ProblemID}]; got != 1 {
 		t.Fatalf("bonus remaining increment = %d, want 1", got)
 	}
 }
@@ -305,7 +305,7 @@ func TestPersistBonusSubmissionRefundsWhenManifestDeclaresVerdictFree(t *testing
 	repo := newFakeRepository()
 	svc := newTestService(repo)
 
-	submission := seededSubmission("eeeeeeee-eeee-7eee-8eee-eeeeeeeeeeee", 7, "sorting")
+	submission := seededSubmission("eeeeeeee-eeee-7eee-8eee-eeeeeeeeeeee", 7, "sorting", "merge-sort")
 	submission.QuotaState = "bonus"
 	repo.submissions[submission.ID] = submission
 
@@ -327,7 +327,7 @@ func TestPersistBonusSubmissionRefundsWhenManifestDeclaresVerdictFree(t *testing
 	if got := repo.submissions[submission.ID].QuotaState; got != "free" {
 		t.Fatalf("quota_state = %q, want %q (manifest-declared free verdict should refund bonus)", got, "free")
 	}
-	if got := repo.bonusRemaining[bonusKey{userID: submission.UserID, labID: submission.LabID}]; got != 1 {
+	if got := repo.bonusRemaining[bonusKey{userID: submission.UserID, labID: submission.LabID, problemID: submission.ProblemID}]; got != 1 {
 		t.Fatalf("bonus remaining increment = %d, want 1", got)
 	}
 }
@@ -341,7 +341,7 @@ func TestPersistBonusRefundIsIdempotentWhenStaleSnapshotRetries(t *testing.T) {
 	repo := newFakeRepository()
 	svc := newTestService(repo)
 
-	submission := seededSubmission("11111111-1111-7111-8aaa-111111111111", 7, "sorting")
+	submission := seededSubmission("11111111-1111-7111-8aaa-111111111111", 7, "sorting", "merge-sort")
 	submission.QuotaState = "bonus"
 	repo.submissions[submission.ID] = submission
 
@@ -361,7 +361,7 @@ func TestPersistBonusRefundIsIdempotentWhenStaleSnapshotRetries(t *testing.T) {
 		t.Fatalf("Persist() second call error = %v", err)
 	}
 
-	if got := repo.bonusRemaining[bonusKey{userID: submission.UserID, labID: submission.LabID}]; got != 1 {
+	if got := repo.bonusRemaining[bonusKey{userID: submission.UserID, labID: submission.LabID, problemID: submission.ProblemID}]; got != 1 {
 		t.Fatalf("bonus remaining after duplicated handoff = %d, want 1", got)
 	}
 	if repo.lastTx.refundCalls != 1 {
@@ -375,7 +375,7 @@ func TestPersistBonusRefundIsIdempotentOnRetry(t *testing.T) {
 	repo := newFakeRepository()
 	svc := newTestService(repo)
 
-	submission := seededSubmission("ffffffff-ffff-7fff-8fff-ffffffffffff", 7, "sorting")
+	submission := seededSubmission("ffffffff-ffff-7fff-8fff-ffffffffffff", 7, "sorting", "merge-sort")
 	submission.QuotaState = "bonus"
 	repo.submissions[submission.ID] = submission
 
@@ -399,7 +399,7 @@ func TestPersistBonusRefundIsIdempotentOnRetry(t *testing.T) {
 		t.Fatalf("Persist() second call error = %v", err)
 	}
 
-	got := repo.bonusRemaining[bonusKey{userID: submission.UserID, labID: submission.LabID}]
+	got := repo.bonusRemaining[bonusKey{userID: submission.UserID, labID: submission.LabID, problemID: submission.ProblemID}]
 	if got != 1 {
 		t.Fatalf("bonus remaining after retry = %d, want 1 (refund must be at-most-once)", got)
 	}
@@ -409,7 +409,7 @@ func TestPersistInvalidEvaluatorOutputReturnsEvaluatorErrorWithoutTransaction(t 
 	repo := newFakeRepository()
 	svc := newTestService(repo)
 
-	submission := seededSubmission("33333333-3333-7333-8333-333333333333", 7, "sorting")
+	submission := seededSubmission("33333333-3333-7333-8333-333333333333", 7, "sorting", "merge-sort")
 	result := evaluator.Result{
 		Verdict: evaluator.VerdictScored,
 		Scores: map[string]float64{
@@ -441,8 +441,8 @@ func TestPersistLatestScoredSubmissionReplacesLeaderboardPointer(t *testing.T) {
 	svc := newTestService(repo)
 	manifest := testManifest(t)
 
-	first := seededSubmission("44444444-4444-7444-8444-444444444444", 7, "sorting")
-	second := seededSubmission("55555555-5555-7555-8555-555555555555", 7, "sorting")
+	first := seededSubmission("44444444-4444-7444-8444-444444444444", 7, "sorting", "merge-sort")
+	second := seededSubmission("55555555-5555-7555-8555-555555555555", 7, "sorting", "merge-sort")
 
 	for _, submission := range []sqlc.Submissions{first, second} {
 		if err := svc.Persist(context.Background(), PersistInput{
@@ -461,16 +461,55 @@ func TestPersistLatestScoredSubmissionReplacesLeaderboardPointer(t *testing.T) {
 		}
 	}
 
-	lb := repo.leaderboard[leaderboardKey{userID: 7, labID: "sorting"}]
+	lb := repo.leaderboard[leaderboardKey{userID: 7, labID: "sorting", problemID: "merge-sort"}]
 	if lb.SubmissionID != second.ID {
 		t.Fatalf("leaderboard submission id = %v, want latest %v", lb.SubmissionID, second.ID)
+	}
+}
+
+func TestPersistScoredSubmissionsKeepOneLeaderboardEntryPerProblem(t *testing.T) {
+	repo := newFakeRepository()
+	svc := newTestService(repo)
+	manifest := testManifest(t)
+
+	mergeSort := seededSubmission("77777777-7777-7777-8777-777777777777", 7, "sorting", "merge-sort")
+	quickSort := seededSubmission("88888888-8888-7888-8888-888888888888", 7, "sorting", "quick-sort")
+
+	for _, submission := range []sqlc.Submissions{mergeSort, quickSort} {
+		if err := svc.Persist(context.Background(), PersistInput{
+			Manifest:   manifest,
+			Submission: submission,
+			Result: evaluator.Result{
+				Verdict: evaluator.VerdictScored,
+				Scores: map[string]float64{
+					"throughput": 1.82,
+					"latency":    1.45,
+				},
+			},
+			FinishedAt: time.Date(2026, 3, 31, 13, 0, 0, 0, time.UTC),
+		}); err != nil {
+			t.Fatalf("Persist(%s) error = %v", submission.ProblemID, err)
+		}
+	}
+
+	if got := len(repo.leaderboard); got != 2 {
+		t.Fatalf("leaderboard entries = %d, want 2 (one per problem): %#v", got, repo.leaderboard)
+	}
+	for _, submission := range []sqlc.Submissions{mergeSort, quickSort} {
+		lb, ok := repo.leaderboard[leaderboardKey{userID: 7, labID: "sorting", problemID: submission.ProblemID}]
+		if !ok {
+			t.Fatalf("no leaderboard entry for problem %q", submission.ProblemID)
+		}
+		if lb.SubmissionID != submission.ID {
+			t.Fatalf("problem %q leaderboard submission id = %v, want %v", submission.ProblemID, lb.SubmissionID, submission.ID)
+		}
 	}
 }
 
 func TestMarkRunningUpdatesSubmissionStatusAndStartedAt(t *testing.T) {
 	repo := newFakeRepository()
 	svc := newTestService(repo)
-	submission := seededSubmission("66666666-6666-7666-8666-666666666666", 7, "sorting")
+	submission := seededSubmission("66666666-6666-7666-8666-666666666666", 7, "sorting", "merge-sort")
 	submission.Status = "queued"
 	repo.submissions[submission.ID] = submission
 	startedAt := time.Date(2026, 3, 31, 13, 30, 0, 0, time.UTC)
@@ -494,14 +533,23 @@ func newTestService(repo *fakeRepository) *Service {
 	return svc
 }
 
-func testManifest(t *testing.T) *manifest.Manifest {
+// testManifest returns the validated "merge-sort" problem of the "sorting"
+// lab.
+func testManifest(t *testing.T) *manifest.Problem {
 	t.Helper()
 
-	m := &manifest.Manifest{
-		Lab: manifest.LabSection{
+	lab, err := manifest.AssembleLab(manifest.LabHeader{
+		Lab: manifest.LabInfo{
 			ID:   "sorting",
 			Name: "Sorting Lab",
 		},
+		Schedule: manifest.Schedule{
+			Open:  time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC),
+			Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC),
+		},
+	}, []manifest.Problem{{
+		ID:   "merge-sort",
+		Name: "Merge Sort",
 		Submit: manifest.SubmitSection{
 			Files: []string{"main.c", "README.md"},
 		},
@@ -519,22 +567,19 @@ func testManifest(t *testing.T) *manifest.Manifest {
 			RankBy: "throughput",
 			Pick:   true,
 		},
-		Schedule: manifest.ScheduleSection{
-			Open:  time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC),
-			Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC),
-		},
+	}})
+	if err != nil {
+		t.Fatalf("manifest.AssembleLab() error = %v", err)
 	}
-	if err := m.Validate(); err != nil {
-		t.Fatalf("manifest.Validate() error = %v", err)
-	}
-	return m
+	return lab.Problem("merge-sort")
 }
 
-func seededSubmission(rawID string, userID int64, labID string) sqlc.Submissions {
+func seededSubmission(rawID string, userID int64, labID, problemID string) sqlc.Submissions {
 	return sqlc.Submissions{
 		ID:          uuid.MustParse(rawID),
 		UserID:      userID,
 		LabID:       labID,
+		ProblemID:   problemID,
 		KeyID:       pgtype.Int8{Int64: 11, Valid: true},
 		ArtifactKey: "artifact-key",
 		ContentHash: "content-hash",
@@ -544,13 +589,15 @@ func seededSubmission(rawID string, userID int64, labID string) sqlc.Submissions
 }
 
 type leaderboardKey struct {
-	userID int64
-	labID  string
+	userID    int64
+	labID     string
+	problemID string
 }
 
 type bonusKey struct {
-	userID int64
-	labID  string
+	userID    int64
+	labID     string
+	problemID string
 }
 
 type fakeRepository struct {
@@ -635,7 +682,7 @@ func (tx *fakeTx) RefundBonusSubmission(_ context.Context, id uuid.UUID) (int64,
 	}
 	row.QuotaState = "free"
 	tx.repo.submissions[id] = row
-	tx.repo.bonusRemaining[bonusKey{userID: row.UserID, labID: row.LabID}]++
+	tx.repo.bonusRemaining[bonusKey{userID: row.UserID, labID: row.LabID, problemID: row.ProblemID}]++
 	return 1, nil
 }
 
@@ -656,10 +703,11 @@ func (tx *fakeTx) UpsertLeaderboardEntry(_ context.Context, arg sqlc.UpsertLeade
 	entry := sqlc.Leaderboard{
 		UserID:       arg.UserID,
 		LabID:        arg.LabID,
+		ProblemID:    arg.ProblemID,
 		SubmissionID: arg.SubmissionID,
 		UpdatedAt:    pgtype.Timestamptz{Time: tx.repo.now, Valid: true},
 	}
-	tx.repo.leaderboard[leaderboardKey{userID: arg.UserID, labID: arg.LabID}] = entry
+	tx.repo.leaderboard[leaderboardKey{userID: arg.UserID, labID: arg.LabID, problemID: arg.ProblemID}] = entry
 	return entry, nil
 }
 

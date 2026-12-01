@@ -187,14 +187,21 @@ func TestValidateScoresRejectsNilManifest(t *testing.T) {
 	}
 }
 
-func testManifest(t *testing.T, metrics []manifest.MetricSection) *manifest.Manifest {
+func testManifest(t *testing.T, metrics []manifest.MetricSection) *manifest.Problem {
 	t.Helper()
 
-	m := &manifest.Manifest{
-		Lab: manifest.LabSection{
+	lab, err := manifest.AssembleLab(manifest.LabHeader{
+		Lab: manifest.LabInfo{
 			ID:   "lab-2026",
 			Name: "Lab",
 		},
+		Schedule: manifest.Schedule{
+			Open:  mustParseTime(t, "2026-03-01T00:00:00+08:00"),
+			Close: mustParseTime(t, "2026-04-15T23:59:59+08:00"),
+		},
+	}, []manifest.Problem{{
+		ID:   "p1",
+		Name: "Problem 1",
 		Submit: manifest.SubmitSection{
 			Files: []string{"main.c"},
 		},
@@ -208,15 +215,11 @@ func testManifest(t *testing.T, metrics []manifest.MetricSection) *manifest.Mani
 		Board: manifest.BoardSection{
 			RankBy: metrics[0].ID,
 		},
-		Schedule: manifest.ScheduleSection{
-			Open:  mustParseTime(t, "2026-03-01T00:00:00+08:00"),
-			Close: mustParseTime(t, "2026-04-15T23:59:59+08:00"),
-		},
+	}})
+	if err != nil {
+		t.Fatalf("manifest.AssembleLab() error = %v", err)
 	}
-	if err := m.Validate(); err != nil {
-		t.Fatalf("manifest.Validate() error = %v", err)
-	}
-	return m
+	return lab.Problem("p1")
 }
 
 func mustParseTime(t *testing.T, raw string) time.Time {

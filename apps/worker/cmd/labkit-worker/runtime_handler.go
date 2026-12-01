@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -17,6 +16,7 @@ import (
 
 	"labkit.local/apps/worker/internal/runtime"
 	"labkit.local/apps/worker/internal/service/evaluation"
+	dbpkg "labkit.local/packages/go/db"
 	"labkit.local/packages/go/db/sqlc"
 	"labkit.local/packages/go/evaluator"
 	"labkit.local/packages/go/jobs"
@@ -29,6 +29,7 @@ import (
 type queryStore interface {
 	GetSubmission(context.Context, uuid.UUID) (sqlc.Submissions, error)
 	GetLab(context.Context, string) (sqlc.Labs, error)
+	ListProblemsByLab(context.Context, string) ([]sqlc.Problems, error)
 }
 
 type jobAcknowledger interface {
@@ -106,27 +107,33 @@ func (h *runtimeHandler) Handle(ctx context.Context, job *sqlc.EvaluationJobs) e
 	return h.queue.Acknowledge(ctx, job.ID, h.workerID, status, lastError)
 }
 
-func (h *runtimeHandler) loadSubmission(ctx context.Context, submissionID [16]byte) (sqlc.Submissions, *manifest.Manifest, error) {
+func (h *runtimeHandler) loadSubmission(ctx context.Context, submissionID [16]byte) (sqlc.Submissions, *manifest.Problem, error) {
 	submission, err := h.queries.GetSubmission(ctx, submissionID)
 	if err != nil {
 		return sqlc.Submissions{}, nil, labkit.WrapSystemError("load submission", err)
 	}
-	labRow, err := h.queries.GetLab(ctx, submission.LabID)
+	problem, err := loadProblem(ctx, h.queries, submission)
 	if err != nil {
-		return sqlc.Submissions{}, nil, labkit.WrapSystemError("load lab manifest", err)
+		return sqlc.Submissions{}, nil, labkit.WrapSystemError("load problem manifest", err)
 	}
-
-	var parsed manifest.Manifest
-	if err := json.Unmarshal(labRow.Manifest, &parsed); err != nil {
-		return sqlc.Submissions{}, nil, labkit.WrapSystemError("decode stored manifest", err)
-	}
-	if err := parsed.Validate(); err != nil {
-		return sqlc.Submissions{}, nil, labkit.WrapSystemError("validate stored manifest", err)
-	}
-	return submission, &parsed, nil
+	return submission, problem, nil
 }
 
-func (h *runtimeHandler) evaluate(ctx context.Context, submission sqlc.Submissions, parsed *manifest.Manifest) (evaluator.Result, error) {
+// loadProblem returns the stored, validated manifest of the problem a
+// submission was made to.
+func loadProblem(ctx context.Context, queries dbpkg.LabReader, submission sqlc.Submissions) (*manifest.Problem, error) {
+	_, lab, err := dbpkg.LoadLab(ctx, queries, submission.LabID)
+	if err != nil {
+		return nil, err
+	}
+	problem := lab.Problem(submission.ProblemID)
+	if problem == nil {
+		return nil, fmt.Errorf("lab %q has no problem %q", submission.LabID, submission.ProblemID)
+	}
+	return problem, nil
+}
+
+func (h *runtimeHandler) evaluate(ctx context.Context, submission sqlc.Submissions, parsed *manifest.Problem) (evaluator.Result, error) {
 	archivePath := filepath.Join(h.artifactRoot, filepath.FromSlash(submission.ArtifactKey))
 	archive, err := os.ReadFile(archivePath)
 	if err != nil {

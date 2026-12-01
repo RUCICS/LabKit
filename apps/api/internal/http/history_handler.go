@@ -8,6 +8,7 @@ import (
 
 	"labkit.local/apps/api/internal/http/middleware"
 	personal "labkit.local/apps/api/internal/service/personal"
+	submissionsvc "labkit.local/apps/api/internal/service/submissions"
 
 	"github.com/google/uuid"
 )
@@ -16,10 +17,9 @@ type PersonalService interface {
 	Authenticate(context.Context, personal.AuthInput) (personal.AuthenticatedUser, error)
 	GetProfile(context.Context, int64) (personal.UserProfile, error)
 	UpdateUserProfile(context.Context, int64, string) (personal.UserProfile, error)
-	ListSubmissionHistory(context.Context, int64, string) (personal.HistoryResponse, error)
-	GetSubmissionDetail(context.Context, int64, string, uuid.UUID) (personal.SubmissionDetail, error)
-	UpdateNickname(context.Context, int64, string, string) (personal.Profile, error)
-	UpdateTrack(context.Context, int64, string, string) (personal.Profile, error)
+	ListSubmissionHistory(context.Context, int64, submissionsvc.ProblemRef) (personal.HistoryResponse, error)
+	GetSubmissionDetail(context.Context, int64, submissionsvc.ProblemRef, uuid.UUID) (personal.SubmissionDetail, error)
+	UpdateTrack(context.Context, int64, submissionsvc.ProblemRef, string) (personal.TrackChoice, error)
 	ListKeys(context.Context, int64) ([]personal.Key, error)
 	RevokeKey(context.Context, int64, int64) error
 }
@@ -38,7 +38,7 @@ func (h *HistoryHandler) ListHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	items, err := h.Service.ListSubmissionHistory(r.Context(), user.UserID, r.PathValue("labID"))
+	items, err := h.Service.ListSubmissionHistory(r.Context(), user.UserID, problemRef(r))
 	if err != nil {
 		h.writeError(w, r, err)
 		return
@@ -61,7 +61,7 @@ func (h *HistoryHandler) GetSubmissionDetail(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	detail, err := h.Service.GetSubmissionDetail(r.Context(), user.UserID, r.PathValue("labID"), submissionID)
+	detail, err := h.Service.GetSubmissionDetail(r.Context(), user.UserID, problemRef(r), submissionID)
 	if err != nil {
 		h.writeError(w, r, err)
 		return
@@ -73,6 +73,8 @@ func (h *HistoryHandler) writeError(w http.ResponseWriter, r *http.Request, err 
 	switch {
 	case errors.Is(err, personal.ErrLabNotFound):
 		middleware.WriteError(w, r, http.StatusNotFound, "lab_not_found", "Lab not found")
+	case errors.Is(err, personal.ErrProblemNotFound):
+		middleware.WriteError(w, r, http.StatusNotFound, "problem_not_found", "Problem not found")
 	case errors.Is(err, personal.ErrSubmissionNotFound):
 		middleware.WriteError(w, r, http.StatusNotFound, "submission_not_found", "Submission not found")
 	case errors.Is(err, personal.ErrInvalidNickname):

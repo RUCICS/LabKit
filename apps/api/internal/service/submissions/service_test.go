@@ -9,7 +9,9 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,22 +27,30 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-func TestIntakeRejectsMissingFiles(t *testing.T) {
-	repo, signer := newTestRepo(t)
-	svc := newTestService(repo)
+var (
+	refP1 = ProblemRef{LabID: "perflab", ProblemID: "p1"}
+	refP2 = ProblemRef{LabID: "perflab", ProblemID: "p2"}
+)
 
-	_, err := svc.Intake(context.Background(), SubmitInput{
-		LabID:          "sorting",
-		KeyFingerprint: signer.fingerprint,
-		Timestamp:      repo.now,
-		Nonce:          "nonce-1",
-		Files: []UploadFile{
-			{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
-		},
-		Signature: signer.mustSign(t, "sorting", repo.now, "nonce-1", []UploadFile{
-			{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
-		}),
-	})
+// p1Files satisfies problem p1, which requires main.c and README.md.
+func p1Files() []UploadFile {
+	return []UploadFile{
+		{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
+		{Name: "README.md", Content: []byte("# perflab\n")},
+	}
+}
+
+// p2Files satisfies problem p2, which requires only main.c.
+func p2Files() []UploadFile {
+	return []UploadFile{{Name: "main.c", Content: []byte("int main(void) { return 2; }\n")}}
+}
+
+func TestIntakeRejectsMissingFiles(t *testing.T) {
+	repo, signer := newTestRepo(t, labFixture{})
+	svc := newTestService(repo)
+	files := []UploadFile{{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")}}
+
+	_, err := svc.Intake(context.Background(), signer.input(t, repo, "p1", "nonce-1", files))
 	if !errors.Is(err, ErrMissingFiles) {
 		t.Fatalf("Intake() error = %v, want ErrMissingFiles", err)
 	}
@@ -50,20 +60,12 @@ func TestIntakeRejectsMissingFiles(t *testing.T) {
 }
 
 func TestIntakeRejectsInvalidSignature(t *testing.T) {
-	repo, signer := newTestRepo(t)
+	repo, signer := newTestRepo(t, labFixture{})
 	svc := newTestService(repo)
 
-	_, err := svc.Intake(context.Background(), SubmitInput{
-		LabID:          "sorting",
-		KeyFingerprint: signer.fingerprint,
-		Timestamp:      repo.now,
-		Nonce:          "nonce-2",
-		Files: []UploadFile{
-			{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
-			{Name: "README.md", Content: []byte("# sorting\n")},
-		},
-		Signature: []byte("bad-signature"),
-	})
+	input := signer.input(t, repo, "p1", "nonce-2", p1Files())
+	input.Signature = []byte("bad-signature")
+	_, err := svc.Intake(context.Background(), input)
 	if !errors.Is(err, ErrInvalidSignature) {
 		t.Fatalf("Intake() error = %v, want ErrInvalidSignature", err)
 	}
@@ -72,60 +74,94 @@ func TestIntakeRejectsInvalidSignature(t *testing.T) {
 	}
 }
 
-func TestIntakeRejectsClosedLab(t *testing.T) {
-	repo, signer := newTestRepo(t)
-	repo.labManifest = mustStoredManifest(t, testManifest(`
-visible = 2026-03-01T00:00:00Z
-open = 2026-03-01T00:00:00Z
-close = 2026-03-30T00:00:00Z
-`))
+func TestIntakeRejectsSignatureMadeForAnotherProblem(t *testing.T) {
+	repo, signer := newTestRepo(t, labFixture{})
+	svc := newTestService(repo)
+	files := p2Files() // main.c alone is a valid file set for p2
+
+	forP1 := signer.input(t, repo, "p1", "nonce-cross", files)
+	forP1.ProblemID = "p2"
+	if _, err := svc.Intake(context.Background(), forP1); !errors.Is(err, ErrInvalidSignature) {
+		t.Fatalf("Intake() of p1-signed payload to p2 error = %v, want ErrInvalidSignature", err)
+	}
+
+	unbound := signer.input(t, repo, "", "nonce-unbound", files)
+	unbound.ProblemID = "p2"
+	if _, err := svc.Intake(context.Background(), unbound); !errors.Is(err, ErrInvalidSignature) {
+		t.Fatalf("Intake() of payload signed without a problem error = %v, want ErrInvalidSignature", err)
+	}
+	if repo.beginCalls != 0 {
+		t.Fatalf("begin calls = %d, want 0", repo.beginCalls)
+	}
+
+	if _, err := svc.Intake(context.Background(), signer.input(t, repo, "p2", "nonce-p2", files)); err != nil {
+		t.Fatalf("Intake() signed for p2 error = %v", err)
+	}
+}
+
+func TestIntakeRejectsClosedProblem(t *testing.T) {
+	repo, signer := newTestRepo(t, labFixture{Close: "2026-03-30T00:00:00Z"})
 	svc := newTestService(repo)
 
-	_, err := svc.Intake(context.Background(), SubmitInput{
-		LabID:          "sorting",
-		KeyFingerprint: signer.fingerprint,
-		Timestamp:      repo.now,
-		Nonce:          "nonce-3",
-		Files: []UploadFile{
-			{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
-			{Name: "README.md", Content: []byte("# sorting\n")},
-		},
-		Signature: signer.mustSign(t, "sorting", repo.now, "nonce-3", []UploadFile{
-			{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
-			{Name: "README.md", Content: []byte("# sorting\n")},
-		}),
-	})
-	if !errors.Is(err, ErrLabClosed) {
-		t.Fatalf("Intake() error = %v, want ErrLabClosed", err)
+	_, err := svc.Intake(context.Background(), signer.input(t, repo, "p1", "nonce-3", p1Files()))
+	if !errors.Is(err, ErrProblemClosed) {
+		t.Fatalf("Intake() error = %v, want ErrProblemClosed", err)
 	}
 	if repo.artifacts.saveCalls != 0 {
 		t.Fatalf("artifact save calls = %d, want 0", repo.artifacts.saveCalls)
 	}
 }
 
-func TestIntakeAcceptsSubmissionWhenEachFileFitsManifestMaxSize(t *testing.T) {
-	repo, signer := newTestRepo(t)
-	repo.labManifest = mustStoredManifest(t, testManifestWithMaxSize("10B", `
-visible = 2026-03-01T00:00:00Z
-open = 2026-03-01T00:00:00Z
-close = 2026-04-30T00:00:00Z
-`))
+func TestIntakeRejectsProblemWhoseOverrideHasNotOpened(t *testing.T) {
+	repo, signer := newTestRepo(t, labFixture{P2Open: "2026-04-05T00:00:00Z"})
 	svc := newTestService(repo)
 
-	result, err := svc.Intake(context.Background(), SubmitInput{
-		LabID:          "sorting",
-		KeyFingerprint: signer.fingerprint,
-		Timestamp:      repo.now,
-		Nonce:          "nonce-per-file-ok",
-		Files: []UploadFile{
-			{Name: "main.c", Content: []byte("1234567890")},
-			{Name: "README.md", Content: []byte("12345")},
-		},
-		Signature: signer.mustSign(t, "sorting", repo.now, "nonce-per-file-ok", []UploadFile{
-			{Name: "main.c", Content: []byte("1234567890")},
-			{Name: "README.md", Content: []byte("12345")},
-		}),
-	})
+	_, err := svc.Intake(context.Background(), signer.input(t, repo, "p2", "nonce-p2-early", p2Files()))
+	if !errors.Is(err, ErrProblemClosed) {
+		t.Fatalf("Intake() p2 error = %v, want ErrProblemClosed", err)
+	}
+	_, err = svc.IntakeFromSession(context.Background(), SessionSubmitInput{LabID: "perflab", ProblemID: "p2", UserID: 7, Files: p2Files()})
+	if !errors.Is(err, ErrProblemClosed) {
+		t.Fatalf("IntakeFromSession() p2 error = %v, want ErrProblemClosed", err)
+	}
+	if repo.beginCalls != 0 {
+		t.Fatalf("begin calls = %d, want 0", repo.beginCalls)
+	}
+
+	if _, err := svc.Intake(context.Background(), signer.input(t, repo, "p1", "nonce-p1-open", p1Files())); err != nil {
+		t.Fatalf("Intake() p1 in the open lab error = %v", err)
+	}
+}
+
+func TestIntakeRejectsUnknownProblemAndLab(t *testing.T) {
+	repo, signer := newTestRepo(t, labFixture{})
+	svc := newTestService(repo)
+
+	if _, err := svc.Intake(context.Background(), signer.input(t, repo, "p3", "nonce-p3", p2Files())); !errors.Is(err, ErrProblemNotFound) {
+		t.Fatalf("Intake() unknown problem error = %v, want ErrProblemNotFound", err)
+	}
+	_, err := svc.IntakeFromSession(context.Background(), SessionSubmitInput{LabID: "perflab", ProblemID: "p3", UserID: 7, Files: p2Files()})
+	if !errors.Is(err, ErrProblemNotFound) {
+		t.Fatalf("IntakeFromSession() unknown problem error = %v, want ErrProblemNotFound", err)
+	}
+	_, err = svc.IntakeFromSession(context.Background(), SessionSubmitInput{LabID: "missing", ProblemID: "p1", UserID: 7, Files: p1Files()})
+	if !errors.Is(err, ErrLabNotFound) {
+		t.Fatalf("IntakeFromSession() unknown lab error = %v, want ErrLabNotFound", err)
+	}
+	if repo.beginCalls != 0 {
+		t.Fatalf("begin calls = %d, want 0", repo.beginCalls)
+	}
+}
+
+func TestIntakeAcceptsSubmissionWhenEachFileFitsManifestMaxSize(t *testing.T) {
+	repo, signer := newTestRepo(t, labFixture{P1MaxSize: "10B"})
+	svc := newTestService(repo)
+	files := []UploadFile{
+		{Name: "main.c", Content: []byte("1234567890")},
+		{Name: "README.md", Content: []byte("12345")},
+	}
+
+	result, err := svc.Intake(context.Background(), signer.input(t, repo, "p1", "nonce-per-file-ok", files))
 	if err != nil {
 		t.Fatalf("Intake() error = %v", err)
 	}
@@ -138,28 +174,14 @@ close = 2026-04-30T00:00:00Z
 }
 
 func TestIntakeRejectsFileExceedingManifestMaxSize(t *testing.T) {
-	repo, signer := newTestRepo(t)
-	repo.labManifest = mustStoredManifest(t, testManifestWithMaxSize("10B", `
-visible = 2026-03-01T00:00:00Z
-open = 2026-03-01T00:00:00Z
-close = 2026-04-30T00:00:00Z
-`))
+	repo, signer := newTestRepo(t, labFixture{P1MaxSize: "10B"})
 	svc := newTestService(repo)
+	files := []UploadFile{
+		{Name: "main.c", Content: []byte("12345678901")},
+		{Name: "README.md", Content: []byte("12345")},
+	}
 
-	_, err := svc.Intake(context.Background(), SubmitInput{
-		LabID:          "sorting",
-		KeyFingerprint: signer.fingerprint,
-		Timestamp:      repo.now,
-		Nonce:          "nonce-oversize",
-		Files: []UploadFile{
-			{Name: "main.c", Content: []byte("12345678901")},
-			{Name: "README.md", Content: []byte("12345")},
-		},
-		Signature: signer.mustSign(t, "sorting", repo.now, "nonce-oversize", []UploadFile{
-			{Name: "main.c", Content: []byte("12345678901")},
-			{Name: "README.md", Content: []byte("12345")},
-		}),
-	})
+	_, err := svc.Intake(context.Background(), signer.input(t, repo, "p1", "nonce-oversize", files))
 	if !errors.Is(err, ErrSubmissionTooLarge) {
 		t.Fatalf("Intake() error = %v, want ErrSubmissionTooLarge", err)
 	}
@@ -172,40 +194,28 @@ close = 2026-04-30T00:00:00Z
 }
 
 func TestIntakeAcceptsValidSubmissionAndPersistsArtifact(t *testing.T) {
-	repo, signer := newTestRepo(t)
+	repo, signer := newTestRepo(t, labFixture{})
 	svc := newTestService(repo)
 
-	result, err := svc.Intake(context.Background(), SubmitInput{
-		LabID:          "sorting",
-		KeyFingerprint: signer.fingerprint,
-		Timestamp:      repo.now,
-		Nonce:          "nonce-4",
-		Files: []UploadFile{
-			{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
-			{Name: "README.md", Content: []byte("# sorting\n")},
-		},
-		Signature: signer.mustSign(t, "sorting", repo.now, "nonce-4", []UploadFile{
-			{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
-			{Name: "README.md", Content: []byte("# sorting\n")},
-		}),
-	})
+	result, err := svc.Intake(context.Background(), signer.input(t, repo, "p1", "nonce-4", p1Files()))
 	if err != nil {
 		t.Fatalf("Intake() error = %v", err)
 	}
 	if result.Status != "queued" {
 		t.Fatalf("status = %q, want %q", result.Status, "queued")
 	}
-	if result.ArtifactKey == "" {
-		t.Fatalf("artifact key was empty")
-	}
 	if result.ContentHash == "" {
 		t.Fatalf("content hash was empty")
 	}
-	if repo.artifacts.saveCalls != 1 {
-		t.Fatalf("artifact save calls = %d, want 1", repo.artifacts.saveCalls)
+	if !strings.HasPrefix(result.ArtifactKey, "perflab/p1/7/") {
+		t.Fatalf("artifact key = %q, want prefix perflab/p1/7/", result.ArtifactKey)
 	}
-	if repo.lastCommittedSubmission.ArtifactKey != result.ArtifactKey {
-		t.Fatalf("stored artifact key = %q, want %q", repo.lastCommittedSubmission.ArtifactKey, result.ArtifactKey)
+	if repo.artifacts.saveCalls != 1 || repo.artifacts.lastKey != result.ArtifactKey {
+		t.Fatalf("artifact saves = %d at %q, want 1 at %q", repo.artifacts.saveCalls, repo.artifacts.lastKey, result.ArtifactKey)
+	}
+	got := repo.lastCommittedSubmission
+	if got.ArtifactKey != result.ArtifactKey || got.LabID != "perflab" || got.ProblemID != "p1" {
+		t.Fatalf("stored submission = key %q lab %q problem %q", got.ArtifactKey, got.LabID, got.ProblemID)
 	}
 	if repo.lastCommittedJob.SubmissionID != result.ID {
 		t.Fatalf("job submission id = %v, want %v", repo.lastCommittedJob.SubmissionID, result.ID)
@@ -224,27 +234,41 @@ func TestIntakeAcceptsValidSubmissionAndPersistsArtifact(t *testing.T) {
 	if string(files["main.c"]) != "int main(void) { return 0; }\n" {
 		t.Fatalf("artifact main.c = %q", string(files["main.c"]))
 	}
-	if string(files["README.md"]) != "# sorting\n" {
+	if string(files["README.md"]) != "# perflab\n" {
 		t.Fatalf("artifact README.md = %q", string(files["README.md"]))
 	}
 }
 
-func TestIntakeRecordsSigningKeyAndCLISource(t *testing.T) {
-	repo, signer := newTestRepo(t)
+func TestIntakeUsesTheSubmittedProblemsRules(t *testing.T) {
+	repo, signer := newTestRepo(t, labFixture{})
 	svc := newTestService(repo)
-	files := []UploadFile{
-		{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
-		{Name: "README.md", Content: []byte("# sorting\n")},
+
+	result, err := svc.Intake(context.Background(), signer.input(t, repo, "p2", "nonce-p2-rules", p2Files()))
+	if err != nil {
+		t.Fatalf("Intake() error = %v", err)
+	}
+	if !strings.HasPrefix(result.ArtifactKey, "perflab/p2/7/") {
+		t.Fatalf("artifact key = %q, want prefix perflab/p2/7/", result.ArtifactKey)
+	}
+	if got := repo.lastCommittedSubmission.ProblemID; got != "p2" {
+		t.Fatalf("stored problem id = %q, want p2", got)
+	}
+	if result.Quota == nil || result.Quota.Daily != 5 {
+		t.Fatalf("quota = %#v, want p2 daily limit 5", result.Quota)
 	}
 
-	if _, err := svc.Intake(context.Background(), SubmitInput{
-		LabID:          "sorting",
-		KeyFingerprint: signer.fingerprint,
-		Timestamp:      repo.now,
-		Nonce:          "nonce-cli-source",
-		Files:          files,
-		Signature:      signer.mustSign(t, "sorting", repo.now, "nonce-cli-source", files),
-	}); err != nil {
+	// p1's file set is not valid for p2.
+	_, err = svc.IntakeFromSession(context.Background(), SessionSubmitInput{LabID: "perflab", ProblemID: "p2", UserID: 7, Files: p1Files()})
+	if !errors.Is(err, ErrInvalidSubmission) {
+		t.Fatalf("p1 files to p2 error = %v, want ErrInvalidSubmission", err)
+	}
+}
+
+func TestIntakeRecordsSigningKeyAndCLISource(t *testing.T) {
+	repo, signer := newTestRepo(t, labFixture{})
+	svc := newTestService(repo)
+
+	if _, err := svc.Intake(context.Background(), signer.input(t, repo, "p1", "nonce-cli-source", p1Files())); err != nil {
 		t.Fatalf("Intake() error = %v", err)
 	}
 	got := repo.lastCommittedSubmission
@@ -254,23 +278,21 @@ func TestIntakeRecordsSigningKeyAndCLISource(t *testing.T) {
 }
 
 func TestIntakeFromSessionQueuesWebSubmissionWithoutKeyOrNonce(t *testing.T) {
-	repo, _ := newTestRepo(t)
+	repo, _ := newTestRepo(t, labFixture{})
 	svc := newTestService(repo)
 
 	result, err := svc.IntakeFromSession(context.Background(), SessionSubmitInput{
-		LabID:  "sorting",
-		UserID: 7,
-		Files: []UploadFile{
-			{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
-			{Name: "README.md", Content: []byte("# sorting\n")},
-		},
+		LabID:     "perflab",
+		ProblemID: "p1",
+		UserID:    7,
+		Files:     p1Files(),
 	})
 	if err != nil {
 		t.Fatalf("IntakeFromSession() error = %v", err)
 	}
 	got := repo.lastCommittedSubmission
-	if got.UserID != 7 || got.Source != SourceWeb || got.KeyID.Valid {
-		t.Fatalf("submission = user %d source %q key %#v, want user 7, web, no key", got.UserID, got.Source, got.KeyID)
+	if got.UserID != 7 || got.Source != SourceWeb || got.KeyID.Valid || got.ProblemID != "p1" {
+		t.Fatalf("submission = user %d source %q key %#v problem %q, want user 7, web, no key, p1", got.UserID, got.Source, got.KeyID, got.ProblemID)
 	}
 	if repo.lastCommittedJob.SubmissionID != result.ID {
 		t.Fatalf("job submission id = %v, want %v", repo.lastCommittedJob.SubmissionID, result.ID)
@@ -284,26 +306,25 @@ func TestIntakeFromSessionQueuesWebSubmissionWithoutKeyOrNonce(t *testing.T) {
 }
 
 func TestIntakeFromSessionEnforcesManifestAndQuota(t *testing.T) {
-	repo, _ := newTestRepo(t)
+	repo, _ := newTestRepo(t, labFixture{})
 	svc := newTestService(repo)
 
 	_, err := svc.IntakeFromSession(context.Background(), SessionSubmitInput{
-		LabID:  "sorting",
-		UserID: 7,
-		Files:  []UploadFile{{Name: "main.c", Content: []byte("x")}},
+		LabID:     "perflab",
+		ProblemID: "p1",
+		UserID:    7,
+		Files:     []UploadFile{{Name: "main.c", Content: []byte("x")}},
 	})
 	if !errors.Is(err, ErrMissingFiles) {
 		t.Fatalf("missing README: error = %v, want ErrMissingFiles", err)
 	}
 
-	repo.quotaUsage = 3
+	repo.quotaUsage[refP1] = 3
 	_, err = svc.IntakeFromSession(context.Background(), SessionSubmitInput{
-		LabID:  "sorting",
-		UserID: 7,
-		Files: []UploadFile{
-			{Name: "main.c", Content: []byte("x")},
-			{Name: "README.md", Content: []byte("y")},
-		},
+		LabID:     "perflab",
+		ProblemID: "p1",
+		UserID:    7,
+		Files:     p1Files(),
 	})
 	if !errors.Is(err, ErrDailyQuotaExceeded) {
 		t.Fatalf("exhausted quota: error = %v, want ErrDailyQuotaExceeded", err)
@@ -311,19 +332,20 @@ func TestIntakeFromSessionEnforcesManifestAndQuota(t *testing.T) {
 }
 
 func TestGetSubmitPrecheckReturnsQuotaSummaryAndLatestSubmission(t *testing.T) {
-	repo, _ := newTestRepo(t)
-	repo.quotaUsage = 1
-	repo.latestSubmission = sqlc.Submissions{
+	repo, _ := newTestRepo(t, labFixture{})
+	repo.quotaUsage[refP1] = 1
+	repo.latestSubmissions = []sqlc.Submissions{{
 		ID:          uuid.MustParse("99999999-9999-7999-8999-999999999999"),
 		UserID:      7,
-		LabID:       "sorting",
+		LabID:       "perflab",
+		ProblemID:   "p1",
 		ContentHash: "hash-latest",
 		CreatedAt:   pgtype.Timestamptz{Time: time.Date(2026, 3, 31, 11, 0, 0, 0, time.UTC), Valid: true},
-	}
+	}}
 	svc := newTestService(repo)
 	svc.SetQuotaLocation(mustLoadLocation(t, "Asia/Shanghai"))
 
-	got, err := svc.GetSubmitPrecheck(context.Background(), 7, "sorting")
+	got, err := svc.GetSubmitPrecheck(context.Background(), 7, refP1)
 	if err != nil {
 		t.Fatalf("GetSubmitPrecheck() error = %v", err)
 	}
@@ -344,37 +366,56 @@ func TestGetSubmitPrecheckReturnsQuotaSummaryAndLatestSubmission(t *testing.T) {
 	}
 }
 
-func TestGetSubmitPrecheckReturnsLabNotFound(t *testing.T) {
-	repo, _ := newTestRepo(t)
+func TestGetSubmitPrecheckIsScopedToTheProblem(t *testing.T) {
+	repo, _ := newTestRepo(t, labFixture{})
+	repo.quotaUsage[refP1] = 3
+	repo.quotaUsage[refP2] = 1
+	repo.bonusQuota[refP1] = 4
+	repo.latestSubmissions = []sqlc.Submissions{{
+		ID:          uuid.MustParse("99999999-9999-7999-8999-999999999999"),
+		UserID:      7,
+		LabID:       "perflab",
+		ProblemID:   "p1",
+		ContentHash: "hash-p1",
+		CreatedAt:   pgtype.Timestamptz{Time: time.Date(2026, 3, 31, 11, 0, 0, 0, time.UTC), Valid: true},
+	}}
 	svc := newTestService(repo)
 
-	_, err := svc.GetSubmitPrecheck(context.Background(), 7, "missing")
-	if !errors.Is(err, ErrLabNotFound) {
-		t.Fatalf("GetSubmitPrecheck() error = %v, want ErrLabNotFound", err)
+	got, err := svc.GetSubmitPrecheck(context.Background(), 7, refP2)
+	if err != nil {
+		t.Fatalf("GetSubmitPrecheck() error = %v", err)
+	}
+	if got.Quota == nil || got.Quota.Daily != 5 || got.Quota.Used != 1 || got.Quota.Left != 4 || got.Quota.Bonus != nil {
+		t.Fatalf("p2 quota = %#v, want daily=5 used=1 left=4 and no bonus", got.Quota)
+	}
+	if got.LatestSubmission != nil {
+		t.Fatalf("p2 latest submission = %#v, want nil (only p1 has one)", got.LatestSubmission)
+	}
+	if !slices.Equal(repo.quotaCountRefs, []ProblemRef{refP2}) {
+		t.Fatalf("quota count refs = %v, want [p2]", repo.quotaCountRefs)
+	}
+}
+
+func TestGetSubmitPrecheckReturnsNotFound(t *testing.T) {
+	repo, _ := newTestRepo(t, labFixture{})
+	svc := newTestService(repo)
+
+	if _, err := svc.GetSubmitPrecheck(context.Background(), 7, ProblemRef{LabID: "missing", ProblemID: "p1"}); !errors.Is(err, ErrLabNotFound) {
+		t.Fatalf("GetSubmitPrecheck() missing lab error = %v, want ErrLabNotFound", err)
+	}
+	if _, err := svc.GetSubmitPrecheck(context.Background(), 7, ProblemRef{LabID: "perflab", ProblemID: "perflab"}); !errors.Is(err, ErrProblemNotFound) {
+		t.Fatalf("GetSubmitPrecheck() missing problem error = %v, want ErrProblemNotFound", err)
 	}
 }
 
 func TestIntakeDailyQuotaRejectsWhenQuotaDayIsExhausted(t *testing.T) {
-	repo, signer := newTestRepo(t)
+	repo, signer := newTestRepo(t, labFixture{})
 	repo.now = time.Date(2026, 3, 31, 16, 30, 0, 0, time.UTC)
-	repo.quotaUsage = 3
+	repo.quotaUsage[refP1] = 3
 	svc := newTestService(repo)
 	svc.SetQuotaLocation(mustLoadLocation(t, "Asia/Shanghai"))
 
-	_, err := svc.Intake(context.Background(), SubmitInput{
-		LabID:          "sorting",
-		KeyFingerprint: signer.fingerprint,
-		Timestamp:      repo.now,
-		Nonce:          "nonce-quota-hit",
-		Files: []UploadFile{
-			{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
-			{Name: "README.md", Content: []byte("# sorting\n")},
-		},
-		Signature: signer.mustSign(t, "sorting", repo.now, "nonce-quota-hit", []UploadFile{
-			{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
-			{Name: "README.md", Content: []byte("# sorting\n")},
-		}),
-	})
+	_, err := svc.Intake(context.Background(), signer.input(t, repo, "p1", "nonce-quota-hit", p1Files()))
 	if err == nil {
 		t.Fatal("Intake() error = nil, want daily quota error")
 	}
@@ -390,8 +431,8 @@ func TestIntakeDailyQuotaRejectsWhenQuotaDayIsExhausted(t *testing.T) {
 	if repo.lastTx == nil {
 		t.Fatal("transaction was not started")
 	}
-	if repo.lastTx.quotaLockCalls != 1 {
-		t.Fatalf("quota lock calls = %d, want 1", repo.lastTx.quotaLockCalls)
+	if !slices.Equal(repo.lastTx.lockRefs, []ProblemRef{refP1}) {
+		t.Fatalf("quota lock refs = %v, want [p1]", repo.lastTx.lockRefs)
 	}
 	if repo.lastTx.quotaCountCalls != 1 {
 		t.Fatalf("quota count calls = %d, want 1", repo.lastTx.quotaCountCalls)
@@ -412,54 +453,54 @@ func TestIntakeDailyQuotaRejectsWhenQuotaDayIsExhausted(t *testing.T) {
 		t.Fatalf("quota window end = %v, want %v", repo.lastQuotaWindowEnd, wantEnd)
 	}
 
-	repo.quotaUsage = 0
-	_, err = svc.Intake(context.Background(), SubmitInput{
-		LabID:          "sorting",
-		KeyFingerprint: signer.fingerprint,
-		Timestamp:      repo.now,
-		Nonce:          "nonce-quota-hit",
-		Files: []UploadFile{
-			{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
-			{Name: "README.md", Content: []byte("# sorting\n")},
-		},
-		Signature: signer.mustSign(t, "sorting", repo.now, "nonce-quota-hit", []UploadFile{
-			{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
-			{Name: "README.md", Content: []byte("# sorting\n")},
-		}),
-	})
-	if err != nil {
+	repo.quotaUsage[refP1] = 0
+	if _, err := svc.Intake(context.Background(), signer.input(t, repo, "p1", "nonce-quota-hit", p1Files())); err != nil {
 		t.Fatalf("retry Intake() error = %v, want success after quota frees up", err)
 	}
 }
 
+func TestDailyQuotaIsCountedPerProblem(t *testing.T) {
+	repo, signer := newTestRepo(t, labFixture{})
+	repo.quotaUsage[refP1] = 3
+	svc := newTestService(repo)
+
+	_, err := svc.Intake(context.Background(), signer.input(t, repo, "p1", "nonce-p1-full", p1Files()))
+	if !errors.Is(err, ErrDailyQuotaExceeded) {
+		t.Fatalf("Intake() p1 error = %v, want ErrDailyQuotaExceeded", err)
+	}
+
+	result, err := svc.Intake(context.Background(), signer.input(t, repo, "p2", "nonce-p2-free", p2Files()))
+	if err != nil {
+		t.Fatalf("Intake() p2 error = %v, want success while only p1 is exhausted", err)
+	}
+	if !slices.Equal(repo.lastTx.quotaCountRefsTx, []ProblemRef{refP2}) {
+		t.Fatalf("p2 quota count refs = %v, want [p2]", repo.lastTx.quotaCountRefsTx)
+	}
+	if len(repo.lastTx.bonusConsumeRefs) != 0 {
+		t.Fatalf("p2 consumed bonus %v, want none", repo.lastTx.bonusConsumeRefs)
+	}
+	if result.Quota == nil || result.Quota.Daily != 5 || result.Quota.Used != 1 {
+		t.Fatalf("p2 quota = %#v, want daily=5 used=1", result.Quota)
+	}
+}
+
 func TestIntakeFallsBackToBonusQuotaWhenDailyExhausted(t *testing.T) {
-	repo, signer := newTestRepo(t)
+	repo, signer := newTestRepo(t, labFixture{})
 	repo.now = time.Date(2026, 3, 31, 16, 30, 0, 0, time.UTC)
-	repo.quotaUsage = 3
-	repo.bonusQuota = 2
+	repo.quotaUsage[refP1] = 3
+	repo.bonusQuota[refP1] = 2
 	svc := newTestService(repo)
 	svc.SetQuotaLocation(mustLoadLocation(t, "Asia/Shanghai"))
 
-	files := []UploadFile{
-		{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
-		{Name: "README.md", Content: []byte("# sorting\n")},
-	}
-	result, err := svc.Intake(context.Background(), SubmitInput{
-		LabID:          "sorting",
-		KeyFingerprint: signer.fingerprint,
-		Timestamp:      repo.now,
-		Nonce:          "nonce-bonus-fallback",
-		Files:          files,
-		Signature:      signer.mustSign(t, "sorting", repo.now, "nonce-bonus-fallback", files),
-	})
+	result, err := svc.Intake(context.Background(), signer.input(t, repo, "p1", "nonce-bonus-fallback", p1Files()))
 	if err != nil {
 		t.Fatalf("Intake() error = %v, want success via bonus quota", err)
 	}
-	if repo.lastTx == nil || repo.lastTx.bonusConsumeCalls != 1 {
-		t.Fatalf("bonus consume calls = %d, want 1", repo.lastTx.bonusConsumeCalls)
+	if repo.lastTx == nil || !slices.Equal(repo.lastTx.bonusConsumeRefs, []ProblemRef{refP1}) {
+		t.Fatalf("bonus consume refs = %v, want [p1]", repo.lastTx.bonusConsumeRefs)
 	}
-	if repo.bonusQuota != 1 {
-		t.Fatalf("bonus quota after consume = %d, want 1", repo.bonusQuota)
+	if repo.bonusQuota[refP1] != 1 {
+		t.Fatalf("bonus quota after consume = %d, want 1", repo.bonusQuota[refP1])
 	}
 	if repo.lastCommittedSubmission.QuotaState != "bonus" {
 		t.Fatalf("committed submission quota_state = %q, want %q", repo.lastCommittedSubmission.QuotaState, "bonus")
@@ -469,31 +510,37 @@ func TestIntakeFallsBackToBonusQuotaWhenDailyExhausted(t *testing.T) {
 	}
 }
 
+func TestBonusQuotaIsConsumedPerProblem(t *testing.T) {
+	repo, signer := newTestRepo(t, labFixture{})
+	repo.quotaUsage[refP1] = 3
+	repo.bonusQuota[refP2] = 2
+	svc := newTestService(repo)
+
+	_, err := svc.Intake(context.Background(), signer.input(t, repo, "p1", "nonce-p1-no-bonus", p1Files()))
+	if !errors.Is(err, ErrDailyQuotaExceeded) {
+		t.Fatalf("Intake() p1 error = %v, want ErrDailyQuotaExceeded despite p2 bonus", err)
+	}
+	if !slices.Equal(repo.lastTx.bonusConsumeRefs, []ProblemRef{refP1}) {
+		t.Fatalf("bonus consume refs = %v, want [p1]", repo.lastTx.bonusConsumeRefs)
+	}
+	if repo.bonusQuota[refP2] != 2 {
+		t.Fatalf("p2 bonus = %d, want untouched 2", repo.bonusQuota[refP2])
+	}
+}
+
 func TestIntakeRejectsWhenDailyAndBonusBothExhausted(t *testing.T) {
-	repo, signer := newTestRepo(t)
+	repo, signer := newTestRepo(t, labFixture{})
 	repo.now = time.Date(2026, 3, 31, 16, 30, 0, 0, time.UTC)
-	repo.quotaUsage = 3
-	repo.bonusQuota = 0
+	repo.quotaUsage[refP1] = 3
 	svc := newTestService(repo)
 	svc.SetQuotaLocation(mustLoadLocation(t, "Asia/Shanghai"))
 
-	files := []UploadFile{
-		{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
-		{Name: "README.md", Content: []byte("# sorting\n")},
-	}
-	_, err := svc.Intake(context.Background(), SubmitInput{
-		LabID:          "sorting",
-		KeyFingerprint: signer.fingerprint,
-		Timestamp:      repo.now,
-		Nonce:          "nonce-no-bonus",
-		Files:          files,
-		Signature:      signer.mustSign(t, "sorting", repo.now, "nonce-no-bonus", files),
-	})
+	_, err := svc.Intake(context.Background(), signer.input(t, repo, "p1", "nonce-no-bonus", p1Files()))
 	if !errors.Is(err, ErrDailyQuotaExceeded) {
 		t.Fatalf("Intake() error = %v, want ErrDailyQuotaExceeded", err)
 	}
-	if repo.lastTx == nil || repo.lastTx.bonusConsumeCalls != 1 {
-		t.Fatalf("bonus consume calls = %d, want 1", repo.lastTx.bonusConsumeCalls)
+	if repo.lastTx == nil || len(repo.lastTx.bonusConsumeRefs) != 1 {
+		t.Fatalf("bonus consume refs = %v, want one call", repo.lastTx.bonusConsumeRefs)
 	}
 	if repo.artifacts.saveCalls != 0 {
 		t.Fatalf("artifact save calls = %d, want 0", repo.artifacts.saveCalls)
@@ -501,13 +548,13 @@ func TestIntakeRejectsWhenDailyAndBonusBothExhausted(t *testing.T) {
 }
 
 func TestGetSubmitPrecheckSurfacesBonusRemaining(t *testing.T) {
-	repo, _ := newTestRepo(t)
-	repo.quotaUsage = 2
-	repo.bonusQuota = 4
+	repo, _ := newTestRepo(t, labFixture{})
+	repo.quotaUsage[refP1] = 2
+	repo.bonusQuota[refP1] = 4
 	svc := newTestService(repo)
 	svc.SetQuotaLocation(mustLoadLocation(t, "Asia/Shanghai"))
 
-	got, err := svc.GetSubmitPrecheck(context.Background(), 7, "sorting")
+	got, err := svc.GetSubmitPrecheck(context.Background(), 7, refP1)
 	if err != nil {
 		t.Fatalf("GetSubmitPrecheck() error = %v", err)
 	}
@@ -516,25 +563,31 @@ func TestGetSubmitPrecheckSurfacesBonusRemaining(t *testing.T) {
 	}
 }
 
+func TestSubmissionQuotaLockIsPerProblem(t *testing.T) {
+	day := time.Date(2026, 3, 31, 0, 0, 0, 0, time.UTC)
+	if submissionQuotaLockKey(7, refP1, day) == submissionQuotaLockKey(7, refP2, day) {
+		t.Fatal("p1 and p2 share a quota lock key")
+	}
+	if submissionQuotaLockKey(7, refP1, day) != submissionQuotaLockKey(7, refP1, day) {
+		t.Fatal("quota lock key is not deterministic")
+	}
+
+	repo, _ := newTestRepo(t, labFixture{})
+	svc := newTestService(repo)
+	if _, err := svc.IntakeFromSession(context.Background(), SessionSubmitInput{LabID: "perflab", ProblemID: "p2", UserID: 7, Files: p2Files()}); err != nil {
+		t.Fatalf("IntakeFromSession() error = %v", err)
+	}
+	if !slices.Equal(repo.lastTx.lockRefs, []ProblemRef{refP2}) {
+		t.Fatalf("quota lock refs = %v, want [p2]", repo.lastTx.lockRefs)
+	}
+}
+
 func TestIntakeCreatesSubmissionAndEvaluationJobAtomically(t *testing.T) {
-	repo, signer := newTestRepo(t)
+	repo, signer := newTestRepo(t, labFixture{})
 	repo.failCreateJob = errors.New("queue insert failed")
 	svc := newTestService(repo)
 
-	_, err := svc.Intake(context.Background(), SubmitInput{
-		LabID:          "sorting",
-		KeyFingerprint: signer.fingerprint,
-		Timestamp:      repo.now,
-		Nonce:          "nonce-5",
-		Files: []UploadFile{
-			{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
-			{Name: "README.md", Content: []byte("# sorting\n")},
-		},
-		Signature: signer.mustSign(t, "sorting", repo.now, "nonce-5", []UploadFile{
-			{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
-			{Name: "README.md", Content: []byte("# sorting\n")},
-		}),
-	})
+	_, err := svc.Intake(context.Background(), signer.input(t, repo, "p1", "nonce-5", p1Files()))
 	if err == nil {
 		t.Fatalf("Intake() error = nil, want error")
 	}
@@ -559,26 +612,15 @@ func TestIntakeCreatesSubmissionAndEvaluationJobAtomically(t *testing.T) {
 }
 
 func TestIntakeRejectsTamperedContentWhenSignatureHashDoesNotMatch(t *testing.T) {
-	repo, signer := newTestRepo(t)
+	repo, signer := newTestRepo(t, labFixture{})
 	svc := newTestService(repo)
 
-	signedFiles := []UploadFile{
-		{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
-		{Name: "README.md", Content: []byte("# sorting\n")},
-	}
-	submittedFiles := []UploadFile{
+	input := signer.input(t, repo, "p1", "nonce-tampered", p1Files())
+	input.Files = []UploadFile{
 		{Name: "main.c", Content: []byte("int main(void) { return 1; }\n")},
-		{Name: "README.md", Content: []byte("# sorting\n")},
+		{Name: "README.md", Content: []byte("# perflab\n")},
 	}
-
-	_, err := svc.Intake(context.Background(), SubmitInput{
-		LabID:          "sorting",
-		KeyFingerprint: signer.fingerprint,
-		Timestamp:      repo.now,
-		Nonce:          "nonce-tampered",
-		Files:          submittedFiles,
-		Signature:      signer.mustSign(t, "sorting", repo.now, "nonce-tampered", signedFiles),
-	})
+	_, err := svc.Intake(context.Background(), input)
 	if !errors.Is(err, ErrInvalidSignature) {
 		t.Fatalf("Intake() error = %v, want ErrInvalidSignature", err)
 	}
@@ -588,104 +630,43 @@ func TestIntakeRejectsTamperedContentWhenSignatureHashDoesNotMatch(t *testing.T)
 }
 
 func TestIntakeRejectsReplayedNonceAcrossServiceInstances(t *testing.T) {
-	repo, signer := newTestRepo(t)
-	files := []UploadFile{
-		{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
-		{Name: "README.md", Content: []byte("# sorting\n")},
-	}
-	signature := signer.mustSign(t, "sorting", repo.now, "nonce-replay", files)
+	repo, signer := newTestRepo(t, labFixture{})
+	input := signer.input(t, repo, "p1", "nonce-replay", p1Files())
 
 	first := newTestService(repo)
-	if _, err := first.Intake(context.Background(), SubmitInput{
-		LabID:          "sorting",
-		KeyFingerprint: signer.fingerprint,
-		Timestamp:      repo.now,
-		Nonce:          "nonce-replay",
-		Files:          files,
-		Signature:      signature,
-	}); err != nil {
+	if _, err := first.Intake(context.Background(), input); err != nil {
 		t.Fatalf("first Intake() error = %v", err)
 	}
 
 	second := newTestService(repo)
-	_, err := second.Intake(context.Background(), SubmitInput{
-		LabID:          "sorting",
-		KeyFingerprint: signer.fingerprint,
-		Timestamp:      repo.now,
-		Nonce:          "nonce-replay",
-		Files:          files,
-		Signature:      signature,
-	})
+	_, err := second.Intake(context.Background(), input)
 	if !errors.Is(err, auth.ErrNonceReplayed) {
 		t.Fatalf("second Intake() error = %v, want auth.ErrNonceReplayed", err)
 	}
 }
 
-func TestIntakeRejectsUndeclaredFiles(t *testing.T) {
-	repo, signer := newTestRepo(t)
-	svc := newTestService(repo)
-	files := []UploadFile{
-		{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
-		{Name: "README.md", Content: []byte("# sorting\n")},
-		{Name: "notes.txt", Content: []byte("extra\n")},
+func TestIntakeRejectsInvalidFileSets(t *testing.T) {
+	cases := map[string][]UploadFile{
+		"undeclared file": append(p1Files(), UploadFile{Name: "notes.txt", Content: []byte("extra\n")}),
+		"duplicate name":  append(p1Files(), UploadFile{Name: "README.md", Content: []byte("# duplicate\n")}),
+		"whitespace name": {
+			{Name: " main.c", Content: []byte("int main(void) { return 0; }\n")},
+			{Name: "README.md", Content: []byte("# perflab\n")},
+		},
 	}
+	for name, files := range cases {
+		t.Run(name, func(t *testing.T) {
+			repo, signer := newTestRepo(t, labFixture{})
+			svc := newTestService(repo)
 
-	_, err := svc.Intake(context.Background(), SubmitInput{
-		LabID:          "sorting",
-		KeyFingerprint: signer.fingerprint,
-		Timestamp:      repo.now,
-		Nonce:          "nonce-extra-file",
-		Files:          files,
-		Signature:      signer.mustSign(t, "sorting", repo.now, "nonce-extra-file", files),
-	})
-	if !errors.Is(err, ErrInvalidSubmission) {
-		t.Fatalf("Intake() error = %v, want ErrInvalidSubmission", err)
-	}
-}
-
-func TestIntakeRejectsDuplicateFilenames(t *testing.T) {
-	repo, signer := newTestRepo(t)
-	svc := newTestService(repo)
-	files := []UploadFile{
-		{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
-		{Name: "README.md", Content: []byte("# sorting\n")},
-		{Name: "README.md", Content: []byte("# duplicate\n")},
-	}
-
-	_, err := svc.Intake(context.Background(), SubmitInput{
-		LabID:          "sorting",
-		KeyFingerprint: signer.fingerprint,
-		Timestamp:      repo.now,
-		Nonce:          "nonce-duplicate-file",
-		Files:          files,
-		Signature:      signer.mustSign(t, "sorting", repo.now, "nonce-duplicate-file", files),
-	})
-	if !errors.Is(err, ErrInvalidSubmission) {
-		t.Fatalf("Intake() error = %v, want ErrInvalidSubmission", err)
-	}
-}
-
-func TestIntakeRejectsFilenamesWithLeadingOrTrailingWhitespace(t *testing.T) {
-	repo, signer := newTestRepo(t)
-	svc := newTestService(repo)
-	files := []UploadFile{
-		{Name: " main.c", Content: []byte("int main(void) { return 0; }\n")},
-		{Name: "README.md", Content: []byte("# sorting\n")},
-	}
-
-	_, err := svc.Intake(context.Background(), SubmitInput{
-		LabID:          "sorting",
-		KeyFingerprint: signer.fingerprint,
-		Timestamp:      repo.now,
-		Nonce:          "nonce-whitespace-file",
-		Files:          files,
-		Signature:      signer.mustSign(t, "sorting", repo.now, "nonce-whitespace-file", files),
-	})
-	if !errors.Is(err, ErrInvalidSubmission) {
-		t.Fatalf("Intake() error = %v, want ErrInvalidSubmission", err)
-	}
-	if repo.artifacts.saveCalls != 0 {
-		t.Fatalf("artifact save calls = %d, want 0", repo.artifacts.saveCalls)
+			_, err := svc.Intake(context.Background(), signer.input(t, repo, "p1", "nonce-"+name, files))
+			if !errors.Is(err, ErrInvalidSubmission) {
+				t.Fatalf("Intake() error = %v, want ErrInvalidSubmission", err)
+			}
+			if repo.artifacts.saveCalls != 0 {
+				t.Fatalf("artifact save calls = %d, want 0", repo.artifacts.saveCalls)
+			}
+		})
 	}
 }
 
@@ -700,28 +681,42 @@ type testSigner struct {
 	fingerprint string
 }
 
-func (s testSigner) mustSign(t *testing.T, labID string, ts time.Time, nonce string, files []UploadFile) []byte {
+// input builds a CLI submission to perflab signed for problemID, at the
+// repository's current time. An empty problemID signs without a problem.
+func (s testSigner) input(t *testing.T, repo *fakeRepository, problemID, nonce string, files []UploadFile) SubmitInput {
 	t.Helper()
-	contentHash := mustContentHash(t, files)
-	payload := auth.NewPayload(labID, ts, nonce, fileNames(files)).WithContentHash(contentHash)
+	payload := auth.NewPayload("perflab", repo.now, nonce, fileNames(files)).WithContentHash(mustContentHash(t, files))
+	if problemID != "" {
+		payload = payload.WithProblem(problemID)
+	}
 	signingBytes, err := payload.SigningBytes()
 	if err != nil {
 		t.Fatalf("SigningBytes() error = %v", err)
 	}
-	return ed25519.Sign(s.privateKey, signingBytes)
+	return SubmitInput{
+		LabID:          "perflab",
+		ProblemID:      problemID,
+		KeyFingerprint: s.fingerprint,
+		Timestamp:      repo.now,
+		Nonce:          nonce,
+		Signature:      ed25519.Sign(s.privateKey, signingBytes),
+		Files:          files,
+	}
 }
 
+// fakeRepository serves one lab, "perflab", with quota, bonus and latest
+// submission state kept per problem.
 type fakeRepository struct {
 	now                     time.Time
-	labManifest             []byte
+	lab                     sqlc.Labs
+	problems                []sqlc.Problems
 	userKeys                map[int64]sqlc.UserKeys
 	artifacts               *fakeArtifactStore
 	beginCalls              int
-	quotaUsage              int64
-	bonusQuota              int
-	latestSubmission        sqlc.Submissions
-	lastQuotaUserID         int64
-	lastQuotaLabID          string
+	quotaUsage              map[ProblemRef]int64
+	bonusQuota              map[ProblemRef]int
+	latestSubmissions       []sqlc.Submissions
+	quotaCountRefs          []ProblemRef
 	lastQuotaWindowStart    time.Time
 	lastQuotaWindowEnd      time.Time
 	failCreateJob           error
@@ -731,7 +726,7 @@ type fakeRepository struct {
 	reservedNonces          map[string]struct{}
 }
 
-func newTestRepo(t *testing.T) (*fakeRepository, testSigner) {
+func newTestRepo(t *testing.T, fx labFixture) (*fakeRepository, testSigner) {
 	t.Helper()
 	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -741,15 +736,11 @@ func newTestRepo(t *testing.T) (*fakeRepository, testSigner) {
 	if err != nil {
 		t.Fatalf("NewPublicKey() error = %v", err)
 	}
-	fingerprint := auth.PublicKeyFingerprint(publicKey)
-	now := time.Date(2026, 3, 31, 12, 0, 0, 0, time.UTC)
+	lab, problems := mustStoredLab(t, fx.toml())
 	repo := &fakeRepository{
-		now: now,
-		labManifest: mustStoredManifest(t, testManifest(`
-visible = 2026-03-01T00:00:00Z
-open = 2026-03-01T00:00:00Z
-close = 2026-04-30T00:00:00Z
-`)),
+		now:      time.Date(2026, 3, 31, 12, 0, 0, 0, time.UTC),
+		lab:      lab,
+		problems: problems,
 		userKeys: map[int64]sqlc.UserKeys{
 			11: {
 				ID:        11,
@@ -758,20 +749,25 @@ close = 2026-04-30T00:00:00Z
 			},
 		},
 		artifacts:      newFakeArtifactStore(),
+		quotaUsage:     map[ProblemRef]int64{},
+		bonusQuota:     map[ProblemRef]int{},
 		reservedNonces: map[string]struct{}{},
 	}
-	return repo, testSigner{privateKey: privateKey, fingerprint: fingerprint}
+	return repo, testSigner{privateKey: privateKey, fingerprint: auth.PublicKeyFingerprint(publicKey)}
 }
 
 func (r *fakeRepository) GetLab(_ context.Context, labID string) (sqlc.Labs, error) {
-	if labID != "sorting" {
+	if labID != r.lab.ID {
 		return sqlc.Labs{}, pgx.ErrNoRows
 	}
-	return sqlc.Labs{
-		ID:       "sorting",
-		Name:     "Sorting Lab",
-		Manifest: append([]byte(nil), r.labManifest...),
-	}, nil
+	return r.lab, nil
+}
+
+func (r *fakeRepository) ListProblemsByLab(_ context.Context, labID string) ([]sqlc.Problems, error) {
+	if labID != r.lab.ID {
+		return nil, nil
+	}
+	return slices.Clone(r.problems), nil
 }
 
 func (r *fakeRepository) GetUserKeyByFingerprint(_ context.Context, fingerprint string) (sqlc.UserKeys, error) {
@@ -812,54 +808,55 @@ func (r *fakeRepository) ReserveNonce(_ context.Context, nonce string) (bool, er
 	return true, nil
 }
 
-func (r *fakeRepository) CountSubmissionQuotaUsage(_ context.Context, userID int64, labID string, start, end time.Time) (int64, error) {
-	r.lastQuotaUserID = userID
-	r.lastQuotaLabID = labID
+func (r *fakeRepository) CountSubmissionQuotaUsage(_ context.Context, _ int64, ref ProblemRef, start, end time.Time) (int64, error) {
+	r.quotaCountRefs = append(r.quotaCountRefs, ref)
 	r.lastQuotaWindowStart = start
 	r.lastQuotaWindowEnd = end
-	return r.quotaUsage, nil
+	return r.quotaUsage[ref], nil
 }
 
-func (r *fakeRepository) GetBonusQuotaRemaining(_ context.Context, _ int64, _ string) (int, error) {
-	return r.bonusQuota, nil
+func (r *fakeRepository) GetBonusQuotaRemaining(_ context.Context, _ int64, ref ProblemRef) (int, error) {
+	return r.bonusQuota[ref], nil
 }
 
-func (r *fakeRepository) GetLatestSubmissionByUserLab(_ context.Context, userID int64, labID string) (sqlc.Submissions, error) {
-	if r.latestSubmission.ID == uuid.Nil || r.latestSubmission.UserID != userID || r.latestSubmission.LabID != labID {
-		return sqlc.Submissions{}, pgx.ErrNoRows
+func (r *fakeRepository) GetLatestSubmissionByUserProblem(_ context.Context, userID int64, ref ProblemRef) (sqlc.Submissions, error) {
+	for _, row := range r.latestSubmissions {
+		if row.UserID == userID && row.LabID == ref.LabID && row.ProblemID == ref.ProblemID {
+			return row, nil
+		}
 	}
-	return r.latestSubmission, nil
+	return sqlc.Submissions{}, pgx.ErrNoRows
 }
 
 type fakeTx struct {
 	repo              *fakeRepository
 	stagedSubmission  sqlc.Submissions
 	stagedJob         sqlc.EvaluationJobs
-	quotaLockCalls    int
+	lockRefs          []ProblemRef
 	quotaCountCalls   int
-	bonusConsumeCalls int
+	quotaCountRefsTx  []ProblemRef
+	bonusConsumeRefs  []ProblemRef
 	reserveNonceCalls int
 	commitCalls       int
 	rollbackCalls     int
 }
 
-func (tx *fakeTx) LockSubmissionQuota(_ context.Context, userID int64, labID string, dayStart time.Time) error {
-	tx.quotaLockCalls++
+func (tx *fakeTx) LockSubmissionQuota(_ context.Context, _ int64, ref ProblemRef, _ time.Time) error {
+	tx.lockRefs = append(tx.lockRefs, ref)
 	return nil
 }
 
-func (tx *fakeTx) CountSubmissionQuotaUsage(_ context.Context, userID int64, labID string, start, end time.Time) (int64, error) {
+func (tx *fakeTx) CountSubmissionQuotaUsage(_ context.Context, _ int64, ref ProblemRef, start, end time.Time) (int64, error) {
 	tx.quotaCountCalls++
-	tx.repo.lastQuotaUserID = userID
-	tx.repo.lastQuotaLabID = labID
+	tx.quotaCountRefsTx = append(tx.quotaCountRefsTx, ref)
 	tx.repo.lastQuotaWindowStart = start
 	tx.repo.lastQuotaWindowEnd = end
-	return tx.repo.quotaUsage, nil
+	return tx.repo.quotaUsage[ref], nil
 }
 
-func (tx *fakeTx) ReserveNonce(_ context.Context, nonce string) (bool, error) {
+func (tx *fakeTx) ReserveNonce(ctx context.Context, nonce string) (bool, error) {
 	tx.reserveNonceCalls++
-	return tx.repo.ReserveNonce(context.Background(), nonce)
+	return tx.repo.ReserveNonce(ctx, nonce)
 }
 
 func (tx *fakeTx) CreateSubmission(_ context.Context, arg sqlc.CreateSubmissionParams) (sqlc.Submissions, error) {
@@ -867,6 +864,7 @@ func (tx *fakeTx) CreateSubmission(_ context.Context, arg sqlc.CreateSubmissionP
 		ID:          uuid.MustParse("11111111-1111-7111-8111-111111111111"),
 		UserID:      arg.UserID,
 		LabID:       arg.LabID,
+		ProblemID:   arg.ProblemID,
 		KeyID:       arg.KeyID,
 		Source:      arg.Source,
 		ArtifactKey: arg.ArtifactKey,
@@ -887,13 +885,13 @@ func (tx *fakeTx) CreateBonusSubmission(ctx context.Context, arg sqlc.CreateSubm
 	return row, nil
 }
 
-func (tx *fakeTx) ConsumeBonusQuota(_ context.Context, _ int64, _ string) (int, bool, error) {
-	tx.bonusConsumeCalls++
-	if tx.repo.bonusQuota <= 0 {
+func (tx *fakeTx) ConsumeBonusQuota(_ context.Context, _ int64, ref ProblemRef) (int, bool, error) {
+	tx.bonusConsumeRefs = append(tx.bonusConsumeRefs, ref)
+	if tx.repo.bonusQuota[ref] <= 0 {
 		return 0, false, nil
 	}
-	tx.repo.bonusQuota--
-	return tx.repo.bonusQuota, true, nil
+	tx.repo.bonusQuota[ref]--
+	return tx.repo.bonusQuota[ref], true, nil
 }
 
 func (tx *fakeTx) CreateEvaluationJob(_ context.Context, submissionID uuid.UUID) (sqlc.EvaluationJobs, error) {
@@ -971,52 +969,107 @@ func fileNames(files []UploadFile) []string {
 	return names
 }
 
-func mustStoredManifest(t *testing.T, raw string) []byte {
-	t.Helper()
-	parsed, err := manifest.Parse([]byte(raw))
-	if err != nil {
-		t.Fatalf("manifest.Parse() error = %v", err)
-	}
-	data, err := json.Marshal(parsed)
-	if err != nil {
-		t.Fatalf("json.Marshal() error = %v", err)
-	}
-	return data
+// labFixture describes perflab: p1 needs main.c and README.md (daily 3), p2
+// needs main.c (daily 5). Empty fields keep the defaults: the lab is open
+// 2026-03-01..2026-04-30 and p2 inherits that window.
+type labFixture struct {
+	Close     string
+	P1MaxSize string
+	P2Open    string
 }
 
-func testManifest(schedule string) string {
-	return testManifestWithMaxSize("1MB", schedule)
-}
-
-func testManifestWithMaxSize(maxSize, schedule string) string {
-	return `
+func (fx labFixture) toml() string {
+	closeAt := fx.Close
+	if closeAt == "" {
+		closeAt = "2026-04-30T00:00:00Z"
+	}
+	maxSize := fx.P1MaxSize
+	if maxSize == "" {
+		maxSize = "1MB"
+	}
+	doc := fmt.Sprintf(`
 [lab]
-id = "sorting"
-name = "Sorting Lab"
-
-[submit]
-files = ["main.c", "README.md"]
-max_size = "` + maxSize + `"
-
-[eval]
-image = "ghcr.io/labkit/sorting:latest"
-timeout = 60
-
-[quota]
-daily = 3
-
-[[metric]]
-id = "time_ms"
-name = "Time"
-sort = "asc"
-unit = "ms"
-
-[board]
-rank_by = "time_ms"
-pick = true
+id = "perflab"
+name = "Perf Lab"
 
 [schedule]
-` + schedule
+visible = 2026-03-01T00:00:00Z
+open = 2026-03-01T00:00:00Z
+close = %s
+
+[[problem]]
+id = "p1"
+name = "Problem One"
+
+[problem.submit]
+files = ["main.c", "README.md"]
+max_size = %q
+
+[problem.eval]
+image = "ghcr.io/labkit/p1:latest"
+timeout = 60
+
+[problem.quota]
+daily = 3
+
+[[problem.metric]]
+id = "time_ms"
+sort = "asc"
+
+[problem.board]
+rank_by = "time_ms"
+
+[[problem]]
+id = "p2"
+name = "Problem Two"
+
+[problem.submit]
+files = ["main.c"]
+
+[problem.eval]
+image = "ghcr.io/labkit/p2:latest"
+
+[problem.quota]
+daily = 5
+
+[[problem.metric]]
+id = "speedup"
+sort = "desc"
+`, closeAt, maxSize)
+	if fx.P2Open != "" {
+		doc += "\n[problem.schedule]\nopen = " + fx.P2Open + "\n"
+	}
+	return doc
+}
+
+// mustStoredLab parses a lab manifest and returns the rows the labs service
+// would store for it.
+func mustStoredLab(t *testing.T, raw string) (sqlc.Labs, []sqlc.Problems) {
+	t.Helper()
+	parsed, err := manifest.ParseLab([]byte(raw))
+	if err != nil {
+		t.Fatalf("manifest.ParseLab() error = %v", err)
+	}
+	header, err := json.Marshal(parsed.Header())
+	if err != nil {
+		t.Fatalf("marshal header: %v", err)
+	}
+	lab := sqlc.Labs{ID: parsed.Lab.ID, Name: parsed.Lab.Name, Manifest: header}
+	problems := make([]sqlc.Problems, len(parsed.Problems))
+	for i := range parsed.Problems {
+		stored, err := json.Marshal(&parsed.Problems[i])
+		if err != nil {
+			t.Fatalf("marshal problem: %v", err)
+		}
+		problems[i] = sqlc.Problems{
+			LabID:    parsed.Lab.ID,
+			ID:       parsed.Problems[i].ID,
+			Name:     parsed.Problems[i].Name,
+			Manifest: stored,
+			Position: int32(i),
+		}
+	}
+	return lab, problems
 }
 
 func untarGzip(data []byte) (map[string][]byte, error) {

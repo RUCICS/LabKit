@@ -13,6 +13,7 @@ import (
 	"labkit.local/packages/go/db/sqlc"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -23,6 +24,8 @@ var (
 	ErrInvalidCSV = errors.New("invalid grades csv")
 	// ErrInvalidLab signals a blank lab id.
 	ErrInvalidLab = errors.New("invalid lab id")
+	// ErrLabNotFound signals grades for a lab that does not exist.
+	ErrLabNotFound = errors.New("lab not found")
 )
 
 // The platform recognizes only a student key, an optional headline score, and
@@ -199,6 +202,10 @@ func (s *Service) ImportGrades(ctx context.Context, labID string, r io.Reader) (
 			continue // blank student id → skip
 		}
 		if _, err := s.repo.UpsertFinalGrade(ctx, params); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.ConstraintName == "final_grades_lab_id_fkey" {
+				return ImportGradesResult{}, fmt.Errorf("%w: %q", ErrLabNotFound, labID)
+			}
 			return ImportGradesResult{}, err
 		}
 		imported++

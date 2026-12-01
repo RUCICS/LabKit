@@ -35,6 +35,86 @@ func (q *Queries) CreateLab(ctx context.Context, arg CreateLabParams) (Labs, err
 	return i, err
 }
 
+const createProblem = `-- name: CreateProblem :one
+INSERT INTO problems (lab_id, id, name, manifest, position, manifest_updated_at)
+VALUES ($1, $2, $3, $4, $5, NOW())
+RETURNING id, name, manifest, manifest_updated_at, created_at, lab_id, position
+`
+
+type CreateProblemParams struct {
+	LabID    string          `json:"lab_id"`
+	ID       string          `json:"id"`
+	Name     string          `json:"name"`
+	Manifest json.RawMessage `json:"manifest"`
+	Position int32           `json:"position"`
+}
+
+func (q *Queries) CreateProblem(ctx context.Context, arg CreateProblemParams) (Problems, error) {
+	row := q.db.QueryRow(ctx, createProblem,
+		arg.LabID,
+		arg.ID,
+		arg.Name,
+		arg.Manifest,
+		arg.Position,
+	)
+	var i Problems
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Manifest,
+		&i.ManifestUpdatedAt,
+		&i.CreatedAt,
+		&i.LabID,
+		&i.Position,
+	)
+	return i, err
+}
+
+const deleteProblem = `-- name: DeleteProblem :exec
+DELETE FROM problems
+WHERE lab_id = $1 AND id = $2
+`
+
+type DeleteProblemParams struct {
+	LabID string `json:"lab_id"`
+	ID    string `json:"id"`
+}
+
+func (q *Queries) DeleteProblem(ctx context.Context, arg DeleteProblemParams) error {
+	_, err := q.db.Exec(ctx, deleteProblem, arg.LabID, arg.ID)
+	return err
+}
+
+const deleteProblemBonusQuota = `-- name: DeleteProblemBonusQuota :exec
+DELETE FROM user_problem_bonus_quota
+WHERE lab_id = $1 AND problem_id = $2
+`
+
+type DeleteProblemBonusQuotaParams struct {
+	LabID     string `json:"lab_id"`
+	ProblemID string `json:"problem_id"`
+}
+
+func (q *Queries) DeleteProblemBonusQuota(ctx context.Context, arg DeleteProblemBonusQuotaParams) error {
+	_, err := q.db.Exec(ctx, deleteProblemBonusQuota, arg.LabID, arg.ProblemID)
+	return err
+}
+
+const deleteProblemProfiles = `-- name: DeleteProblemProfiles :exec
+DELETE FROM problem_profiles
+WHERE lab_id = $1 AND problem_id = $2
+`
+
+type DeleteProblemProfilesParams struct {
+	LabID     string `json:"lab_id"`
+	ProblemID string `json:"problem_id"`
+}
+
+func (q *Queries) DeleteProblemProfiles(ctx context.Context, arg DeleteProblemProfilesParams) error {
+	_, err := q.db.Exec(ctx, deleteProblemProfiles, arg.LabID, arg.ProblemID)
+	return err
+}
+
 const getLab = `-- name: GetLab :one
 SELECT id, name, manifest, manifest_updated_at, created_at
 FROM labs
@@ -55,10 +135,37 @@ func (q *Queries) GetLab(ctx context.Context, id string) (Labs, error) {
 	return i, err
 }
 
+const getProblem = `-- name: GetProblem :one
+SELECT id, name, manifest, manifest_updated_at, created_at, lab_id, position
+FROM problems
+WHERE lab_id = $1 AND id = $2
+LIMIT 1
+`
+
+type GetProblemParams struct {
+	LabID string `json:"lab_id"`
+	ID    string `json:"id"`
+}
+
+func (q *Queries) GetProblem(ctx context.Context, arg GetProblemParams) (Problems, error) {
+	row := q.db.QueryRow(ctx, getProblem, arg.LabID, arg.ID)
+	var i Problems
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Manifest,
+		&i.ManifestUpdatedAt,
+		&i.CreatedAt,
+		&i.LabID,
+		&i.Position,
+	)
+	return i, err
+}
+
 const listLabs = `-- name: ListLabs :many
 SELECT id, name, manifest, manifest_updated_at, created_at
 FROM labs
-ORDER BY created_at DESC
+ORDER BY created_at DESC, id
 `
 
 func (q *Queries) ListLabs(ctx context.Context) ([]Labs, error) {
@@ -87,7 +194,96 @@ func (q *Queries) ListLabs(ctx context.Context) ([]Labs, error) {
 	return items, nil
 }
 
-const updateLabManifest = `-- name: UpdateLabManifest :exec
+const listProblems = `-- name: ListProblems :many
+SELECT id, name, manifest, manifest_updated_at, created_at, lab_id, position
+FROM problems
+ORDER BY lab_id, position
+`
+
+func (q *Queries) ListProblems(ctx context.Context) ([]Problems, error) {
+	rows, err := q.db.Query(ctx, listProblems)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Problems{}
+	for rows.Next() {
+		var i Problems
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Manifest,
+			&i.ManifestUpdatedAt,
+			&i.CreatedAt,
+			&i.LabID,
+			&i.Position,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProblemsByLab = `-- name: ListProblemsByLab :many
+SELECT id, name, manifest, manifest_updated_at, created_at, lab_id, position
+FROM problems
+WHERE lab_id = $1
+ORDER BY position
+`
+
+func (q *Queries) ListProblemsByLab(ctx context.Context, labID string) ([]Problems, error) {
+	rows, err := q.db.Query(ctx, listProblemsByLab, labID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Problems{}
+	for rows.Next() {
+		var i Problems
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Manifest,
+			&i.ManifestUpdatedAt,
+			&i.CreatedAt,
+			&i.LabID,
+			&i.Position,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const problemHasSubmissions = `-- name: ProblemHasSubmissions :one
+SELECT EXISTS (
+    SELECT 1
+    FROM submissions
+    WHERE lab_id = $1 AND problem_id = $2
+)
+`
+
+type ProblemHasSubmissionsParams struct {
+	LabID     string `json:"lab_id"`
+	ProblemID string `json:"problem_id"`
+}
+
+func (q *Queries) ProblemHasSubmissions(ctx context.Context, arg ProblemHasSubmissionsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, problemHasSubmissions, arg.LabID, arg.ProblemID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const updateLab = `-- name: UpdateLab :exec
 UPDATE labs
 SET name = $2,
     manifest = $3,
@@ -95,13 +291,41 @@ SET name = $2,
 WHERE id = $1
 `
 
-type UpdateLabManifestParams struct {
+type UpdateLabParams struct {
 	ID       string          `json:"id"`
 	Name     string          `json:"name"`
 	Manifest json.RawMessage `json:"manifest"`
 }
 
-func (q *Queries) UpdateLabManifest(ctx context.Context, arg UpdateLabManifestParams) error {
-	_, err := q.db.Exec(ctx, updateLabManifest, arg.ID, arg.Name, arg.Manifest)
+func (q *Queries) UpdateLab(ctx context.Context, arg UpdateLabParams) error {
+	_, err := q.db.Exec(ctx, updateLab, arg.ID, arg.Name, arg.Manifest)
+	return err
+}
+
+const updateProblem = `-- name: UpdateProblem :exec
+UPDATE problems
+SET name = $3,
+    manifest = $4,
+    position = $5,
+    manifest_updated_at = NOW()
+WHERE lab_id = $1 AND id = $2
+`
+
+type UpdateProblemParams struct {
+	LabID    string          `json:"lab_id"`
+	ID       string          `json:"id"`
+	Name     string          `json:"name"`
+	Manifest json.RawMessage `json:"manifest"`
+	Position int32           `json:"position"`
+}
+
+func (q *Queries) UpdateProblem(ctx context.Context, arg UpdateProblemParams) error {
+	_, err := q.db.Exec(ctx, updateProblem,
+		arg.LabID,
+		arg.ID,
+		arg.Name,
+		arg.Manifest,
+		arg.Position,
+	)
 	return err
 }

@@ -39,13 +39,16 @@ func TestUpAppliesAllMigrationsOnCleanDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Version() error = %v", err)
 	}
-	if got, want := version, uint(14); got != want {
+	if got, want := version, uint(15); got != want {
 		t.Fatalf("version = %d, want %d", got, want)
 	}
 	if dirty {
 		t.Fatal("dirty = true, want false")
 	}
 	assertTableExists(t, ctx, env.pool, "labs")
+	assertTableExists(t, ctx, env.pool, "problems")
+	assertTableExists(t, ctx, env.pool, "problem_profiles")
+	assertTableExists(t, ctx, env.pool, "user_problem_bonus_quota")
 	assertTableExists(t, ctx, env.pool, "evaluation_jobs")
 	assertTableExists(t, ctx, env.pool, "web_session_tickets")
 	assertTableExists(t, ctx, env.pool, "browser_sessions")

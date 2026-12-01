@@ -2,7 +2,6 @@ package leaderboard
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -10,6 +9,7 @@ import (
 	"time"
 
 	submissionsvc "labkit.local/apps/api/internal/service/submissions"
+	dbpkg "labkit.local/packages/go/db"
 	"labkit.local/packages/go/db/sqlc"
 	"labkit.local/packages/go/manifest"
 
@@ -19,18 +19,18 @@ import (
 
 var (
 	ErrLabNotFound     = errors.New("lab not found")
+	ErrProblemNotFound = errors.New("problem not found")
 	ErrLabHidden       = errors.New("lab hidden")
 	ErrMetricNotFound  = errors.New("metric not found")
-	ErrInvalidManifest = errors.New("invalid manifest")
 )
 
 type Repository interface {
-	GetLab(context.Context, string) (sqlc.Labs, error)
-	ListLeaderboardByLabAndMetricAsc(context.Context, sqlc.ListLeaderboardByLabAndMetricAscParams) ([]sqlc.ListLeaderboardByLabAndMetricAscRow, error)
-	ListLeaderboardByLabAndMetricDesc(context.Context, sqlc.ListLeaderboardByLabAndMetricDescParams) ([]sqlc.ListLeaderboardByLabAndMetricDescRow, error)
-	ListScoresByLab(context.Context, string) ([]sqlc.Scores, error)
-	ListLabProfilesByLab(context.Context, string) ([]sqlc.LabProfiles, error)
-	CountSubmissionQuotaUsage(context.Context, int64, string, time.Time, time.Time) (int64, error)
+	dbpkg.LabReader
+	ListLeaderboardByProblemAndMetricAsc(context.Context, sqlc.ListLeaderboardByProblemAndMetricAscParams) ([]sqlc.ListLeaderboardByProblemAndMetricAscRow, error)
+	ListLeaderboardByProblemAndMetricDesc(context.Context, sqlc.ListLeaderboardByProblemAndMetricDescParams) ([]sqlc.ListLeaderboardByProblemAndMetricDescRow, error)
+	ListScoresByProblem(context.Context, sqlc.ListScoresByProblemParams) ([]sqlc.Scores, error)
+	ListProblemProfilesByProblem(context.Context, sqlc.ListProblemProfilesByProblemParams) ([]sqlc.ProblemProfiles, error)
+	CountSubmissionQuotaUsage(context.Context, int64, submissionsvc.ProblemRef, time.Time, time.Time) (int64, error)
 }
 
 type Service struct {
@@ -41,6 +41,7 @@ type Service struct {
 
 type Board struct {
 	LabID          string                      `json:"lab_id"`
+	ProblemID      string                      `json:"problem_id"`
 	SelectedMetric string                      `json:"selected_metric"`
 	RankAll        bool                        `json:"rank_all"`
 	Metrics        []BoardMetric               `json:"metrics"`
@@ -79,43 +80,91 @@ func (s *Service) SetQuotaLocation(location *time.Location) {
 	}
 }
 
-func (s *Service) GetBoard(ctx context.Context, labID, by string, viewerUserID int64) (Board, error) {
-	if s == nil || s.repo == nil {
-		return Board{}, fmt.Errorf("leaderboard service unavailable")
+// Standing is a user's position on one problem's default board.
+type Standing struct {
+	ProblemID string                      `json:"problem_id"`
+	Rank      int                         `json:"rank,omitempty"`
+	Ranked    int                         `json:"ranked"`
+	Score     *BoardScore                 `json:"score,omitempty"`
+	Quota     *submissionsvc.QuotaSummary `json:"quota,omitempty"`
+}
+
+// Standings returns the viewer's standing on every problem of a visible lab,
+// in problem order, so a lab overview needs one request.
+func (s *Service) Standings(ctx context.Context, labID string, viewerUserID int64) ([]Standing, error) {
+	lab, err := s.loadVisibleLab(ctx, labID)
+	if err != nil {
+		return nil, err
 	}
-	labRow, err := s.repo.GetLab(ctx, strings.TrimSpace(labID))
+	out := make([]Standing, 0, len(lab.Problems))
+	for i := range lab.Problems {
+		problem := &lab.Problems[i]
+		board, err := s.boardFor(ctx, submissionsvc.ProblemRef{LabID: labID, ProblemID: problem.ID}, problem, "", viewerUserID)
+		if err != nil {
+			return nil, err
+		}
+		standing := Standing{ProblemID: problem.ID, Quota: board.Quota}
+		for _, row := range board.Rows {
+			if row.Rank > 0 {
+				standing.Ranked++
+			}
+			if row.CurrentUser {
+				standing.Rank = row.Rank
+				score := BoardScore{MetricID: board.SelectedMetric, Value: metricValueFor(row.Scores, board.SelectedMetric)}
+				standing.Score = &score
+			}
+		}
+		out = append(out, standing)
+	}
+	return out, nil
+}
+
+func (s *Service) GetBoard(ctx context.Context, ref submissionsvc.ProblemRef, by string, viewerUserID int64) (Board, error) {
+	lab, err := s.loadVisibleLab(ctx, ref.LabID)
+	if err != nil {
+		return Board{}, err
+	}
+	problem := lab.Problem(ref.ProblemID)
+	if problem == nil {
+		return Board{}, ErrProblemNotFound
+	}
+	return s.boardFor(ctx, ref, problem, by, viewerUserID)
+}
+
+func (s *Service) loadVisibleLab(ctx context.Context, labID string) (*manifest.LabManifest, error) {
+	_, lab, err := dbpkg.LoadLab(ctx, s.repo, labID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return Board{}, ErrLabNotFound
+			return nil, ErrLabNotFound
 		}
-		return Board{}, err
+		return nil, err
 	}
-	parsed, err := parseManifest(labRow.Manifest)
-	if err != nil {
-		return Board{}, err
+	if !lab.Schedule.VisibleAt(s.nowUTC()) {
+		return nil, ErrLabHidden
 	}
-	if !isVisible(parsed.Schedule, s.nowUTC()) {
-		return Board{}, ErrLabHidden
-	}
+	return lab, nil
+}
+
+func (s *Service) boardFor(ctx context.Context, ref submissionsvc.ProblemRef, parsed *manifest.Problem, by string, viewerUserID int64) (Board, error) {
 	selectedMetric, err := resolveMetric(parsed, by)
 	if err != nil {
 		return Board{}, err
 	}
 
-	leaderboardRows, err := s.listLeaderboardRows(ctx, labRow.ID, selectedMetric)
+	leaderboardRows, err := s.listLeaderboardRows(ctx, ref, selectedMetric)
 	if err != nil {
 		return Board{}, err
 	}
-	scoresBySubmission, err := s.listScoresByLab(ctx, labRow.ID)
+	scoresBySubmission, err := s.listScoresByProblem(ctx, ref)
 	if err != nil {
 		return Board{}, err
 	}
 
-	profiles, err := s.repo.ListLabProfilesByLab(ctx, labRow.ID)
+	profiles, err := s.repo.ListProblemProfilesByProblem(ctx, sqlc.ListProblemProfilesByProblemParams{LabID: ref.LabID, ProblemID: ref.ProblemID})
 	if err != nil {
 		return Board{}, err
 	}
-	profileByUser := make(map[int64]sqlc.LabProfiles, len(profiles))
+	profileByUser := make(map[int64]sqlc.ProblemProfiles, len(profiles))
 	for _, profile := range profiles {
 		profileByUser[profile.UserID] = profile
 	}
@@ -171,7 +220,8 @@ func (s *Service) GetBoard(ctx context.Context, labID, by string, viewerUserID i
 	})
 
 	board := Board{
-		LabID:          labRow.ID,
+		LabID:          ref.LabID,
+		ProblemID:      ref.ProblemID,
 		SelectedMetric: selectedMetric.ID,
 		Metrics:        make([]BoardMetric, 0, len(parsed.Metrics)),
 		Rows:           make([]BoardRow, 0, len(rows)),
@@ -198,7 +248,7 @@ func (s *Service) GetBoard(ctx context.Context, labID, by string, viewerUserID i
 	}
 	if viewerUserID != 0 {
 		windowStart, windowEnd := submissionsvc.QuotaWindowForTime(s.nowUTC(), s.quotaLocationOrDefault())
-		used, err := s.repo.CountSubmissionQuotaUsage(ctx, viewerUserID, labRow.ID, windowStart, windowEnd)
+		used, err := s.repo.CountSubmissionQuotaUsage(ctx, viewerUserID, ref, windowStart, windowEnd)
 		if err != nil {
 			return Board{}, err
 		}
@@ -222,15 +272,7 @@ func (s *Service) quotaLocationOrDefault() *time.Location {
 	return submissionsvc.DefaultQuotaLocation()
 }
 
-func parseManifest(raw json.RawMessage) (*manifest.Manifest, error) {
-	var parsed manifest.Manifest
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidManifest, err)
-	}
-	return &parsed, nil
-}
-
-func resolveMetric(m *manifest.Manifest, by string) (manifest.MetricSection, error) {
+func resolveMetric(m *manifest.Problem, by string) (manifest.MetricSection, error) {
 	wanted := strings.TrimSpace(by)
 	if wanted == "" {
 		wanted = m.Board.RankBy
@@ -243,19 +285,13 @@ func resolveMetric(m *manifest.Manifest, by string) (manifest.MetricSection, err
 	return manifest.MetricSection{}, ErrMetricNotFound
 }
 
-func isVisible(schedule manifest.ScheduleSection, now time.Time) bool {
-	if schedule.Visible.IsZero() {
-		return true
-	}
-	return !now.Before(schedule.Visible)
-}
-
-func (s *Service) listLeaderboardRows(ctx context.Context, labID string, metric manifest.MetricSection) ([]leaderboardRow, error) {
+func (s *Service) listLeaderboardRows(ctx context.Context, ref submissionsvc.ProblemRef, metric manifest.MetricSection) ([]leaderboardRow, error) {
 	switch metric.Sort {
 	case manifest.MetricSortAsc:
-		rows, err := s.repo.ListLeaderboardByLabAndMetricAsc(ctx, sqlc.ListLeaderboardByLabAndMetricAscParams{
-			LabID:    labID,
-			MetricID: metric.ID,
+		rows, err := s.repo.ListLeaderboardByProblemAndMetricAsc(ctx, sqlc.ListLeaderboardByProblemAndMetricAscParams{
+			LabID:     ref.LabID,
+			ProblemID: ref.ProblemID,
+			MetricID:  metric.ID,
 		})
 		if err != nil {
 			return nil, err
@@ -271,9 +307,10 @@ func (s *Service) listLeaderboardRows(ctx context.Context, labID string, metric 
 		}
 		return out, nil
 	case manifest.MetricSortDesc:
-		rows, err := s.repo.ListLeaderboardByLabAndMetricDesc(ctx, sqlc.ListLeaderboardByLabAndMetricDescParams{
-			LabID:    labID,
-			MetricID: metric.ID,
+		rows, err := s.repo.ListLeaderboardByProblemAndMetricDesc(ctx, sqlc.ListLeaderboardByProblemAndMetricDescParams{
+			LabID:     ref.LabID,
+			ProblemID: ref.ProblemID,
+			MetricID:  metric.ID,
 		})
 		if err != nil {
 			return nil, err
@@ -293,8 +330,8 @@ func (s *Service) listLeaderboardRows(ctx context.Context, labID string, metric 
 	}
 }
 
-func (s *Service) listScoresByLab(ctx context.Context, labID string) (map[uuid.UUID][]sqlc.Scores, error) {
-	rows, err := s.repo.ListScoresByLab(ctx, labID)
+func (s *Service) listScoresByProblem(ctx context.Context, ref submissionsvc.ProblemRef) (map[uuid.UUID][]sqlc.Scores, error) {
+	rows, err := s.repo.ListScoresByProblem(ctx, sqlc.ListScoresByProblemParams{LabID: ref.LabID, ProblemID: ref.ProblemID})
 	if err != nil {
 		return nil, err
 	}

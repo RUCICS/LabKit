@@ -468,8 +468,8 @@ func exitError(t *testing.T) error {
 	return err
 }
 
-func manifestWithFiles(files ...string) *manifest.Manifest {
-	return &manifest.Manifest{
+func manifestWithFiles(files ...string) *manifest.Problem {
+	return &manifest.Problem{
 		Submit: manifest.SubmitSection{
 			Files: append([]string(nil), files...),
 		},

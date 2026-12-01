@@ -1,15 +1,12 @@
 package httpapi
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 
 	"labkit.local/apps/api/internal/http/middleware"
-	v2http "labkit.local/apps/api/internal/http/v2"
 	authsvc "labkit.local/apps/api/internal/service/auth"
-	labsvc "labkit.local/apps/api/internal/service/labs"
 	websession "labkit.local/apps/api/internal/service/websession"
 )
 
@@ -112,7 +109,7 @@ func NewRouter(options ...RouterOption) *Router {
 	webLoginHandler := &WebLoginHandler{Service: cfg.authService, Sessions: cfg.browserSessions, BrowserSessionSecure: !cfg.devMode}
 	verifyHandler := &DeviceVerifyHandler{Service: cfg.authService, Sessions: cfg.browserSessions, BrowserSessionSecure: !cfg.devMode, WebLogin: webLoginHandler}
 	devDeviceHandler := &DevDeviceHandler{Service: cfg.authService}
-	labsHandler := &LabsHandler{Service: cfg.labsService}
+	labsHandler := &LabsHandler{Service: cfg.labsService, Board: cfg.leaderboardService, Personal: cfg.personalService}
 	leaderboardHandler := &LeaderboardHandler{Service: cfg.leaderboardService, Personal: cfg.personalService}
 	submissionsHandler := &SubmissionsHandler{Service: cfg.submissionsService, Personal: cfg.personalService}
 	historyHandler := &HistoryHandler{Service: cfg.personalService}
@@ -139,13 +136,12 @@ func NewRouter(options ...RouterOption) *Router {
 		registerDevRoutes(mux, devDeviceHandler)
 	}
 
-	// v1 API: existing production surface.
-	registerV1APIRoutes(mux, "/api", labsHandler, leaderboardHandler, submissionsHandler, historyHandler, profileHandler, keysHandler, adminHandler, gradeHandler, adminGuard)
-	// Versioned alias for v1, so clients can opt into explicit versioning.
-	registerV1APIRoutes(mux, "/api/v1", labsHandler, leaderboardHandler, submissionsHandler, historyHandler, profileHandler, keysHandler, adminHandler, gradeHandler, adminGuard)
+	registerAPIRoutes(mux, labsHandler, leaderboardHandler, submissionsHandler, historyHandler, profileHandler, keysHandler, adminHandler, gradeHandler, adminGuard)
 
-	// v2 API: new stable JSON contract (lowercase keys), implemented incrementally.
-	registerV2Routes(mux, cfg.labsService)
+	// Old CLI builds call the removed versioned prefixes. Tell them to
+	// upgrade instead of answering 404.
+	mux.HandleFunc("/api/v1/", outdatedClient)
+	mux.HandleFunc("/api/v2/", outdatedClient)
 
 	return &Router{
 		handler: middleware.RequestIDMiddleware(browserSessionMiddleware(cfg.browserSessions, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -203,9 +199,8 @@ func registerDevRoutes(mux *http.ServeMux, devDeviceHandler *DevDeviceHandler) {
 	mux.HandleFunc("POST /api/dev/device/bind", devDeviceHandler.BindDevice)
 }
 
-func registerV1APIRoutes(
+func registerAPIRoutes(
 	mux *http.ServeMux,
-	apiPrefix string,
 	labsHandler *LabsHandler,
 	leaderboardHandler *LeaderboardHandler,
 	submissionsHandler *SubmissionsHandler,
@@ -216,56 +211,44 @@ func registerV1APIRoutes(
 	gradeHandler *GradeHandler,
 	adminGuard func(http.Handler) http.Handler,
 ) {
-	mux.HandleFunc("GET "+apiPrefix+"/labs", labsHandler.ListLabs)
-	mux.HandleFunc("GET "+apiPrefix+"/labs/{labID}", labsHandler.GetLab)
-	mux.HandleFunc("GET "+apiPrefix+"/labs/{labID}/board", leaderboardHandler.GetBoard)
-	mux.HandleFunc("GET "+apiPrefix+"/grades", gradeHandler.ListMyGrades)
-	mux.HandleFunc("GET "+apiPrefix+"/labs/{labID}/grade", gradeHandler.GetMyGrade)
-	mux.HandleFunc("GET "+apiPrefix+"/labs/{labID}/submit/precheck", submissionsHandler.GetSubmitPrecheck)
-	mux.HandleFunc("POST "+apiPrefix+"/labs/{labID}/submit", submissionsHandler.CreateSubmission)
-	mux.HandleFunc("POST "+apiPrefix+"/labs/{labID}/submissions", submissionsHandler.CreateSubmission)
-	mux.HandleFunc("GET "+apiPrefix+"/labs/{labID}/history", historyHandler.ListHistory)
-	mux.HandleFunc("GET "+apiPrefix+"/labs/{labID}/submissions/{submissionID}", historyHandler.GetSubmissionDetail)
-	mux.HandleFunc("GET "+apiPrefix+"/profile", profileHandler.GetProfile)
-	mux.HandleFunc("PUT "+apiPrefix+"/profile", profileHandler.UpdateProfile)
-	mux.HandleFunc("PUT "+apiPrefix+"/labs/{labID}/nickname", profileHandler.UpdateNickname)
-	mux.HandleFunc("PUT "+apiPrefix+"/labs/{labID}/track", profileHandler.UpdateTrack)
-	mux.HandleFunc("GET "+apiPrefix+"/keys", keysHandler.ListKeys)
-	mux.HandleFunc("DELETE "+apiPrefix+"/keys/{keyID}", keysHandler.RevokeKey)
-	mux.Handle("POST "+apiPrefix+"/admin/labs", adminGuard(http.HandlerFunc(labsHandler.RegisterLab)))
-	mux.Handle("PUT "+apiPrefix+"/admin/labs/{labID}", adminGuard(http.HandlerFunc(labsHandler.UpdateLab)))
-	mux.Handle("GET "+apiPrefix+"/admin/labs/{labID}", adminGuard(http.HandlerFunc(adminHandler.GetLabDetail)))
-	mux.Handle("GET "+apiPrefix+"/admin/labs/{labID}/grades", adminGuard(http.HandlerFunc(adminHandler.ExportGrades)))
-	mux.Handle("GET "+apiPrefix+"/admin/labs/{labID}/grades/status", adminGuard(http.HandlerFunc(gradeHandler.GradeStatus)))
-	mux.Handle("DELETE "+apiPrefix+"/admin/labs/{labID}/grades", adminGuard(http.HandlerFunc(gradeHandler.DeleteGrades)))
-	mux.Handle("POST "+apiPrefix+"/admin/labs/{labID}/grades/import", adminGuard(http.HandlerFunc(gradeHandler.ImportGrades)))
-	mux.Handle("POST "+apiPrefix+"/admin/labs/{labID}/grades/publish", adminGuard(http.HandlerFunc(gradeHandler.PublishGrades)))
-	mux.Handle("POST "+apiPrefix+"/admin/labs/{labID}/reeval", adminGuard(http.HandlerFunc(adminHandler.Reevaluate)))
-	mux.Handle("GET "+apiPrefix+"/admin/labs/{labID}/queue", adminGuard(http.HandlerFunc(adminHandler.GetQueueStatus)))
-	mux.Handle("POST "+apiPrefix+"/admin/labs/{labID}/quota/reset", adminGuard(http.HandlerFunc(adminHandler.ResetLabQuota)))
-	mux.Handle("POST "+apiPrefix+"/admin/labs/{labID}/quota/bonus", adminGuard(http.HandlerFunc(adminHandler.AdjustBonusQuota)))
-	mux.Handle("POST "+apiPrefix+"/admin/labs/{labID}/quota/bonus/reset", adminGuard(http.HandlerFunc(adminHandler.ResetBonusQuota)))
-}
+	const problem = "/api/labs/{labID}/problems/{problemID}"
+	mux.HandleFunc("GET /api/labs", labsHandler.ListLabs)
+	mux.HandleFunc("GET /api/labs/{labID}", labsHandler.GetLab)
+	mux.HandleFunc("GET /api/labs/{labID}/grade", gradeHandler.GetMyGrade)
+	mux.HandleFunc("GET /api/grades", gradeHandler.ListMyGrades)
+	mux.HandleFunc("GET "+problem+"/board", leaderboardHandler.GetBoard)
+	mux.HandleFunc("GET "+problem+"/submit/precheck", submissionsHandler.GetSubmitPrecheck)
+	mux.HandleFunc("POST "+problem+"/submit", submissionsHandler.CreateSubmission)
+	mux.HandleFunc("GET "+problem+"/history", historyHandler.ListHistory)
+	mux.HandleFunc("GET "+problem+"/submissions/{submissionID}", historyHandler.GetSubmissionDetail)
+	mux.HandleFunc("PUT "+problem+"/track", profileHandler.UpdateTrack)
+	mux.HandleFunc("GET /api/profile", profileHandler.GetProfile)
+	mux.HandleFunc("PUT /api/profile", profileHandler.UpdateProfile)
+	mux.HandleFunc("GET /api/keys", keysHandler.ListKeys)
+	mux.HandleFunc("DELETE /api/keys/{keyID}", keysHandler.RevokeKey)
 
-type v2LabsServiceAdapter struct {
-	v1 LabsService
-}
-
-func (a v2LabsServiceAdapter) ListPublicLabs(ctx context.Context) ([]labsvc.Lab, error) {
-	return a.v1.ListPublicLabs(ctx)
-}
-
-func (a v2LabsServiceAdapter) GetPublicLab(ctx context.Context, labID string) (labsvc.Lab, error) {
-	return a.v1.GetPublicLab(ctx, labID)
-}
-
-func registerV2Routes(mux *http.ServeMux, labsService LabsService) {
-	if mux == nil {
-		return
+	admin := func(pattern string, handler http.HandlerFunc) {
+		mux.Handle(pattern, adminGuard(handler))
 	}
-	v2Labs := &v2http.LabsHandler{Service: v2LabsServiceAdapter{v1: labsService}}
-	mux.HandleFunc("GET /api/v2/labs", v2Labs.ListLabs)
-	mux.HandleFunc("GET /api/v2/labs/{labID}", v2Labs.GetLab)
+	const adminProblem = "/api/admin/labs/{labID}/problems/{problemID}"
+	admin("GET /api/admin/labs", labsHandler.ListAllLabs)
+	admin("POST /api/admin/labs", labsHandler.RegisterLab)
+	admin("GET /api/admin/labs/{labID}", labsHandler.GetLabManifest)
+	admin("PUT /api/admin/labs/{labID}", labsHandler.UpdateLab)
+	admin("GET /api/admin/labs/{labID}/grades/status", gradeHandler.GradeStatus)
+	admin("DELETE /api/admin/labs/{labID}/grades", gradeHandler.DeleteGrades)
+	admin("POST /api/admin/labs/{labID}/grades/import", gradeHandler.ImportGrades)
+	admin("POST /api/admin/labs/{labID}/grades/publish", gradeHandler.PublishGrades)
+	admin("GET "+adminProblem+"/ranking.csv", adminHandler.ExportRanking)
+	admin("POST "+adminProblem+"/reeval", adminHandler.Reevaluate)
+	admin("GET "+adminProblem+"/queue", adminHandler.GetQueueStatus)
+	admin("POST "+adminProblem+"/quota/reset", adminHandler.ResetQuota)
+	admin("POST "+adminProblem+"/quota/bonus", adminHandler.AdjustBonusQuota)
+	admin("POST "+adminProblem+"/quota/bonus/reset", adminHandler.ResetBonusQuota)
+}
+
+func outdatedClient(w http.ResponseWriter, r *http.Request) {
+	middleware.WriteError(w, r, http.StatusGone, "client_outdated", "CLI 版本过旧，请运行 labkit update")
 }
 
 func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {

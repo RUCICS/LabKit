@@ -82,7 +82,7 @@ func main() {
 		Addr: addr,
 		Handler: httpapi.NewRouter(
 			httpapi.WithAuthService(authsvc.NewServiceWithProvider(authsvc.NewRepository(pool), authProvider, oauthConfig)),
-			httpapi.WithLabsService(labsvc.NewService(db.New(pool))),
+			httpapi.WithLabsService(labsvc.NewService(labsvc.NewRepository(pool))),
 			httpapi.WithAdminService(adminsvc.NewService(adminsvc.NewRepository(pool))),
 			httpapi.WithGradeService(gradesvc.NewService(gradesvc.NewRepository(pool))),
 			httpapi.WithLeaderboardService(leaderboardService),

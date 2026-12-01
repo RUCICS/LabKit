@@ -1,19 +1,12 @@
--- name: UpsertLabProfileNickname :one
-INSERT INTO lab_profiles (user_id, lab_id, nickname)
-VALUES ($1, $2, $3)
-ON CONFLICT (user_id, lab_id)
-DO UPDATE SET nickname = EXCLUDED.nickname
-RETURNING user_id, lab_id, nickname, track;
-
--- name: UpsertLabProfileTrack :one
-INSERT INTO lab_profiles (user_id, lab_id, nickname, track)
-VALUES ($1, $2, '匿名', $3)
-ON CONFLICT (user_id, lab_id)
+-- name: UpsertProblemProfileTrack :one
+INSERT INTO problem_profiles (user_id, lab_id, problem_id, track)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (user_id, lab_id, problem_id)
 DO UPDATE SET track = EXCLUDED.track
-RETURNING user_id, lab_id, nickname, track;
+RETURNING *;
 
--- name: ListLabProfilesByLab :many
-SELECT user_id, lab_id, nickname, track
-FROM lab_profiles
-WHERE lab_id = $1
+-- name: ListProblemProfilesByProblem :many
+SELECT *
+FROM problem_profiles
+WHERE lab_id = $1 AND problem_id = $2
 ORDER BY user_id;

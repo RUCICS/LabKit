@@ -5,7 +5,6 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -30,9 +29,10 @@ import (
 
 var (
 	ErrLabNotFound        = errors.New("lab not found")
+	ErrProblemNotFound    = errors.New("problem not found")
 	ErrMissingFiles       = errors.New("missing required files")
 	ErrInvalidSignature   = errors.New("invalid signature")
-	ErrLabClosed          = errors.New("lab is closed")
+	ErrProblemClosed      = errors.New("problem is not open for submissions")
 	ErrSubmissionKey      = errors.New("submission key not found")
 	ErrInvalidSubmission  = errors.New("invalid submission")
 	ErrSubmissionTooLarge = errors.New("submission exceeds manifest max_size")
@@ -52,13 +52,15 @@ const (
 )
 
 type SessionSubmitInput struct {
-	LabID  string
-	UserID int64
-	Files  []UploadFile
+	LabID     string
+	ProblemID string
+	UserID    int64
+	Files     []UploadFile
 }
 
 type SubmitInput struct {
 	LabID          string
+	ProblemID      string
 	KeyFingerprint string
 	Timestamp      time.Time
 	Nonce          string
@@ -79,21 +81,27 @@ type ArtifactStore interface {
 	Delete(context.Context, string) error
 }
 
+// ProblemRef names one problem of one lab.
+type ProblemRef struct {
+	LabID     string
+	ProblemID string
+}
+
 type Repository interface {
-	GetLab(context.Context, string) (sqlc.Labs, error)
+	dbpkg.LabReader
 	GetUserKeyByFingerprint(context.Context, string) (sqlc.UserKeys, error)
 	ListUserKeys(context.Context, int64) ([]sqlc.UserKeys, error)
 	ReserveNonce(context.Context, string) (bool, error)
-	CountSubmissionQuotaUsage(context.Context, int64, string, time.Time, time.Time) (int64, error)
-	GetBonusQuotaRemaining(context.Context, int64, string) (int, error)
-	GetLatestSubmissionByUserLab(context.Context, int64, string) (sqlc.Submissions, error)
+	CountSubmissionQuotaUsage(context.Context, int64, ProblemRef, time.Time, time.Time) (int64, error)
+	GetBonusQuotaRemaining(context.Context, int64, ProblemRef) (int, error)
+	GetLatestSubmissionByUserProblem(context.Context, int64, ProblemRef) (sqlc.Submissions, error)
 	BeginTx(context.Context) (Tx, error)
 }
 
 type Tx interface {
-	LockSubmissionQuota(context.Context, int64, string, time.Time) error
-	CountSubmissionQuotaUsage(context.Context, int64, string, time.Time, time.Time) (int64, error)
-	ConsumeBonusQuota(context.Context, int64, string) (int, bool, error)
+	LockSubmissionQuota(context.Context, int64, ProblemRef, time.Time) error
+	CountSubmissionQuotaUsage(context.Context, int64, ProblemRef, time.Time, time.Time) (int64, error)
+	ConsumeBonusQuota(context.Context, int64, ProblemRef) (int, bool, error)
 	ReserveNonce(context.Context, string) (bool, error)
 	CreateSubmission(context.Context, sqlc.CreateSubmissionParams) (sqlc.Submissions, error)
 	CreateBonusSubmission(context.Context, sqlc.CreateSubmissionParams) (sqlc.Submissions, error)
@@ -148,7 +156,8 @@ func (s *Service) SetQuotaLocation(location *time.Location) {
 
 // Intake accepts a submission signed by a CLI key.
 func (s *Service) Intake(ctx context.Context, input SubmitInput) (Submission, error) {
-	prepared, err := s.prepare(ctx, input.LabID, input.Files)
+	ref := ProblemRef{LabID: input.LabID, ProblemID: input.ProblemID}
+	prepared, err := s.prepare(ctx, ref, input.Files)
 	if err != nil {
 		return Submission{}, err
 	}
@@ -163,7 +172,9 @@ func (s *Service) Intake(ctx context.Context, input SubmitInput) (Submission, er
 	}
 	verifier := s.verifier
 	verifier.Now = s.nowUTC
-	payload := auth.NewPayload(input.LabID, input.Timestamp, input.Nonce, prepared.fileNames).WithContentHash(prepared.contentHash)
+	payload := auth.NewPayload(input.LabID, input.Timestamp, input.Nonce, prepared.fileNames).
+		WithProblem(input.ProblemID).
+		WithContentHash(prepared.contentHash)
 	if err := verifier.VerifySignature(publicKey, payload, input.Signature); err != nil {
 		if errors.Is(err, auth.ErrInvalidSignature) {
 			return Submission{}, ErrInvalidSignature
@@ -172,7 +183,7 @@ func (s *Service) Intake(ctx context.Context, input SubmitInput) (Submission, er
 	}
 
 	return s.enqueue(ctx, enqueueInput{
-		labID:    input.LabID,
+		ref:      ref,
 		userID:   key.UserID,
 		keyID:    pgtype.Int8{Int64: key.ID, Valid: true},
 		source:   SourceCLI,
@@ -188,12 +199,13 @@ func (s *Service) IntakeFromSession(ctx context.Context, input SessionSubmitInpu
 	if input.UserID <= 0 {
 		return Submission{}, fmt.Errorf("session submission without user")
 	}
-	prepared, err := s.prepare(ctx, input.LabID, input.Files)
+	ref := ProblemRef{LabID: input.LabID, ProblemID: input.ProblemID}
+	prepared, err := s.prepare(ctx, ref, input.Files)
 	if err != nil {
 		return Submission{}, err
 	}
 	return s.enqueue(ctx, enqueueInput{
-		labID:    input.LabID,
+		ref:      ref,
 		userID:   input.UserID,
 		source:   SourceWeb,
 		prepared: prepared,
@@ -201,30 +213,23 @@ func (s *Service) IntakeFromSession(ctx context.Context, input SessionSubmitInpu
 }
 
 type preparedSubmission struct {
-	manifest    *manifest.Manifest
+	problem     *manifest.Problem
 	fileNames   []string
 	archive     []byte
 	contentHash string
 }
 
-// prepare checks the lab is open, validates the files against the manifest
-// and archives them.
-func (s *Service) prepare(ctx context.Context, labID string, files []UploadFile) (preparedSubmission, error) {
-	labRow, err := s.repo.GetLab(ctx, labID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return preparedSubmission{}, ErrLabNotFound
-		}
-		return preparedSubmission{}, err
-	}
-	manifestData, err := parseManifest(labRow.Manifest)
+// prepare checks the problem is open, validates the files against its
+// manifest and archives them.
+func (s *Service) prepare(ctx context.Context, ref ProblemRef, files []UploadFile) (preparedSubmission, error) {
+	lab, problem, err := s.loadProblem(ctx, ref)
 	if err != nil {
 		return preparedSubmission{}, err
 	}
-	if !labOpen(manifestData.Schedule, s.nowUTC()) {
-		return preparedSubmission{}, ErrLabClosed
+	if lab.Schedule.For(problem).PhaseAt(s.nowUTC()) != manifest.PhaseOpen {
+		return preparedSubmission{}, ErrProblemClosed
 	}
-	if err := validateFiles(manifestData.Submit.Files, manifestData.Submit.MaxSize, files); err != nil {
+	if err := validateFiles(problem.Submit.Files, problem.Submit.MaxSize, files); err != nil {
 		return preparedSubmission{}, err
 	}
 
@@ -239,7 +244,7 @@ func (s *Service) prepare(ctx context.Context, labID string, files []UploadFile)
 		return preparedSubmission{}, fmt.Errorf("archive submission: %w", err)
 	}
 	return preparedSubmission{
-		manifest:    manifestData,
+		problem:     problem,
 		fileNames:   fileNames,
 		archive:     archive,
 		contentHash: contentHash,
@@ -247,7 +252,7 @@ func (s *Service) prepare(ctx context.Context, labID string, files []UploadFile)
 }
 
 type enqueueInput struct {
-	labID    string
+	ref      ProblemRef
 	userID   int64
 	keyID    pgtype.Int8
 	source   string
@@ -257,8 +262,8 @@ type enqueueInput struct {
 
 // enqueue charges quota, stores the artifact and queues the evaluation job.
 func (s *Service) enqueue(ctx context.Context, in enqueueInput) (result Submission, err error) {
-	manifestData := in.prepared.manifest
-	artifactKey := buildArtifactKey(in.labID, in.userID, in.prepared.fileNames, in.prepared.contentHash)
+	problem := in.prepared.problem
+	artifactKey := buildArtifactKey(in.ref, in.userID, in.prepared.fileNames, in.prepared.contentHash)
 	savedArtifact := false
 	committed := false
 	defer func() {
@@ -280,22 +285,22 @@ func (s *Service) enqueue(ctx context.Context, in enqueueInput) (result Submissi
 		}
 	}()
 	windowStart, windowEnd := quotaWindowForTime(s.nowUTC(), s.quotaLocationOrDefault())
-	if err := tx.LockSubmissionQuota(ctx, in.userID, in.labID, windowStart); err != nil {
+	if err := tx.LockSubmissionQuota(ctx, in.userID, in.ref, windowStart); err != nil {
 		return Submission{}, err
 	}
-	usedBefore, dailyExhausted, err := s.checkDailyQuota(ctx, tx, manifestData, in.userID, in.labID, windowStart, windowEnd)
+	usedBefore, dailyExhausted, err := s.checkDailyQuota(ctx, tx, problem, in.userID, in.ref, windowStart, windowEnd)
 	if err != nil {
 		return Submission{}, err
 	}
 	bonusUsed := false
 	bonusRemainingAfter := 0
 	if dailyExhausted {
-		remaining, consumed, err := tx.ConsumeBonusQuota(ctx, in.userID, in.labID)
+		remaining, consumed, err := tx.ConsumeBonusQuota(ctx, in.userID, in.ref)
 		if err != nil {
 			return Submission{}, err
 		}
 		if !consumed {
-			return Submission{}, NewDailyQuotaExceededError(manifestData.Quota.Daily, int(usedBefore), s.quotaLocationOrDefault())
+			return Submission{}, NewDailyQuotaExceededError(problem.Quota.Daily, int(usedBefore), s.quotaLocationOrDefault())
 		}
 		bonusUsed = true
 		bonusRemainingAfter = remaining
@@ -314,7 +319,8 @@ func (s *Service) enqueue(ctx context.Context, in enqueueInput) (result Submissi
 
 	createParams := sqlc.CreateSubmissionParams{
 		UserID:      in.userID,
-		LabID:       in.labID,
+		LabID:       in.ref.LabID,
+		ProblemID:   in.ref.ProblemID,
 		KeyID:       in.keyID,
 		ArtifactKey: artifactKey,
 		ContentHash: in.prepared.contentHash,
@@ -348,41 +354,30 @@ func (s *Service) enqueue(ctx context.Context, in enqueueInput) (result Submissi
 		Status:      submissionRow.Status,
 		ArtifactKey: submissionRow.ArtifactKey,
 		ContentHash: submissionRow.ContentHash,
-		Quota:       BuildQuotaSummaryWithBonus(manifestData, usedAfter, bonusRemainingAfter, s.quotaLocationOrDefault()),
+		Quota:       BuildQuotaSummaryWithBonus(problem, usedAfter, bonusRemainingAfter, s.quotaLocationOrDefault()),
 	}, nil
 }
 
-func (s *Service) GetSubmitPrecheck(ctx context.Context, userID int64, labID string) (SubmitPrecheck, error) {
-	if s == nil || s.repo == nil {
-		return SubmitPrecheck{}, fmt.Errorf("submissions service unavailable")
-	}
-
-	labRow, err := s.repo.GetLab(ctx, labID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return SubmitPrecheck{}, ErrLabNotFound
-		}
-		return SubmitPrecheck{}, err
-	}
-	manifestData, err := parseManifest(labRow.Manifest)
+func (s *Service) GetSubmitPrecheck(ctx context.Context, userID int64, ref ProblemRef) (SubmitPrecheck, error) {
+	_, problem, err := s.loadProblem(ctx, ref)
 	if err != nil {
 		return SubmitPrecheck{}, err
 	}
 
 	windowStart, windowEnd := QuotaWindowForTime(s.nowUTC(), s.quotaLocationOrDefault())
-	used, err := s.repo.CountSubmissionQuotaUsage(ctx, userID, labID, windowStart, windowEnd)
+	used, err := s.repo.CountSubmissionQuotaUsage(ctx, userID, ref, windowStart, windowEnd)
 	if err != nil {
 		return SubmitPrecheck{}, err
 	}
-	bonusRemaining, err := s.repo.GetBonusQuotaRemaining(ctx, userID, labID)
+	bonusRemaining, err := s.repo.GetBonusQuotaRemaining(ctx, userID, ref)
 	if err != nil {
 		return SubmitPrecheck{}, err
 	}
 
 	precheck := SubmitPrecheck{
-		Quota: BuildQuotaSummaryWithBonus(manifestData, int(used), bonusRemaining, s.quotaLocationOrDefault()),
+		Quota: BuildQuotaSummaryWithBonus(problem, int(used), bonusRemaining, s.quotaLocationOrDefault()),
 	}
-	latest, err := s.repo.GetLatestSubmissionByUserLab(ctx, userID, labID)
+	latest, err := s.repo.GetLatestSubmissionByUserProblem(ctx, userID, ref)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return precheck, nil
@@ -401,16 +396,31 @@ func (s *Service) nowUTC() time.Time {
 	return now().UTC()
 }
 
-func (s *Service) checkDailyQuota(ctx context.Context, tx Tx, manifestData *manifest.Manifest, userID int64, labID string, windowStart, windowEnd time.Time) (int64, bool, error) {
-	if manifestData == nil || manifestData.Quota.Daily <= 0 {
-		return 0, false, nil
+// loadProblem reads the lab and returns it with the named problem.
+func (s *Service) loadProblem(ctx context.Context, ref ProblemRef) (*manifest.LabManifest, *manifest.Problem, error) {
+	_, lab, err := dbpkg.LoadLab(ctx, s.repo, ref.LabID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil, ErrLabNotFound
+		}
+		return nil, nil, err
 	}
+	problem := lab.Problem(ref.ProblemID)
+	if problem == nil {
+		return nil, nil, ErrProblemNotFound
+	}
+	return lab, problem, nil
+}
 
-	used, err := tx.CountSubmissionQuotaUsage(ctx, userID, labID, windowStart, windowEnd)
+// checkDailyQuota returns today's charged submissions for the problem and
+// whether the daily quota is used up. Manifest validation guarantees a
+// positive daily quota.
+func (s *Service) checkDailyQuota(ctx context.Context, tx Tx, problem *manifest.Problem, userID int64, ref ProblemRef, windowStart, windowEnd time.Time) (int64, bool, error) {
+	used, err := tx.CountSubmissionQuotaUsage(ctx, userID, ref, windowStart, windowEnd)
 	if err != nil {
 		return 0, false, err
 	}
-	return used, used >= int64(manifestData.Quota.Daily), nil
+	return used, used >= int64(problem.Quota.Daily), nil
 }
 
 func (s *Service) quotaLocationOrDefault() *time.Location {
@@ -433,9 +443,9 @@ func quotaLocationName(location *time.Location) string {
 	return location.String()
 }
 
-func submissionQuotaLockKey(userID int64, labID string, dayStart time.Time) int64 {
+func submissionQuotaLockKey(userID int64, ref ProblemRef, dayStart time.Time) int64 {
 	hash := fnv.New64a()
-	_, _ = fmt.Fprintf(hash, "%d|%s|%s", userID, labID, dayStart.Format(time.RFC3339))
+	_, _ = fmt.Fprintf(hash, "%d|%s|%s|%s", userID, ref.LabID, ref.ProblemID, dayStart.Format(time.RFC3339))
 	return int64(hash.Sum64())
 }
 
@@ -532,24 +542,6 @@ func parseMaxSize(raw string) (int64, error) {
 	return 0, fmt.Errorf("unsupported max size unit in %q", raw)
 }
 
-func parseManifest(raw []byte) (*manifest.Manifest, error) {
-	var parsed manifest.Manifest
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return nil, err
-	}
-	return &parsed, nil
-}
-
-func labOpen(schedule manifest.ScheduleSection, now time.Time) bool {
-	if !schedule.Open.IsZero() && now.Before(schedule.Open.UTC()) {
-		return false
-	}
-	if !schedule.Close.IsZero() && now.After(schedule.Close.UTC()) {
-		return false
-	}
-	return true
-}
-
 func parseAuthorizedKey(raw string) (ed25519.PublicKey, error) {
 	publicKey, _, _, _, err := ssh.ParseAuthorizedKey([]byte(strings.TrimSpace(raw)))
 	if err != nil {
@@ -566,11 +558,11 @@ func parseAuthorizedKey(raw string) (ed25519.PublicKey, error) {
 	return edKey, nil
 }
 
-func buildArtifactKey(labID string, userID int64, fileNames []string, contentHash string) string {
+func buildArtifactKey(ref ProblemRef, userID int64, fileNames []string, contentHash string) string {
 	names := append([]string(nil), fileNames...)
 	slices.Sort(names)
 	fingerprint := sha256.Sum256([]byte(strings.Join(names, "\n")))
-	return fmt.Sprintf("%s/%d/%s-%s.tar.gz", labID, userID, hex.EncodeToString(fingerprint[:8]), contentHash[:16])
+	return fmt.Sprintf("%s/%s/%d/%s-%s.tar.gz", ref.LabID, ref.ProblemID, userID, hex.EncodeToString(fingerprint[:8]), contentHash[:16])
 }
 
 type repo struct {
@@ -587,6 +579,10 @@ func NewRepository(pool *pgxpool.Pool) Repository {
 
 func (r *repo) GetLab(ctx context.Context, labID string) (sqlc.Labs, error) {
 	return r.store.GetLab(ctx, labID)
+}
+
+func (r *repo) ListProblemsByLab(ctx context.Context, labID string) ([]sqlc.Problems, error) {
+	return r.store.ListProblemsByLab(ctx, labID)
 }
 
 func (r *repo) GetUserKeyByFingerprint(ctx context.Context, fingerprint string) (sqlc.UserKeys, error) {
@@ -632,19 +628,21 @@ func (r *repo) ReserveNonce(ctx context.Context, nonce string) (bool, error) {
 	return tag.RowsAffected() == 1, nil
 }
 
-func (r *repo) CountSubmissionQuotaUsage(ctx context.Context, userID int64, labID string, start, end time.Time) (int64, error) {
+func (r *repo) CountSubmissionQuotaUsage(ctx context.Context, userID int64, ref ProblemRef, start, end time.Time) (int64, error) {
 	return r.store.CountSubmissionQuotaUsage(ctx, sqlc.CountSubmissionQuotaUsageParams{
 		UserID:      userID,
-		LabID:       labID,
+		LabID:       ref.LabID,
+		ProblemID:   ref.ProblemID,
 		CreatedAt:   pgtype.Timestamptz{Time: start, Valid: true},
 		CreatedAt_2: pgtype.Timestamptz{Time: end, Valid: true},
 	})
 }
 
-func (r *repo) GetBonusQuotaRemaining(ctx context.Context, userID int64, labID string) (int, error) {
+func (r *repo) GetBonusQuotaRemaining(ctx context.Context, userID int64, ref ProblemRef) (int, error) {
 	remaining, err := r.store.GetBonusQuota(ctx, sqlc.GetBonusQuotaParams{
-		UserID: userID,
-		LabID:  labID,
+		UserID:    userID,
+		LabID:     ref.LabID,
+		ProblemID: ref.ProblemID,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -655,10 +653,11 @@ func (r *repo) GetBonusQuotaRemaining(ctx context.Context, userID int64, labID s
 	return int(remaining), nil
 }
 
-func (r *repo) GetLatestSubmissionByUserLab(ctx context.Context, userID int64, labID string) (sqlc.Submissions, error) {
-	return r.store.GetLatestSubmissionByUserLab(ctx, sqlc.GetLatestSubmissionByUserLabParams{
-		UserID: userID,
-		LabID:  labID,
+func (r *repo) GetLatestSubmissionByUserProblem(ctx context.Context, userID int64, ref ProblemRef) (sqlc.Submissions, error) {
+	return r.store.GetLatestSubmissionByUserProblem(ctx, sqlc.GetLatestSubmissionByUserProblemParams{
+		UserID:    userID,
+		LabID:     ref.LabID,
+		ProblemID: ref.ProblemID,
 	})
 }
 
@@ -675,15 +674,16 @@ type storeTx struct {
 	store *dbpkg.Store
 }
 
-func (tx *storeTx) LockSubmissionQuota(ctx context.Context, userID int64, labID string, dayStart time.Time) error {
-	_, err := tx.tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, submissionQuotaLockKey(userID, labID, dayStart))
+func (tx *storeTx) LockSubmissionQuota(ctx context.Context, userID int64, ref ProblemRef, dayStart time.Time) error {
+	_, err := tx.tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, submissionQuotaLockKey(userID, ref, dayStart))
 	return err
 }
 
-func (tx *storeTx) CountSubmissionQuotaUsage(ctx context.Context, userID int64, labID string, start, end time.Time) (int64, error) {
+func (tx *storeTx) CountSubmissionQuotaUsage(ctx context.Context, userID int64, ref ProblemRef, start, end time.Time) (int64, error) {
 	return tx.store.CountSubmissionQuotaUsage(ctx, sqlc.CountSubmissionQuotaUsageParams{
 		UserID:      userID,
-		LabID:       labID,
+		LabID:       ref.LabID,
+		ProblemID:   ref.ProblemID,
 		CreatedAt:   pgtype.Timestamptz{Time: start, Valid: true},
 		CreatedAt_2: pgtype.Timestamptz{Time: end, Valid: true},
 	})
@@ -705,6 +705,7 @@ func (tx *storeTx) CreateBonusSubmission(ctx context.Context, arg sqlc.CreateSub
 	return tx.store.CreateBonusSubmission(ctx, sqlc.CreateBonusSubmissionParams{
 		UserID:      arg.UserID,
 		LabID:       arg.LabID,
+		ProblemID:   arg.ProblemID,
 		KeyID:       arg.KeyID,
 		ArtifactKey: arg.ArtifactKey,
 		ContentHash: arg.ContentHash,
@@ -719,10 +720,11 @@ func (tx *storeTx) CreateBonusSubmission(ctx context.Context, arg sqlc.CreateSub
 	})
 }
 
-func (tx *storeTx) ConsumeBonusQuota(ctx context.Context, userID int64, labID string) (int, bool, error) {
+func (tx *storeTx) ConsumeBonusQuota(ctx context.Context, userID int64, ref ProblemRef) (int, bool, error) {
 	remaining, err := tx.store.ConsumeBonusQuota(ctx, sqlc.ConsumeBonusQuotaParams{
-		UserID: userID,
-		LabID:  labID,
+		UserID:    userID,
+		LabID:     ref.LabID,
+		ProblemID: ref.ProblemID,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

@@ -47,14 +47,11 @@ func ResetHintForLocation(location *time.Location) string {
 	return "00:00 " + QuotaLocationName(location)
 }
 
-func BuildQuotaSummary(m *manifest.Manifest, used int, location *time.Location) *QuotaSummary {
+func BuildQuotaSummary(m *manifest.Problem, used int, location *time.Location) *QuotaSummary {
 	return BuildQuotaSummaryWithBonus(m, used, 0, location)
 }
 
-func BuildQuotaSummaryWithBonus(m *manifest.Manifest, used, bonusRemaining int, location *time.Location) *QuotaSummary {
-	if m == nil || m.Quota.Daily <= 0 {
-		return nil
-	}
+func BuildQuotaSummaryWithBonus(m *manifest.Problem, used, bonusRemaining int, location *time.Location) *QuotaSummary {
 	left := m.Quota.Daily - used
 	if left < 0 {
 		left = 0

@@ -2,7 +2,6 @@ package admin
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"labkit.local/apps/api/internal/service/submissions"
+	dbpkg "labkit.local/packages/go/db"
 	"labkit.local/packages/go/db/sqlc"
 	"labkit.local/packages/go/manifest"
 
@@ -21,28 +21,28 @@ import (
 
 var (
 	ErrLabNotFound     = errors.New("lab not found")
-	ErrInvalidManifest = errors.New("invalid manifest")
+	ErrProblemNotFound = errors.New("problem not found")
 )
 
 const recentQueueLimit int32 = 20
 
 type Repository interface {
-	GetLab(context.Context, string) (sqlc.Labs, error)
+	dbpkg.LabReader
 	GetSubmission(context.Context, uuid.UUID) (sqlc.Submissions, error)
 	GetUserByID(context.Context, int64) (sqlc.Users, error)
-	ListLeaderboardByLab(context.Context, string) ([]sqlc.Leaderboard, error)
-	ListLabProfilesByLab(context.Context, string) ([]sqlc.LabProfiles, error)
-	ListScoresByLab(context.Context, string) ([]sqlc.Scores, error)
-	ListRecentEvaluationJobsByLab(context.Context, sqlc.ListRecentEvaluationJobsByLabParams) ([]sqlc.ListRecentEvaluationJobsByLabRow, error)
-	AdminResetLabQuotaToday(context.Context, string, time.Time) (int64, error)
-	CountLabParticipants(context.Context, string) (int64, error)
-	AdjustBonusQuotaForLab(context.Context, string, int) (int64, error)
-	ResetBonusQuotaForLab(context.Context, string) (int64, error)
+	ListLeaderboardByProblem(context.Context, submissions.ProblemRef) ([]sqlc.Leaderboard, error)
+	ListProblemProfilesByProblem(context.Context, submissions.ProblemRef) ([]sqlc.ProblemProfiles, error)
+	ListScoresByProblem(context.Context, submissions.ProblemRef) ([]sqlc.Scores, error)
+	ListRecentEvaluationJobsByProblem(context.Context, submissions.ProblemRef, int32) ([]sqlc.ListRecentEvaluationJobsByProblemRow, error)
+	AdminResetProblemQuotaToday(context.Context, submissions.ProblemRef, time.Time) (int64, error)
+	CountProblemParticipants(context.Context, submissions.ProblemRef) (int64, error)
+	AdjustBonusQuotaForProblem(context.Context, submissions.ProblemRef, int) (int64, error)
+	ResetBonusQuotaForProblem(context.Context, submissions.ProblemRef) (int64, error)
 	BeginTx(context.Context) (Tx, error)
 }
 
 type Tx interface {
-	ListLeaderboardByLab(context.Context, string) ([]sqlc.Leaderboard, error)
+	ListLeaderboardByProblem(context.Context, submissions.ProblemRef) ([]sqlc.Leaderboard, error)
 	CreateFreeSubmission(context.Context, sqlc.CreateFreeSubmissionParams) (sqlc.Submissions, error)
 	CreateEvaluationJob(context.Context, uuid.UUID) (sqlc.EvaluationJobs, error)
 	Commit(context.Context) error
@@ -55,14 +55,15 @@ type Service struct {
 	quotaLocation *time.Location
 }
 
-type ExportGradesResult struct {
-	LabID    string            `json:"lab_id"`
-	Filename string            `json:"filename"`
-	Columns  []string          `json:"columns"`
-	Rows     []ExportGradesRow `json:"rows"`
+type ExportRankingResult struct {
+	LabID     string             `json:"lab_id"`
+	ProblemID string             `json:"problem_id"`
+	Filename  string             `json:"filename"`
+	Columns   []string           `json:"columns"`
+	Rows      []ExportRankingRow `json:"rows"`
 }
 
-type ExportGradesRow struct {
+type ExportRankingRow struct {
 	StudentID string   `json:"student_id"`
 	Rank      int      `json:"rank"`
 	Nickname  string   `json:"nickname"`
@@ -72,18 +73,14 @@ type ExportGradesRow struct {
 
 type ReevaluateResult struct {
 	LabID       string `json:"lab_id"`
+	ProblemID   string `json:"problem_id"`
 	JobsCreated int    `json:"jobs_created"`
 }
 
-type GetLabResult struct {
-	ID       string             `json:"id"`
-	Name     string             `json:"name"`
-	Manifest *manifest.Manifest `json:"manifest"`
-}
-
 type QueueStatus struct {
-	LabID string     `json:"lab_id"`
-	Jobs  []QueueJob `json:"jobs"`
+	LabID     string     `json:"lab_id"`
+	ProblemID string     `json:"problem_id"`
+	Jobs      []QueueJob `json:"jobs"`
 }
 
 type QueueJob struct {
@@ -106,7 +103,7 @@ type gradeRow struct {
 	submissionID uuid.UUID
 	sortValue    float64
 	updatedAt    time.Time
-	row          ExportGradesRow
+	row          ExportRankingRow
 }
 
 func NewService(repo Repository) *Service {
@@ -128,101 +125,102 @@ func (s *Service) quotaLocationOrDefault() *time.Location {
 	return submissions.DefaultQuotaLocation()
 }
 
-type ResetLabQuotaResult struct {
+type ResetQuotaResult struct {
 	RowsAffected int64 `json:"rows_affected"`
 }
 
-func (s *Service) ResetLabQuota(ctx context.Context, labID string) (ResetLabQuotaResult, error) {
-	windowStart, _ := submissions.QuotaWindowForTime(s.nowUTC(), s.quotaLocationOrDefault())
-	n, err := s.repo.AdminResetLabQuotaToday(ctx, labID, windowStart)
-	if err != nil {
-		return ResetLabQuotaResult{}, err
+// ResetQuota clears today's charged submissions on one problem.
+func (s *Service) ResetQuota(ctx context.Context, ref submissions.ProblemRef) (ResetQuotaResult, error) {
+	if _, err := s.loadProblem(ctx, ref); err != nil {
+		return ResetQuotaResult{}, err
 	}
-	return ResetLabQuotaResult{RowsAffected: n}, nil
+	windowStart, _ := submissions.QuotaWindowForTime(s.nowUTC(), s.quotaLocationOrDefault())
+	n, err := s.repo.AdminResetProblemQuotaToday(ctx, ref, windowStart)
+	if err != nil {
+		return ResetQuotaResult{}, err
+	}
+	return ResetQuotaResult{RowsAffected: n}, nil
 }
 
 type AdjustBonusQuotaResult struct {
-	LabID           string `json:"lab_id"`
-	Delta           int    `json:"delta"`
-	UsersAffected   int64  `json:"users_affected"`
-	LabParticipants int64  `json:"lab_participants"`
-	Reset           bool   `json:"reset,omitempty"`
-	DryRun          bool   `json:"dry_run,omitempty"`
+	LabID               string `json:"lab_id"`
+	ProblemID           string `json:"problem_id"`
+	Delta               int    `json:"delta"`
+	UsersAffected       int64  `json:"users_affected"`
+	ProblemParticipants int64  `json:"problem_participants"`
+	Reset               bool   `json:"reset,omitempty"`
+	DryRun              bool   `json:"dry_run,omitempty"`
 }
 
-func (s *Service) AdjustBonusQuota(ctx context.Context, labID string, delta int, dryRun bool) (AdjustBonusQuotaResult, error) {
-	if _, err := s.loadLabRow(ctx, labID); err != nil {
+func (s *Service) AdjustBonusQuota(ctx context.Context, ref submissions.ProblemRef, delta int, dryRun bool) (AdjustBonusQuotaResult, error) {
+	if _, err := s.loadProblem(ctx, ref); err != nil {
 		return AdjustBonusQuotaResult{}, err
 	}
 	if delta == 0 {
 		return AdjustBonusQuotaResult{}, fmt.Errorf("delta must be non-zero")
 	}
-	participants, err := s.repo.CountLabParticipants(ctx, labID)
+	participants, err := s.repo.CountProblemParticipants(ctx, ref)
 	if err != nil {
 		return AdjustBonusQuotaResult{}, err
+	}
+	result := AdjustBonusQuotaResult{
+		LabID:               ref.LabID,
+		ProblemID:           ref.ProblemID,
+		Delta:               delta,
+		UsersAffected:       participants,
+		ProblemParticipants: participants,
+		DryRun:              dryRun,
 	}
 	if dryRun {
-		return AdjustBonusQuotaResult{
-			LabID:           labID,
-			Delta:           delta,
-			UsersAffected:   participants,
-			LabParticipants: participants,
-			DryRun:          true,
-		}, nil
+		return result, nil
 	}
-	affected, err := s.repo.AdjustBonusQuotaForLab(ctx, labID, delta)
+	result.UsersAffected, err = s.repo.AdjustBonusQuotaForProblem(ctx, ref, delta)
 	if err != nil {
 		return AdjustBonusQuotaResult{}, err
 	}
-	return AdjustBonusQuotaResult{
-		LabID:           labID,
-		Delta:           delta,
-		UsersAffected:   affected,
-		LabParticipants: participants,
-	}, nil
+	return result, nil
 }
 
-func (s *Service) ResetBonusQuota(ctx context.Context, labID string, dryRun bool) (AdjustBonusQuotaResult, error) {
-	if _, err := s.loadLabRow(ctx, labID); err != nil {
+func (s *Service) ResetBonusQuota(ctx context.Context, ref submissions.ProblemRef, dryRun bool) (AdjustBonusQuotaResult, error) {
+	if _, err := s.loadProblem(ctx, ref); err != nil {
 		return AdjustBonusQuotaResult{}, err
 	}
-	participants, err := s.repo.CountLabParticipants(ctx, labID)
+	participants, err := s.repo.CountProblemParticipants(ctx, ref)
 	if err != nil {
 		return AdjustBonusQuotaResult{}, err
+	}
+	result := AdjustBonusQuotaResult{
+		LabID:               ref.LabID,
+		ProblemID:           ref.ProblemID,
+		UsersAffected:       participants,
+		ProblemParticipants: participants,
+		Reset:               true,
+		DryRun:              dryRun,
 	}
 	if dryRun {
-		return AdjustBonusQuotaResult{
-			LabID:           labID,
-			UsersAffected:   participants,
-			LabParticipants: participants,
-			Reset:           true,
-			DryRun:          true,
-		}, nil
+		return result, nil
 	}
-	affected, err := s.repo.ResetBonusQuotaForLab(ctx, labID)
+	result.UsersAffected, err = s.repo.ResetBonusQuotaForProblem(ctx, ref)
 	if err != nil {
 		return AdjustBonusQuotaResult{}, err
 	}
-	return AdjustBonusQuotaResult{
-		LabID:           labID,
-		UsersAffected:   affected,
-		LabParticipants: participants,
-		Reset:           true,
-	}, nil
+	return result, nil
 }
 
-func (s *Service) ExportGrades(ctx context.Context, labID string) (ExportGradesResult, error) {
-	labRow, parsed, err := s.loadLab(ctx, labID)
+// ExportRanking returns one problem's ranking with every metric, for
+// grading outside LabKit.
+func (s *Service) ExportRanking(ctx context.Context, ref submissions.ProblemRef) (ExportRankingResult, error) {
+	parsed, err := s.loadProblem(ctx, ref)
 	if err != nil {
-		return ExportGradesResult{}, err
+		return ExportRankingResult{}, err
 	}
-	rows, profiles, scoresBySubmission, usersByID, err := s.loadGradeInputs(ctx, labRow.ID)
+	rows, profiles, scoresBySubmission, usersByID, err := s.loadRankingInputs(ctx, ref)
 	if err != nil {
-		return ExportGradesResult{}, err
+		return ExportRankingResult{}, err
 	}
 	rankMetric, err := resolveMetric(parsed, parsed.Board.RankBy)
 	if err != nil {
-		return ExportGradesResult{}, err
+		return ExportRankingResult{}, err
 	}
 
 	exportRows := make([]gradeRow, 0, len(rows))
@@ -235,21 +233,25 @@ func (s *Service) ExportGrades(ctx context.Context, labID string) (ExportGradesR
 		rowMetric := rankMetric
 		if parsed.Board.Pick {
 			if profile, ok := profiles[row.UserID]; ok && profile.Track.Valid && strings.TrimSpace(profile.Track.String) != "" {
-				if metric, err := resolveMetric(parsed, profile.Track.String); err == nil {
-					rowMetric = metric
+				// Tracks are validated when chosen and metrics cannot be
+				// removed from a problem, so an unknown track is corrupt data.
+				metric, err := resolveMetric(parsed, strings.TrimSpace(profile.Track.String))
+				if err != nil {
+					return ExportRankingResult{}, fmt.Errorf("user %d track: %w", row.UserID, err)
 				}
+				rowMetric = metric
 			}
 		}
-		exportRow := ExportGradesRow{
+		exportRow := ExportRankingRow{
 			StudentID: usersByID[row.UserID].StudentID,
 			Nickname:  "匿名",
 			Track:     "",
 			Scores:    make([]string, 0, len(parsed.Metrics)),
 		}
+		if nickname := strings.TrimSpace(usersByID[row.UserID].Nickname); nickname != "" {
+			exportRow.Nickname = nickname
+		}
 		if profile, ok := profiles[row.UserID]; ok {
-			if strings.TrimSpace(profile.Nickname) != "" {
-				exportRow.Nickname = strings.TrimSpace(profile.Nickname)
-			}
 			if profile.Track.Valid && strings.TrimSpace(profile.Track.String) != "" {
 				exportRow.Track = strings.TrimSpace(profile.Track.String)
 			}
@@ -268,11 +270,12 @@ func (s *Service) ExportGrades(ctx context.Context, labID string) (ExportGradesR
 
 	sortGradeRows(exportRows)
 
-	result := ExportGradesResult{
-		LabID:    labRow.ID,
-		Filename: fmt.Sprintf("%s-grades.csv", labRow.ID),
-		Columns:  gradeColumns(parsed.Metrics),
-		Rows:     make([]ExportGradesRow, 0, len(exportRows)),
+	result := ExportRankingResult{
+		LabID:     ref.LabID,
+		ProblemID: ref.ProblemID,
+		Filename:  fmt.Sprintf("%s-%s-ranking.csv", ref.LabID, ref.ProblemID),
+		Columns:   gradeColumns(parsed.Metrics),
+		Rows:      make([]ExportRankingRow, 0, len(exportRows)),
 	}
 	for i := range exportRows {
 		exportRows[i].row.Rank = i + 1
@@ -281,9 +284,8 @@ func (s *Service) ExportGrades(ctx context.Context, labID string) (ExportGradesR
 	return result, nil
 }
 
-func (s *Service) Reevaluate(ctx context.Context, labID string) (ReevaluateResult, error) {
-	labRow, err := s.loadLabRow(ctx, labID)
-	if err != nil {
+func (s *Service) Reevaluate(ctx context.Context, ref submissions.ProblemRef) (ReevaluateResult, error) {
+	if _, err := s.loadProblem(ctx, ref); err != nil {
 		return ReevaluateResult{}, err
 	}
 	tx, err := s.repo.BeginTx(ctx)
@@ -299,7 +301,7 @@ func (s *Service) Reevaluate(ctx context.Context, labID string) (ReevaluateResul
 		_ = tx.Rollback(ctx)
 	}()
 
-	rows, err := tx.ListLeaderboardByLab(ctx, labRow.ID)
+	rows, err := tx.ListLeaderboardByProblem(ctx, ref)
 	if err != nil {
 		return ReevaluateResult{}, err
 	}
@@ -313,6 +315,7 @@ func (s *Service) Reevaluate(ctx context.Context, labID string) (ReevaluateResul
 		createdSubmission, err := tx.CreateFreeSubmission(ctx, sqlc.CreateFreeSubmissionParams{
 			UserID:      submission.UserID,
 			LabID:       submission.LabID,
+			ProblemID:   submission.ProblemID,
 			KeyID:       submission.KeyID,
 			Source:      submission.Source,
 			ArtifactKey: submission.ArtifactKey,
@@ -338,25 +341,22 @@ func (s *Service) Reevaluate(ctx context.Context, labID string) (ReevaluateResul
 	}
 	committed = true
 
-	return ReevaluateResult{LabID: labRow.ID, JobsCreated: created}, nil
+	return ReevaluateResult{LabID: ref.LabID, ProblemID: ref.ProblemID, JobsCreated: created}, nil
 }
 
-func (s *Service) QueueStatus(ctx context.Context, labID string) (QueueStatus, error) {
-	labRow, err := s.loadLabRow(ctx, labID)
-	if err != nil {
+func (s *Service) QueueStatus(ctx context.Context, ref submissions.ProblemRef) (QueueStatus, error) {
+	if _, err := s.loadProblem(ctx, ref); err != nil {
 		return QueueStatus{}, err
 	}
-	rows, err := s.repo.ListRecentEvaluationJobsByLab(ctx, sqlc.ListRecentEvaluationJobsByLabParams{
-		LabID: labRow.ID,
-		Limit: recentQueueLimit,
-	})
+	rows, err := s.repo.ListRecentEvaluationJobsByProblem(ctx, ref, recentQueueLimit)
 	if err != nil {
 		return QueueStatus{}, err
 	}
 
 	result := QueueStatus{
-		LabID: labRow.ID,
-		Jobs:  make([]QueueJob, 0, len(rows)),
+		LabID:     ref.LabID,
+		ProblemID: ref.ProblemID,
+		Jobs:      make([]QueueJob, 0, len(rows)),
 	}
 	for _, row := range rows {
 		result.Jobs = append(result.Jobs, QueueJob{
@@ -377,63 +377,37 @@ func (s *Service) QueueStatus(ctx context.Context, labID string) (QueueStatus, e
 	return result, nil
 }
 
-func (s *Service) GetLab(ctx context.Context, labID string) (GetLabResult, error) {
-	labRow, err := s.loadLabRow(ctx, labID)
-	if err != nil {
-		return GetLabResult{}, err
-	}
-	parsed, err := parseStoredManifest(labRow.Manifest)
-	if err != nil {
-		return GetLabResult{}, err
-	}
-	return GetLabResult{
-		ID:       labRow.ID,
-		Name:     labRow.Name,
-		Manifest: parsed,
-	}, nil
-}
-
-func (s *Service) loadLab(ctx context.Context, labID string) (sqlc.Labs, *manifest.Manifest, error) {
-	labRow, err := s.loadLabRow(ctx, labID)
-	if err != nil {
-		return sqlc.Labs{}, nil, err
-	}
-	parsed, err := parseStoredManifest(labRow.Manifest)
-	if err != nil {
-		return sqlc.Labs{}, nil, err
-	}
-	return labRow, parsed, nil
-}
-
-func (s *Service) loadLabRow(ctx context.Context, labID string) (sqlc.Labs, error) {
-	if s == nil || s.repo == nil {
-		return sqlc.Labs{}, fmt.Errorf("admin service unavailable")
-	}
-	labRow, err := s.repo.GetLab(ctx, strings.TrimSpace(labID))
+// loadProblem returns the named problem of a lab.
+func (s *Service) loadProblem(ctx context.Context, ref submissions.ProblemRef) (*manifest.Problem, error) {
+	_, lab, err := dbpkg.LoadLab(ctx, s.repo, ref.LabID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return sqlc.Labs{}, ErrLabNotFound
+			return nil, ErrLabNotFound
 		}
-		return sqlc.Labs{}, err
+		return nil, err
 	}
-	return labRow, nil
+	problem := lab.Problem(ref.ProblemID)
+	if problem == nil {
+		return nil, ErrProblemNotFound
+	}
+	return problem, nil
 }
 
-func (s *Service) loadGradeInputs(ctx context.Context, labID string) ([]sqlc.Leaderboard, map[int64]sqlc.LabProfiles, map[uuid.UUID][]sqlc.Scores, map[int64]sqlc.Users, error) {
-	leaderboardRows, err := s.repo.ListLeaderboardByLab(ctx, labID)
+func (s *Service) loadRankingInputs(ctx context.Context, ref submissions.ProblemRef) ([]sqlc.Leaderboard, map[int64]sqlc.ProblemProfiles, map[uuid.UUID][]sqlc.Scores, map[int64]sqlc.Users, error) {
+	leaderboardRows, err := s.repo.ListLeaderboardByProblem(ctx, ref)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	profileRows, err := s.repo.ListLabProfilesByLab(ctx, labID)
+	profileRows, err := s.repo.ListProblemProfilesByProblem(ctx, ref)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	scoreRows, err := s.repo.ListScoresByLab(ctx, labID)
+	scoreRows, err := s.repo.ListScoresByProblem(ctx, ref)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
 
-	profiles := make(map[int64]sqlc.LabProfiles, len(profileRows))
+	profiles := make(map[int64]sqlc.ProblemProfiles, len(profileRows))
 	for _, profile := range profileRows {
 		profiles[profile.UserID] = profile
 	}
@@ -453,28 +427,15 @@ func (s *Service) loadGradeInputs(ctx context.Context, labID string) ([]sqlc.Lea
 	return leaderboardRows, profiles, scoresBySubmission, usersByID, nil
 }
 
-func parseStoredManifest(raw json.RawMessage) (*manifest.Manifest, error) {
-	var parsed manifest.Manifest
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidManifest, err)
-	}
-	return &parsed, nil
-}
-
-func resolveMetric(m *manifest.Manifest, by string) (manifest.MetricSection, error) {
-	wanted := strings.TrimSpace(by)
-	if wanted == "" {
-		wanted = m.Board.RankBy
-	}
-	if wanted == "" && len(m.Metrics) > 0 {
-		return m.Metrics[0], nil
-	}
+// resolveMetric finds a metric by id. Manifest validation guarantees that
+// rank_by names a metric; a track naming an unknown metric is an error.
+func resolveMetric(m *manifest.Problem, id string) (manifest.MetricSection, error) {
 	for _, metric := range m.Metrics {
-		if metric.ID == wanted {
+		if metric.ID == id {
 			return metric, nil
 		}
 	}
-	return manifest.MetricSection{}, ErrInvalidManifest
+	return manifest.MetricSection{}, fmt.Errorf("problem %q has no metric %q", m.ID, id)
 }
 
 func sortGradeRows(rows []gradeRow) {

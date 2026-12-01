@@ -112,7 +112,7 @@ close = 2026-12-28T23:59:00+08:00
 labs        新表：id, name, manifest(lab 层), created_at, manifest_updated_at
 problems    由旧 labs 改名：
               lab_id → labs.id, id(题目 slug), PK (lab_id, id)
-              name, manifest(本题), created_at, manifest_updated_at
+              name, manifest(本题), position(题目在文件里的顺序，即 P1/P2…), created_at, manifest_updated_at
 ```
 
 业务表统一用复合键 `(lab_id, problem_id)` 指向题目：

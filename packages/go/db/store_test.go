@@ -23,6 +23,16 @@ func TestGeneratedQueriesExposeKeyHelpers(t *testing.T) {
 		"CreateLab",
 		"GetLab",
 		"ListLabs",
+		"UpdateLab",
+		"CreateProblem",
+		"GetProblem",
+		"ListProblemsByLab",
+		"ListProblems",
+		"UpdateProblem",
+		"ProblemHasSubmissions",
+		"DeleteProblemProfiles",
+		"DeleteProblemBonusQuota",
+		"DeleteProblem",
 		"CreateUser",
 		"GetUserByStudentID",
 		"UpdateUserNickname",
@@ -36,21 +46,29 @@ func TestGeneratedQueriesExposeKeyHelpers(t *testing.T) {
 		"ListUserKeys",
 		"CreateSubmission",
 		"GetSubmission",
-		"ListSubmissionsByUserLab",
+		"ListSubmissionsByUserProblem",
 		"ListRecentSubmissionsByUser",
-		"GetLatestSubmissionByUserLab",
+		"GetLatestSubmissionByUserProblem",
 		"CountSubmissionQuotaUsage",
 		"UpdateSubmissionQuotaState",
-		"ListLabProfilesByLab",
-		"ListScoresByLab",
+		"AdminResetProblemQuotaToday",
+		"UpsertProblemProfileTrack",
+		"ListProblemProfilesByProblem",
+		"ListScoresByProblem",
 		"CreateScore",
 		"UpsertLeaderboardEntry",
-		"ListLeaderboardByLab",
-		"ListLeaderboardByLabAndMetricAsc",
-		"ListLeaderboardByLabAndMetricDesc",
+		"ListLeaderboardByProblem",
+		"ListLeaderboardByProblemAndMetricAsc",
+		"ListLeaderboardByProblemAndMetricDesc",
+		"GetBonusQuota",
+		"ConsumeBonusQuota",
+		"AdjustBonusQuotaForProblem",
+		"ResetBonusQuotaForProblem",
+		"RefundBonusSubmission",
+		"CountProblemParticipants",
 		"CreateEvaluationJob",
 		"GetNextQueuedEvaluationJob",
-		"ListRecentEvaluationJobsByLab",
+		"ListRecentEvaluationJobsByProblem",
 	}
 
 	for _, name := range want {
@@ -128,6 +146,7 @@ func TestUpdateSubmissionQuotaStateRejectsInvalidValue(t *testing.T) {
 	row, err := store.CreateSubmission(ctx, sqlc.CreateSubmissionParams{
 		UserID:      1,
 		LabID:       "lab-1",
+		ProblemID:   "p-1",
 		KeyID:       pgtype.Int8{Int64: 1, Valid: true},
 		ArtifactKey: "lab-1/1/artifact.tar.gz",
 		ContentHash: "hash-1",
@@ -226,9 +245,9 @@ func TestUpdateUserNicknamePersistsValueAndRecentSubmissionsOrder(t *testing.T) 
 	} {
 		if _, err := pool.Exec(ctx, `
 			INSERT INTO submissions (
-				id, user_id, lab_id, key_id, artifact_key, content_hash, status, created_at, quota_state
+				id, user_id, lab_id, problem_id, key_id, artifact_key, content_hash, status, created_at, quota_state
 			)
-			VALUES ($1, 1, 'lab-1', 1, $2, $3, $4, $5, 'free')
+			VALUES ($1, 1, 'lab-1', 'p-1', 1, $2, $3, $4, $5, 'free')
 		`, submission.ID, "lab-1/1/"+submission.Hash+".tar.gz", submission.Hash, submission.Status, submission.CreatedAt); err != nil {
 			t.Fatalf("insert submission error = %v", err)
 		}
@@ -390,6 +409,7 @@ func TestCreateSubmissionRecordsWebSubmissionWithoutKey(t *testing.T) {
 	row, err := store.CreateSubmission(ctx, sqlc.CreateSubmissionParams{
 		UserID:      1,
 		LabID:       "lab-1",
+		ProblemID:   "p-1",
 		ArtifactKey: "lab-1/1/web.tar.gz",
 		ContentHash: "hash-web",
 		Status:      "queued",
@@ -407,8 +427,8 @@ func TestCreateSubmissionRecordsWebSubmissionWithoutKey(t *testing.T) {
 	}
 
 	for name, params := range map[string]sqlc.CreateSubmissionParams{
-		"cli without key": {UserID: 1, LabID: "lab-1", ArtifactKey: "a", ContentHash: "h1", Status: "queued", Source: "cli"},
-		"web with key":    {UserID: 1, LabID: "lab-1", KeyID: pgtype.Int8{Int64: 1, Valid: true}, ArtifactKey: "b", ContentHash: "h2", Status: "queued", Source: "web"},
+		"cli without key": {UserID: 1, LabID: "lab-1", ProblemID: "p-1", ArtifactKey: "a", ContentHash: "h1", Status: "queued", Source: "cli"},
+		"web with key":    {UserID: 1, LabID: "lab-1", ProblemID: "p-1", KeyID: pgtype.Int8{Int64: 1, Valid: true}, ArtifactKey: "b", ContentHash: "h2", Status: "queued", Source: "web"},
 	} {
 		if _, err := store.CreateSubmission(ctx, params); err == nil {
 			t.Fatalf("%s: CreateSubmission() error = nil, want check constraint violation", name)

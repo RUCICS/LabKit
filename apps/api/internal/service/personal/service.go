@@ -13,6 +13,7 @@ import (
 
 	submissionsvc "labkit.local/apps/api/internal/service/submissions"
 	"labkit.local/packages/go/auth"
+	dbpkg "labkit.local/packages/go/db"
 	"labkit.local/packages/go/db/sqlc"
 	"labkit.local/packages/go/manifest"
 
@@ -24,6 +25,7 @@ import (
 
 var (
 	ErrLabNotFound            = errors.New("lab not found")
+	ErrProblemNotFound        = errors.New("problem not found")
 	ErrSubmissionNotFound     = errors.New("submission not found")
 	ErrInvalidNickname        = errors.New("invalid nickname")
 	ErrInvalidTrack           = errors.New("invalid track")
@@ -32,18 +34,17 @@ var (
 )
 
 type Repository interface {
-	GetLab(context.Context, string) (sqlc.Labs, error)
-	ListSubmissionsByUserLab(context.Context, sqlc.ListSubmissionsByUserLabParams) ([]sqlc.Submissions, error)
+	dbpkg.LabReader
+	ListSubmissionsByUserProblem(context.Context, sqlc.ListSubmissionsByUserProblemParams) ([]sqlc.Submissions, error)
 	GetUserProfileByID(context.Context, int64) (sqlc.Users, error)
 	UpdateUserNickname(context.Context, sqlc.UpdateUserNicknameParams) (sqlc.Users, error)
 	ListRecentSubmissionsByUser(context.Context, sqlc.ListRecentSubmissionsByUserParams) ([]sqlc.Submissions, error)
 	GetSubmission(context.Context, uuid.UUID) (sqlc.Submissions, error)
 	ListScoresBySubmission(context.Context, uuid.UUID) ([]sqlc.Scores, error)
-	ListScoresByUserLab(context.Context, sqlc.ListScoresByUserLabParams) ([]sqlc.Scores, error)
+	ListScoresByUserProblem(context.Context, sqlc.ListScoresByUserProblemParams) ([]sqlc.Scores, error)
 	GetUserKeyByFingerprint(context.Context, string) (sqlc.UserKeys, error)
 	ReserveNonce(context.Context, string) (bool, error)
-	UpsertLabProfileNickname(context.Context, sqlc.UpsertLabProfileNicknameParams) (sqlc.LabProfiles, error)
-	UpsertLabProfileTrack(context.Context, sqlc.UpsertLabProfileTrackParams) (sqlc.LabProfiles, error)
+	UpsertProblemProfileTrack(context.Context, sqlc.UpsertProblemProfileTrackParams) (sqlc.ProblemProfiles, error)
 	ListUserKeys(context.Context, int64) ([]sqlc.UserKeys, error)
 	DeleteUserKey(context.Context, sqlc.DeleteUserKeyParams) error
 }
@@ -89,6 +90,7 @@ type Score struct {
 type SubmissionDetail struct {
 	HistoryItem
 	LabID       string                      `json:"lab_id"`
+	ProblemID   string                      `json:"problem_id"`
 	KeyID       *int64                      `json:"key_id"`
 	Source      string                      `json:"source"`
 	ArtifactKey string                      `json:"artifact_key"`
@@ -103,11 +105,12 @@ type HistoryResponse struct {
 	Quota       *submissionsvc.QuotaSummary `json:"quota,omitempty"`
 }
 
-type Profile struct {
-	LabID    string `json:"lab_id"`
-	Nickname string `json:"nickname"`
-	Track    string `json:"track,omitempty"`
-	Pick     bool   `json:"pick"`
+// TrackChoice is a user's chosen track on one problem.
+type TrackChoice struct {
+	LabID     string `json:"lab_id"`
+	ProblemID string `json:"problem_id"`
+	Track     string `json:"track,omitempty"`
+	Pick      bool   `json:"pick"`
 }
 
 type Key struct {
@@ -120,6 +123,7 @@ type Key struct {
 type RecentSubmission struct {
 	ID        uuid.UUID `json:"id"`
 	LabID     string    `json:"lab_id"`
+	ProblemID string    `json:"problem_id"`
 	Status    string    `json:"status"`
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -178,34 +182,23 @@ func (s *Service) Authenticate(ctx context.Context, in AuthInput) (Authenticated
 	return AuthenticatedUser{UserID: key.UserID, KeyID: key.ID}, nil
 }
 
-func (s *Service) ListSubmissionHistory(ctx context.Context, userID int64, labID string) (HistoryResponse, error) {
-	if s == nil || s.repo == nil {
-		return HistoryResponse{}, fmt.Errorf("personal service unavailable")
-	}
-	if strings.TrimSpace(labID) == "" {
-		return HistoryResponse{}, ErrLabNotFound
-	}
-	lab, err := s.repo.GetLab(ctx, labID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return HistoryResponse{}, ErrLabNotFound
-		}
-		return HistoryResponse{}, err
-	}
-	parsed, err := manifestFromRow(lab.Manifest)
+func (s *Service) ListSubmissionHistory(ctx context.Context, userID int64, ref submissionsvc.ProblemRef) (HistoryResponse, error) {
+	problem, err := s.loadProblem(ctx, ref)
 	if err != nil {
 		return HistoryResponse{}, err
 	}
-	rows, err := s.repo.ListSubmissionsByUserLab(ctx, sqlc.ListSubmissionsByUserLabParams{
-		UserID: userID,
-		LabID:  labID,
+	rows, err := s.repo.ListSubmissionsByUserProblem(ctx, sqlc.ListSubmissionsByUserProblemParams{
+		UserID:    userID,
+		LabID:     ref.LabID,
+		ProblemID: ref.ProblemID,
 	})
 	if err != nil {
 		return HistoryResponse{}, err
 	}
-	scoreRows, err := s.repo.ListScoresByUserLab(ctx, sqlc.ListScoresByUserLabParams{
-		UserID: userID,
-		LabID:  labID,
+	scoreRows, err := s.repo.ListScoresByUserProblem(ctx, sqlc.ListScoresByUserProblemParams{
+		UserID:    userID,
+		LabID:     ref.LabID,
+		ProblemID: ref.ProblemID,
 	})
 	if err != nil {
 		return HistoryResponse{}, err
@@ -223,25 +216,12 @@ func (s *Service) ListSubmissionHistory(ctx context.Context, userID int64, labID
 	windowStart, windowEnd := submissionsvc.QuotaWindowForTime(s.nowUTC(), s.quotaLocationOrDefault())
 	return HistoryResponse{
 		Submissions: items,
-		Quota:       submissionsvc.BuildQuotaSummary(parsed, submissionsvc.CountQuotaUsage(rows, windowStart, windowEnd), s.quotaLocationOrDefault()),
+		Quota:       submissionsvc.BuildQuotaSummary(problem, submissionsvc.CountQuotaUsage(rows, windowStart, windowEnd), s.quotaLocationOrDefault()),
 	}, nil
 }
 
-func (s *Service) GetSubmissionDetail(ctx context.Context, userID int64, labID string, submissionID uuid.UUID) (SubmissionDetail, error) {
-	if s == nil || s.repo == nil {
-		return SubmissionDetail{}, fmt.Errorf("personal service unavailable")
-	}
-	if strings.TrimSpace(labID) == "" {
-		return SubmissionDetail{}, ErrLabNotFound
-	}
-	lab, err := s.repo.GetLab(ctx, labID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return SubmissionDetail{}, ErrLabNotFound
-		}
-		return SubmissionDetail{}, err
-	}
-	parsed, err := manifestFromRow(lab.Manifest)
+func (s *Service) GetSubmissionDetail(ctx context.Context, userID int64, ref submissionsvc.ProblemRef, submissionID uuid.UUID) (SubmissionDetail, error) {
+	problem, err := s.loadProblem(ctx, ref)
 	if err != nil {
 		return SubmissionDetail{}, err
 	}
@@ -252,92 +232,70 @@ func (s *Service) GetSubmissionDetail(ctx context.Context, userID int64, labID s
 		}
 		return SubmissionDetail{}, err
 	}
-	if row.UserID != userID || row.LabID != labID {
+	if row.UserID != userID || row.LabID != ref.LabID || row.ProblemID != ref.ProblemID {
 		return SubmissionDetail{}, ErrSubmissionNotFound
 	}
 	scores, err := s.repo.ListScoresBySubmission(ctx, submissionID)
 	if err != nil {
 		return SubmissionDetail{}, err
 	}
-	rows, err := s.repo.ListSubmissionsByUserLab(ctx, sqlc.ListSubmissionsByUserLabParams{
-		UserID: userID,
-		LabID:  labID,
+	rows, err := s.repo.ListSubmissionsByUserProblem(ctx, sqlc.ListSubmissionsByUserProblemParams{
+		UserID:    userID,
+		LabID:     ref.LabID,
+		ProblemID: ref.ProblemID,
 	})
 	if err != nil {
 		return SubmissionDetail{}, err
 	}
 	windowStart, windowEnd := submissionsvc.QuotaWindowForTime(s.nowUTC(), s.quotaLocationOrDefault())
 	detail := submissionDetailFromRow(row, scores)
-	detail.Quota = submissionsvc.BuildQuotaSummary(parsed, submissionsvc.CountQuotaUsage(rows, windowStart, windowEnd), s.quotaLocationOrDefault())
+	detail.Quota = submissionsvc.BuildQuotaSummary(problem, submissionsvc.CountQuotaUsage(rows, windowStart, windowEnd), s.quotaLocationOrDefault())
 	return detail, nil
 }
 
-func (s *Service) UpdateNickname(ctx context.Context, userID int64, labID, nickname string) (Profile, error) {
-	if s == nil || s.repo == nil {
-		return Profile{}, fmt.Errorf("personal service unavailable")
-	}
-	if strings.TrimSpace(labID) == "" {
-		return Profile{}, ErrLabNotFound
-	}
-	lab, err := s.repo.GetLab(ctx, labID)
+func (s *Service) UpdateTrack(ctx context.Context, userID int64, ref submissionsvc.ProblemRef, track string) (TrackChoice, error) {
+	problem, err := s.loadProblem(ctx, ref)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return Profile{}, ErrLabNotFound
-		}
-		return Profile{}, err
+		return TrackChoice{}, err
 	}
-	name := strings.TrimSpace(nickname)
-	if name == "" {
-		return Profile{}, ErrInvalidNickname
-	}
-	row, err := s.repo.UpsertLabProfileNickname(ctx, sqlc.UpsertLabProfileNicknameParams{
-		UserID:   userID,
-		LabID:    labID,
-		Nickname: name,
-	})
-	if err != nil {
-		return Profile{}, err
-	}
-	return profileFromRow(row, lab)
-}
-
-func (s *Service) UpdateTrack(ctx context.Context, userID int64, labID, track string) (Profile, error) {
-	if s == nil || s.repo == nil {
-		return Profile{}, fmt.Errorf("personal service unavailable")
-	}
-	if strings.TrimSpace(labID) == "" {
-		return Profile{}, ErrLabNotFound
-	}
-	lab, err := s.repo.GetLab(ctx, labID)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return Profile{}, ErrLabNotFound
-		}
-		return Profile{}, err
-	}
-	parsed, err := manifestFromRow(lab.Manifest)
-	if err != nil {
-		return Profile{}, err
-	}
-	if !parsed.Board.Pick {
-		return Profile{}, ErrTrackSelectionDisabled
+	if !problem.Board.Pick {
+		return TrackChoice{}, ErrTrackSelectionDisabled
 	}
 	track = strings.TrimSpace(track)
-	if track == "" {
-		return Profile{}, ErrInvalidTrack
+	if track == "" || !trackExists(problem, track) {
+		return TrackChoice{}, ErrInvalidTrack
 	}
-	if !trackExists(parsed, track) {
-		return Profile{}, ErrInvalidTrack
-	}
-	row, err := s.repo.UpsertLabProfileTrack(ctx, sqlc.UpsertLabProfileTrackParams{
-		UserID: userID,
-		LabID:  labID,
-		Track:  pgtype.Text{String: track, Valid: true},
+	row, err := s.repo.UpsertProblemProfileTrack(ctx, sqlc.UpsertProblemProfileTrackParams{
+		UserID:    userID,
+		LabID:     ref.LabID,
+		ProblemID: ref.ProblemID,
+		Track:     pgtype.Text{String: track, Valid: true},
 	})
 	if err != nil {
-		return Profile{}, err
+		return TrackChoice{}, err
 	}
-	return profileFromRow(row, lab)
+	return TrackChoice{
+		LabID:     row.LabID,
+		ProblemID: row.ProblemID,
+		Track:     textValue(row.Track),
+		Pick:      problem.Board.Pick,
+	}, nil
+}
+
+// loadProblem returns the named problem of a lab.
+func (s *Service) loadProblem(ctx context.Context, ref submissionsvc.ProblemRef) (*manifest.Problem, error) {
+	_, lab, err := dbpkg.LoadLab(ctx, s.repo, ref.LabID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrLabNotFound
+		}
+		return nil, err
+	}
+	problem := lab.Problem(ref.ProblemID)
+	if problem == nil {
+		return nil, ErrProblemNotFound
+	}
+	return problem, nil
 }
 
 func (s *Service) ListKeys(ctx context.Context, userID int64) ([]Key, error) {
@@ -391,6 +349,7 @@ func (s *Service) GetProfile(ctx context.Context, userID int64) (UserProfile, er
 		activity = append(activity, RecentSubmission{
 			ID:        row.ID,
 			LabID:     row.LabID,
+			ProblemID: row.ProblemID,
 			Status:    row.Status,
 			CreatedAt: row.CreatedAt.Time,
 		})
@@ -450,6 +409,7 @@ func submissionDetailFromRow(row sqlc.Submissions, scores []sqlc.Scores) Submiss
 	detail := SubmissionDetail{
 		HistoryItem: historyItemFromSubmission(row),
 		LabID:       row.LabID,
+		ProblemID:   row.ProblemID,
 		Source:      row.Source,
 		ArtifactKey: row.ArtifactKey,
 		ContentHash: row.ContentHash,
@@ -492,19 +452,6 @@ func (s *Service) nowUTC() time.Time {
 	return now().UTC()
 }
 
-func profileFromRow(row sqlc.LabProfiles, lab sqlc.Labs) (Profile, error) {
-	parsed, err := manifestFromRow(lab.Manifest)
-	if err != nil {
-		return Profile{}, err
-	}
-	return Profile{
-		LabID:    row.LabID,
-		Nickname: row.Nickname,
-		Track:    textValue(row.Track),
-		Pick:     parsed.Board.Pick,
-	}, nil
-}
-
 func keyFromRow(row sqlc.UserKeys) Key {
 	return Key{
 		ID:         row.ID,
@@ -514,15 +461,7 @@ func keyFromRow(row sqlc.UserKeys) Key {
 	}
 }
 
-func manifestFromRow(raw []byte) (*manifest.Manifest, error) {
-	var parsed manifest.Manifest
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return nil, err
-	}
-	return &parsed, nil
-}
-
-func trackExists(m *manifest.Manifest, track string) bool {
+func trackExists(m *manifest.Problem, track string) bool {
 	for _, metric := range m.Metrics {
 		if metric.ID == track {
 			return true

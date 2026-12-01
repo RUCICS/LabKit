@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,7 +11,6 @@ import (
 	"labkit.local/packages/go/db/sqlc"
 	"labkit.local/packages/go/evaluator"
 	"labkit.local/packages/go/jobs"
-	"labkit.local/packages/go/manifest"
 )
 
 type devFakeHandler struct {
@@ -40,13 +38,8 @@ func (h *devFakeHandler) Handle(ctx context.Context, job *sqlc.EvaluationJobs) e
 	if err := h.persister.MarkRunning(ctx, submission.ID, startedAt); err != nil {
 		return err
 	}
-	labRow, err := h.queries.GetLab(ctx, submission.LabID)
+	parsed, err := loadProblem(ctx, h.queries, submission)
 	if err != nil {
-		return err
-	}
-
-	var parsed manifest.Manifest
-	if err := json.Unmarshal(labRow.Manifest, &parsed); err != nil {
 		return err
 	}
 
@@ -55,7 +48,7 @@ func (h *devFakeHandler) Handle(ctx context.Context, job *sqlc.EvaluationJobs) e
 		return err
 	}
 
-	result, evalErr := evaluation.EvaluateDevArtifact(ctx, &parsed, archive)
+	result, evalErr := evaluation.EvaluateDevArtifact(ctx, parsed, archive)
 	if evalErr != nil {
 		result = evaluator.Result{
 			Verdict: evaluator.VerdictError,
@@ -64,7 +57,7 @@ func (h *devFakeHandler) Handle(ctx context.Context, job *sqlc.EvaluationJobs) e
 	}
 
 	if err := h.persister.Persist(ctx, evaluation.PersistInput{
-		Manifest:   &parsed,
+		Manifest:   parsed,
 		Submission: submission,
 		Result:     result,
 		StartedAt:  startedAt,

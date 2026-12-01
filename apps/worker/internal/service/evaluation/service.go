@@ -42,7 +42,7 @@ type Service struct {
 }
 
 type PersistInput struct {
-	Manifest    *manifest.Manifest
+	Manifest    *manifest.Problem
 	Submission  sqlc.Submissions
 	Result      evaluator.Result
 	ImageDigest string
@@ -112,7 +112,7 @@ func (s *Service) Persist(ctx context.Context, in PersistInput) (err error) {
 		if newQuotaState == "free" {
 			// Bonus-funded submission ended in a no-charge verdict (e.g. VerdictError
 			// or a manifest-declared free verdict). Atomically flip quota_state from
-			// 'bonus' to 'free' and increment user_lab_bonus_quota.remaining. The CTE
+			// 'bonus' to 'free' and increment user_problem_bonus_quota.remaining. The CTE
 			// uses `WHERE quota_state = 'bonus'` as the idempotency gate: a retried
 			// Persist sees quota_state already 'free' and no-ops, so each bonus
 			// submission can be refunded at most once.
@@ -172,7 +172,7 @@ func submissionStatusFor(verdict evaluator.Verdict) string {
 	return submissionStatusDone
 }
 
-func quotaStateFor(m *manifest.Manifest, verdict evaluator.Verdict) string {
+func quotaStateFor(m *manifest.Problem, verdict evaluator.Verdict) string {
 	switch verdict {
 	case evaluator.VerdictError:
 		return "free"

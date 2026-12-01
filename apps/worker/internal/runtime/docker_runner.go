@@ -39,7 +39,7 @@ type RunRequest struct {
 	Image         string
 	SubmissionDir string
 	Timeout       time.Duration
-	Manifest      *manifest.Manifest
+	Manifest      *manifest.Problem
 }
 
 type RunResult struct {

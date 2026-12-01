@@ -2,10 +2,13 @@ package manifest
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 )
+
+var regexpUpperKey = regexp.MustCompile(`"[A-Z][A-Za-z]*":`)
 
 const perfLab = `
 [lab]
@@ -180,7 +183,10 @@ func TestLabManifestJSONRoundTripsWithLowercaseKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{`"lab":`, `"problems":`, `"description":`} {
+	if regexpUpperKey.Match(data) {
+		t.Fatalf("stored JSON still has PascalCase keys: %s", data)
+	}
+	for _, key := range []string{`"lab":`, `"problems":`, `"description":`, `"max_size":`, `"rank_by":`} {
 		if !strings.Contains(string(data), key) {
 			t.Fatalf("missing %s in %s", key, data)
 		}
@@ -261,5 +267,37 @@ func TestLabPhaseSummarizesProblems(t *testing.T) {
 	}
 	if m.Schedule.VisibleAt(mustTime(t, "2026-11-30T23:00:00+08:00")) {
 		t.Error("lab should be hidden before visible")
+	}
+}
+
+func TestDecodeStoredRejectsUnknownKeys(t *testing.T) {
+	if _, err := DecodeProblem([]byte(`{"id":"p1","submit":{"files":["a.c"],"MaxSize":"1MB"}}`)); err == nil {
+		t.Fatal("a key that is not a json tag must not decode silently")
+	}
+	m, err := parsePerfLab(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(m.Problems[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := DecodeProblem(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Submit.MaxSize != "256KB" || p.Board.RankBy != "speedup" {
+		t.Fatalf("round trip lost fields: %+v", p)
+	}
+	headerRaw, err := json.Marshal(m.Header())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := DecodeHeader(headerRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.Lab != m.Lab || !h.Schedule.Open.Equal(m.Schedule.Open) {
+		t.Fatalf("header round trip: %+v", h)
 	}
 }

@@ -76,9 +76,7 @@ func ParseLab(data []byte) (*LabManifest, error) {
 	var m LabManifest
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) > 0 && trimmed[0] == '{' {
-		dec := json.NewDecoder(bytes.NewReader(data))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&m); err != nil {
+		if err := decodeStrict(data, &m); err != nil {
 			return nil, fmt.Errorf("parse lab manifest: %w", err)
 		}
 	} else {
@@ -112,6 +110,32 @@ func AssembleLab(header LabHeader, problems []Problem) (*LabManifest, error) {
 		return nil, err
 	}
 	return &m, nil
+}
+
+// DecodeHeader strictly decodes a stored lab header.
+func DecodeHeader(raw []byte) (LabHeader, error) {
+	var h LabHeader
+	if err := decodeStrict(raw, &h); err != nil {
+		return LabHeader{}, fmt.Errorf("decode lab header: %w", err)
+	}
+	return h, nil
+}
+
+// DecodeProblem strictly decodes a stored problem.
+func DecodeProblem(raw []byte) (Problem, error) {
+	var p Problem
+	if err := decodeStrict(raw, &p); err != nil {
+		return Problem{}, fmt.Errorf("decode problem: %w", err)
+	}
+	return p, nil
+}
+
+// decodeStrict rejects unknown keys so that a stored document whose keys
+// drifted from the json tags fails instead of silently losing fields.
+func decodeStrict(raw []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	return dec.Decode(v)
 }
 
 // Header returns the lab-level part of the manifest.

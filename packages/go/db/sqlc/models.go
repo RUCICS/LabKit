@@ -58,13 +58,6 @@ type FinalGrades struct {
 	Items       json.RawMessage    `json:"items"`
 }
 
-type LabProfiles struct {
-	UserID   int64       `json:"user_id"`
-	LabID    string      `json:"lab_id"`
-	Nickname string      `json:"nickname"`
-	Track    pgtype.Text `json:"track"`
-}
-
 type Labs struct {
 	ID                string             `json:"id"`
 	Name              string             `json:"name"`
@@ -78,6 +71,24 @@ type Leaderboard struct {
 	LabID        string             `json:"lab_id"`
 	SubmissionID uuid.UUID          `json:"submission_id"`
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+	ProblemID    string             `json:"problem_id"`
+}
+
+type ProblemProfiles struct {
+	UserID    int64       `json:"user_id"`
+	LabID     string      `json:"lab_id"`
+	Track     pgtype.Text `json:"track"`
+	ProblemID string      `json:"problem_id"`
+}
+
+type Problems struct {
+	ID                string             `json:"id"`
+	Name              string             `json:"name"`
+	Manifest          json.RawMessage    `json:"manifest"`
+	ManifestUpdatedAt pgtype.Timestamptz `json:"manifest_updated_at"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	LabID             string             `json:"lab_id"`
+	Position          int32              `json:"position"`
 }
 
 type Scores struct {
@@ -103,6 +114,7 @@ type Submissions struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 	QuotaState  string             `json:"quota_state"`
 	Source      string             `json:"source"`
+	ProblemID   string             `json:"problem_id"`
 }
 
 type UsedNonces struct {
@@ -120,11 +132,12 @@ type UserKeys struct {
 	Fingerprint pgtype.Text        `json:"fingerprint"`
 }
 
-type UserLabBonusQuota struct {
+type UserProblemBonusQuota struct {
 	UserID    int64              `json:"user_id"`
 	LabID     string             `json:"lab_id"`
 	Remaining int32              `json:"remaining"`
 	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+	ProblemID string             `json:"problem_id"`
 }
 
 type Users struct {

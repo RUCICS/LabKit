@@ -13,7 +13,7 @@ import (
 	"labkit.local/packages/go/manifest"
 )
 
-func EvaluateDevArtifact(_ context.Context, m *manifest.Manifest, archive []byte) (evaluator.Result, error) {
+func EvaluateDevArtifact(_ context.Context, m *manifest.Problem, archive []byte) (evaluator.Result, error) {
 	if m == nil {
 		return evaluator.Result{}, fmt.Errorf("manifest is required")
 	}

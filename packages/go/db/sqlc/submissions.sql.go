@@ -12,21 +12,23 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const adminResetLabQuotaToday = `-- name: AdminResetLabQuotaToday :execrows
+const adminResetProblemQuotaToday = `-- name: AdminResetProblemQuotaToday :execrows
 UPDATE submissions
 SET quota_state = 'admin_reset'
 WHERE lab_id = $1
-  AND created_at >= $2
+  AND problem_id = $2
+  AND created_at >= $3
   AND quota_state IN ('pending', 'charged')
 `
 
-type AdminResetLabQuotaTodayParams struct {
+type AdminResetProblemQuotaTodayParams struct {
 	LabID     string             `json:"lab_id"`
+	ProblemID string             `json:"problem_id"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
-func (q *Queries) AdminResetLabQuotaToday(ctx context.Context, arg AdminResetLabQuotaTodayParams) (int64, error) {
-	result, err := q.db.Exec(ctx, adminResetLabQuotaToday, arg.LabID, arg.CreatedAt)
+func (q *Queries) AdminResetProblemQuotaToday(ctx context.Context, arg AdminResetProblemQuotaTodayParams) (int64, error) {
+	result, err := q.db.Exec(ctx, adminResetProblemQuotaToday, arg.LabID, arg.ProblemID, arg.CreatedAt)
 	if err != nil {
 		return 0, err
 	}
@@ -38,14 +40,16 @@ SELECT COUNT(*)
 FROM submissions
 WHERE user_id = $1
   AND lab_id = $2
-  AND created_at >= $3
-  AND created_at < $4
+  AND problem_id = $3
+  AND created_at >= $4
+  AND created_at < $5
   AND quota_state IN ('pending', 'charged')
 `
 
 type CountSubmissionQuotaUsageParams struct {
 	UserID      int64              `json:"user_id"`
 	LabID       string             `json:"lab_id"`
+	ProblemID   string             `json:"problem_id"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 	CreatedAt_2 pgtype.Timestamptz `json:"created_at_2"`
 }
@@ -54,6 +58,7 @@ func (q *Queries) CountSubmissionQuotaUsage(ctx context.Context, arg CountSubmis
 	row := q.db.QueryRow(ctx, countSubmissionQuotaUsage,
 		arg.UserID,
 		arg.LabID,
+		arg.ProblemID,
 		arg.CreatedAt,
 		arg.CreatedAt_2,
 	)
@@ -64,21 +69,22 @@ func (q *Queries) CountSubmissionQuotaUsage(ctx context.Context, arg CountSubmis
 
 const createBonusSubmission = `-- name: CreateBonusSubmission :one
 INSERT INTO submissions (
-    user_id, lab_id, key_id, artifact_key, content_hash, status,
+    user_id, lab_id, problem_id, key_id, artifact_key, content_hash, status,
     verdict, message, detail, image_digest, started_at, finished_at,
     source, quota_state
 )
 VALUES (
-    $1, $2, $3, $4, $5, $6,
-    $7, $8, $9, $10, $11, $12,
-    $13, 'bonus'
+    $1, $2, $3, $4, $5, $6, $7,
+    $8, $9, $10, $11, $12, $13,
+    $14, 'bonus'
 )
-RETURNING id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source
+RETURNING id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source, problem_id
 `
 
 type CreateBonusSubmissionParams struct {
 	UserID      int64              `json:"user_id"`
 	LabID       string             `json:"lab_id"`
+	ProblemID   string             `json:"problem_id"`
 	KeyID       pgtype.Int8        `json:"key_id"`
 	ArtifactKey string             `json:"artifact_key"`
 	ContentHash string             `json:"content_hash"`
@@ -96,6 +102,7 @@ func (q *Queries) CreateBonusSubmission(ctx context.Context, arg CreateBonusSubm
 	row := q.db.QueryRow(ctx, createBonusSubmission,
 		arg.UserID,
 		arg.LabID,
+		arg.ProblemID,
 		arg.KeyID,
 		arg.ArtifactKey,
 		arg.ContentHash,
@@ -126,27 +133,29 @@ func (q *Queries) CreateBonusSubmission(ctx context.Context, arg CreateBonusSubm
 		&i.CreatedAt,
 		&i.QuotaState,
 		&i.Source,
+		&i.ProblemID,
 	)
 	return i, err
 }
 
 const createFreeSubmission = `-- name: CreateFreeSubmission :one
 INSERT INTO submissions (
-    user_id, lab_id, key_id, artifact_key, content_hash, status,
+    user_id, lab_id, problem_id, key_id, artifact_key, content_hash, status,
     verdict, message, detail, image_digest, started_at, finished_at,
     source, quota_state
 )
 VALUES (
-    $1, $2, $3, $4, $5, $6,
-    $7, $8, $9, $10, $11, $12,
-    $13, 'free'
+    $1, $2, $3, $4, $5, $6, $7,
+    $8, $9, $10, $11, $12, $13,
+    $14, 'free'
 )
-RETURNING id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source
+RETURNING id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source, problem_id
 `
 
 type CreateFreeSubmissionParams struct {
 	UserID      int64              `json:"user_id"`
 	LabID       string             `json:"lab_id"`
+	ProblemID   string             `json:"problem_id"`
 	KeyID       pgtype.Int8        `json:"key_id"`
 	ArtifactKey string             `json:"artifact_key"`
 	ContentHash string             `json:"content_hash"`
@@ -164,6 +173,7 @@ func (q *Queries) CreateFreeSubmission(ctx context.Context, arg CreateFreeSubmis
 	row := q.db.QueryRow(ctx, createFreeSubmission,
 		arg.UserID,
 		arg.LabID,
+		arg.ProblemID,
 		arg.KeyID,
 		arg.ArtifactKey,
 		arg.ContentHash,
@@ -194,6 +204,7 @@ func (q *Queries) CreateFreeSubmission(ctx context.Context, arg CreateFreeSubmis
 		&i.CreatedAt,
 		&i.QuotaState,
 		&i.Source,
+		&i.ProblemID,
 	)
 	return i, err
 }
@@ -218,21 +229,22 @@ func (q *Queries) CreateScore(ctx context.Context, arg CreateScoreParams) error 
 
 const createSubmission = `-- name: CreateSubmission :one
 INSERT INTO submissions (
-    user_id, lab_id, key_id, artifact_key, content_hash, status,
+    user_id, lab_id, problem_id, key_id, artifact_key, content_hash, status,
     verdict, message, detail, image_digest, started_at, finished_at,
     source
 )
 VALUES (
-    $1, $2, $3, $4, $5, $6,
-    $7, $8, $9, $10, $11, $12,
-    $13
+    $1, $2, $3, $4, $5, $6, $7,
+    $8, $9, $10, $11, $12, $13,
+    $14
 )
-RETURNING id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source
+RETURNING id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source, problem_id
 `
 
 type CreateSubmissionParams struct {
 	UserID      int64              `json:"user_id"`
 	LabID       string             `json:"lab_id"`
+	ProblemID   string             `json:"problem_id"`
 	KeyID       pgtype.Int8        `json:"key_id"`
 	ArtifactKey string             `json:"artifact_key"`
 	ContentHash string             `json:"content_hash"`
@@ -250,6 +262,7 @@ func (q *Queries) CreateSubmission(ctx context.Context, arg CreateSubmissionPara
 	row := q.db.QueryRow(ctx, createSubmission,
 		arg.UserID,
 		arg.LabID,
+		arg.ProblemID,
 		arg.KeyID,
 		arg.ArtifactKey,
 		arg.ContentHash,
@@ -280,65 +293,29 @@ func (q *Queries) CreateSubmission(ctx context.Context, arg CreateSubmissionPara
 		&i.CreatedAt,
 		&i.QuotaState,
 		&i.Source,
+		&i.ProblemID,
 	)
 	return i, err
 }
 
-const getLatestScoredSubmissionByUserLab = `-- name: GetLatestScoredSubmissionByUserLab :one
-SELECT id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source
+const getLatestSubmissionByUserProblem = `-- name: GetLatestSubmissionByUserProblem :one
+SELECT id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source, problem_id
 FROM submissions
 WHERE user_id = $1
   AND lab_id = $2
-  AND verdict = 'scored'
-ORDER BY finished_at DESC NULLS LAST, created_at DESC
-LIMIT 1
-`
-
-type GetLatestScoredSubmissionByUserLabParams struct {
-	UserID int64  `json:"user_id"`
-	LabID  string `json:"lab_id"`
-}
-
-func (q *Queries) GetLatestScoredSubmissionByUserLab(ctx context.Context, arg GetLatestScoredSubmissionByUserLabParams) (Submissions, error) {
-	row := q.db.QueryRow(ctx, getLatestScoredSubmissionByUserLab, arg.UserID, arg.LabID)
-	var i Submissions
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.LabID,
-		&i.KeyID,
-		&i.ArtifactKey,
-		&i.ContentHash,
-		&i.Status,
-		&i.Verdict,
-		&i.Message,
-		&i.Detail,
-		&i.ImageDigest,
-		&i.StartedAt,
-		&i.FinishedAt,
-		&i.CreatedAt,
-		&i.QuotaState,
-		&i.Source,
-	)
-	return i, err
-}
-
-const getLatestSubmissionByUserLab = `-- name: GetLatestSubmissionByUserLab :one
-SELECT id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source
-FROM submissions
-WHERE user_id = $1
-  AND lab_id = $2
+  AND problem_id = $3
 ORDER BY created_at DESC
 LIMIT 1
 `
 
-type GetLatestSubmissionByUserLabParams struct {
-	UserID int64  `json:"user_id"`
-	LabID  string `json:"lab_id"`
+type GetLatestSubmissionByUserProblemParams struct {
+	UserID    int64  `json:"user_id"`
+	LabID     string `json:"lab_id"`
+	ProblemID string `json:"problem_id"`
 }
 
-func (q *Queries) GetLatestSubmissionByUserLab(ctx context.Context, arg GetLatestSubmissionByUserLabParams) (Submissions, error) {
-	row := q.db.QueryRow(ctx, getLatestSubmissionByUserLab, arg.UserID, arg.LabID)
+func (q *Queries) GetLatestSubmissionByUserProblem(ctx context.Context, arg GetLatestSubmissionByUserProblemParams) (Submissions, error) {
+	row := q.db.QueryRow(ctx, getLatestSubmissionByUserProblem, arg.UserID, arg.LabID, arg.ProblemID)
 	var i Submissions
 	err := row.Scan(
 		&i.ID,
@@ -357,12 +334,13 @@ func (q *Queries) GetLatestSubmissionByUserLab(ctx context.Context, arg GetLates
 		&i.CreatedAt,
 		&i.QuotaState,
 		&i.Source,
+		&i.ProblemID,
 	)
 	return i, err
 }
 
 const getSubmission = `-- name: GetSubmission :one
-SELECT id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source
+SELECT id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source, problem_id
 FROM submissions
 WHERE id = $1
 LIMIT 1
@@ -388,12 +366,13 @@ func (q *Queries) GetSubmission(ctx context.Context, id uuid.UUID) (Submissions,
 		&i.CreatedAt,
 		&i.QuotaState,
 		&i.Source,
+		&i.ProblemID,
 	)
 	return i, err
 }
 
 const listRecentSubmissionsByUser = `-- name: ListRecentSubmissionsByUser :many
-SELECT id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source
+SELECT id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source, problem_id
 FROM submissions
 WHERE user_id = $1
 ORDER BY created_at DESC, id DESC
@@ -431,6 +410,7 @@ func (q *Queries) ListRecentSubmissionsByUser(ctx context.Context, arg ListRecen
 			&i.CreatedAt,
 			&i.QuotaState,
 			&i.Source,
+			&i.ProblemID,
 		); err != nil {
 			return nil, err
 		}
@@ -469,21 +449,22 @@ func (q *Queries) ListScoresBySubmission(ctx context.Context, submissionID uuid.
 	return items, nil
 }
 
-const listScoresByUserLab = `-- name: ListScoresByUserLab :many
+const listScoresByUserProblem = `-- name: ListScoresByUserProblem :many
 SELECT sc.submission_id, sc.metric_id, sc.value
 FROM scores sc
 JOIN submissions s ON s.id = sc.submission_id
-WHERE s.user_id = $1 AND s.lab_id = $2
+WHERE s.user_id = $1 AND s.lab_id = $2 AND s.problem_id = $3
 ORDER BY sc.submission_id, sc.metric_id
 `
 
-type ListScoresByUserLabParams struct {
-	UserID int64  `json:"user_id"`
-	LabID  string `json:"lab_id"`
+type ListScoresByUserProblemParams struct {
+	UserID    int64  `json:"user_id"`
+	LabID     string `json:"lab_id"`
+	ProblemID string `json:"problem_id"`
 }
 
-func (q *Queries) ListScoresByUserLab(ctx context.Context, arg ListScoresByUserLabParams) ([]Scores, error) {
-	rows, err := q.db.Query(ctx, listScoresByUserLab, arg.UserID, arg.LabID)
+func (q *Queries) ListScoresByUserProblem(ctx context.Context, arg ListScoresByUserProblemParams) ([]Scores, error) {
+	rows, err := q.db.Query(ctx, listScoresByUserProblem, arg.UserID, arg.LabID, arg.ProblemID)
 	if err != nil {
 		return nil, err
 	}
@@ -502,20 +483,21 @@ func (q *Queries) ListScoresByUserLab(ctx context.Context, arg ListScoresByUserL
 	return items, nil
 }
 
-const listSubmissionsByUserLab = `-- name: ListSubmissionsByUserLab :many
-SELECT id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source
+const listSubmissionsByUserProblem = `-- name: ListSubmissionsByUserProblem :many
+SELECT id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source, problem_id
 FROM submissions
-WHERE user_id = $1 AND lab_id = $2
+WHERE user_id = $1 AND lab_id = $2 AND problem_id = $3
 ORDER BY created_at DESC
 `
 
-type ListSubmissionsByUserLabParams struct {
-	UserID int64  `json:"user_id"`
-	LabID  string `json:"lab_id"`
+type ListSubmissionsByUserProblemParams struct {
+	UserID    int64  `json:"user_id"`
+	LabID     string `json:"lab_id"`
+	ProblemID string `json:"problem_id"`
 }
 
-func (q *Queries) ListSubmissionsByUserLab(ctx context.Context, arg ListSubmissionsByUserLabParams) ([]Submissions, error) {
-	rows, err := q.db.Query(ctx, listSubmissionsByUserLab, arg.UserID, arg.LabID)
+func (q *Queries) ListSubmissionsByUserProblem(ctx context.Context, arg ListSubmissionsByUserProblemParams) ([]Submissions, error) {
+	rows, err := q.db.Query(ctx, listSubmissionsByUserProblem, arg.UserID, arg.LabID, arg.ProblemID)
 	if err != nil {
 		return nil, err
 	}
@@ -540,6 +522,7 @@ func (q *Queries) ListSubmissionsByUserLab(ctx context.Context, arg ListSubmissi
 			&i.CreatedAt,
 			&i.QuotaState,
 			&i.Source,
+			&i.ProblemID,
 		); err != nil {
 			return nil, err
 		}

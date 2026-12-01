@@ -19,7 +19,6 @@ import (
 	personal "labkit.local/apps/api/internal/service/personal"
 	"labkit.local/packages/go/auth"
 	"labkit.local/packages/go/db/sqlc"
-	"labkit.local/packages/go/manifest"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -34,9 +33,10 @@ func TestHistoryHandlerListsSubmissionHistory(t *testing.T) {
 	handler := &HistoryHandler{Service: svc}
 
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/labs/sorting/history", nil)
-	req.SetPathValue("labID", "sorting")
-	repo.signRequest(t, req, "/api/labs/sorting/history", nil, "nonce-history", 11)
+	req := httptest.NewRequest(http.MethodGet, "/api/labs/perflab/problems/p1/history", nil)
+	req.SetPathValue("labID", "perflab")
+	req.SetPathValue("problemID", "p1")
+	repo.signRequest(t, req, "/api/labs/perflab/problems/p1/history", nil, "nonce-history", 11)
 
 	handler.ListHistory(rr, req)
 
@@ -81,8 +81,9 @@ func TestHistoryHandlerListsSubmissionHistoryFromBrowserSession(t *testing.T) {
 	handler := &HistoryHandler{Service: svc}
 
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/labs/sorting/history", nil)
-	req.SetPathValue("labID", "sorting")
+	req := httptest.NewRequest(http.MethodGet, "/api/labs/perflab/problems/p1/history", nil)
+	req.SetPathValue("labID", "perflab")
+	req.SetPathValue("problemID", "p1")
 	req = withBrowserSession(req, deviceSession(7, 12))
 
 	handler.ListHistory(rr, req)
@@ -109,10 +110,11 @@ func TestHistoryHandlerFetchesSubmissionDetailWithScores(t *testing.T) {
 	handler := &HistoryHandler{Service: svc}
 
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/labs/sorting/submissions/11111111-1111-7111-8111-111111111111", nil)
-	req.SetPathValue("labID", "sorting")
+	req := httptest.NewRequest(http.MethodGet, "/api/labs/perflab/problems/p1/submissions/11111111-1111-7111-8111-111111111111", nil)
+	req.SetPathValue("labID", "perflab")
+	req.SetPathValue("problemID", "p1")
 	req.SetPathValue("submissionID", "11111111-1111-7111-8111-111111111111")
-	repo.signRequest(t, req, "/api/labs/sorting/submissions/11111111-1111-7111-8111-111111111111", nil, "nonce-detail", 11)
+	repo.signRequest(t, req, "/api/labs/perflab/problems/p1/submissions/11111111-1111-7111-8111-111111111111", nil, "nonce-detail", 11)
 
 	handler.GetSubmissionDetail(rr, req)
 
@@ -144,10 +146,11 @@ func TestHistoryHandlerReturnsSubmissionDetailFieldsForWaitFlow(t *testing.T) {
 	handler := &HistoryHandler{Service: svc}
 
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/labs/sorting/submissions/11111111-1111-7111-8111-111111111111", nil)
-	req.SetPathValue("labID", "sorting")
+	req := httptest.NewRequest(http.MethodGet, "/api/labs/perflab/problems/p1/submissions/11111111-1111-7111-8111-111111111111", nil)
+	req.SetPathValue("labID", "perflab")
+	req.SetPathValue("problemID", "p1")
 	req.SetPathValue("submissionID", "11111111-1111-7111-8111-111111111111")
-	repo.signRequest(t, req, "/api/labs/sorting/submissions/11111111-1111-7111-8111-111111111111", nil, "nonce-detail-fields", 11)
+	repo.signRequest(t, req, "/api/labs/perflab/problems/p1/submissions/11111111-1111-7111-8111-111111111111", nil, "nonce-detail-fields", 11)
 
 	handler.GetSubmissionDetail(rr, req)
 
@@ -164,9 +167,10 @@ func TestHistoryHandlerReturnsSubmissionDetailFieldsForWaitFlow(t *testing.T) {
 	wantStringField(t, payload, "status", "done")
 	wantStringField(t, payload, "verdict", "scored")
 	wantStringField(t, payload, "message", "all good")
-	wantStringField(t, payload, "lab_id", "sorting")
+	wantStringField(t, payload, "lab_id", "perflab")
+	wantStringField(t, payload, "problem_id", "p1")
 	wantNumberField(t, payload, "key_id", 11)
-	wantStringField(t, payload, "artifact_key", "sorting/7/a.tar.gz")
+	wantStringField(t, payload, "artifact_key", "perflab/p1/7/a.tar.gz")
 	wantStringField(t, payload, "content_hash", "hash-a")
 
 	detail, ok := payload["detail"].(map[string]any)
@@ -207,43 +211,50 @@ func TestHistoryHandlerRejectsOtherUsersSubmissionDetail(t *testing.T) {
 	handler := &HistoryHandler{Service: svc}
 
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/labs/sorting/submissions/33333333-3333-7333-8333-333333333333", nil)
-	req.SetPathValue("labID", "sorting")
+	req := httptest.NewRequest(http.MethodGet, "/api/labs/perflab/problems/p1/submissions/33333333-3333-7333-8333-333333333333", nil)
+	req.SetPathValue("labID", "perflab")
+	req.SetPathValue("problemID", "p1")
 	req.SetPathValue("submissionID", "33333333-3333-7333-8333-333333333333")
-	repo.signRequest(t, req, "/api/labs/sorting/submissions/33333333-3333-7333-8333-333333333333", nil, "nonce-other-detail", 11)
+	repo.signRequest(t, req, "/api/labs/perflab/problems/p1/submissions/33333333-3333-7333-8333-333333333333", nil, "nonce-other-detail", 11)
 
 	handler.GetSubmissionDetail(rr, req)
 
 	assertStructuredErrorResponse(t, rr, http.StatusNotFound, "", "submission_not_found", "Submission not found")
 }
 
-func TestProfileHandlerUpdatesNickname(t *testing.T) {
+func TestHistoryHandlerRejectsSubmissionDetailFromAnotherProblem(t *testing.T) {
 	repo := newPersonalTestRepo(t, true)
 	svc := personal.NewService(repo)
-	handler := &ProfileHandler{Service: svc}
+	handler := &HistoryHandler{Service: svc}
 
-	body := bytes.NewBufferString(`{"nickname":" Cat "}`)
+	// Submission 4444… is the user's own, but on p2.
+	path := "/api/labs/perflab/problems/p1/submissions/44444444-4444-7444-8444-444444444444"
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPut, "/api/labs/sorting/nickname", body)
-	req.SetPathValue("labID", "sorting")
-	repo.signRequest(t, req, "/api/labs/sorting/nickname", []byte(`{"nickname":" Cat "}`), "nonce-nickname", 11)
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req.SetPathValue("labID", "perflab")
+	req.SetPathValue("problemID", "p1")
+	req.SetPathValue("submissionID", "44444444-4444-7444-8444-444444444444")
+	repo.signRequest(t, req, path, nil, "nonce-cross-problem-detail", 11)
 
-	handler.UpdateNickname(rr, req)
+	handler.GetSubmissionDetail(rr, req)
 
-	if rr.Code != http.StatusOK {
-		t.Fatalf("status = %d, want %d body=%s", rr.Code, http.StatusOK, rr.Body.String())
-	}
+	assertStructuredErrorResponse(t, rr, http.StatusNotFound, "", "submission_not_found", "Submission not found")
+}
 
-	var payload personal.Profile
-	if err := json.Unmarshal(rr.Body.Bytes(), &payload); err != nil {
-		t.Fatalf("unmarshal response: %v", err)
-	}
-	if payload.Nickname != "Cat" {
-		t.Fatalf("nickname = %q, want %q", payload.Nickname, "Cat")
-	}
-	if payload.Track != "throughput" {
-		t.Fatalf("track = %q, want %q", payload.Track, "throughput")
-	}
+func TestHistoryHandlerReturnsProblemNotFoundForUnknownProblem(t *testing.T) {
+	repo := newPersonalTestRepo(t, true)
+	svc := personal.NewService(repo)
+	handler := &HistoryHandler{Service: svc}
+
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/labs/perflab/problems/p9/history", nil)
+	req.SetPathValue("labID", "perflab")
+	req.SetPathValue("problemID", "p9")
+	req = withBrowserSession(req, deviceSession(7, 12))
+
+	handler.ListHistory(rr, req)
+
+	assertStructuredErrorResponse(t, rr, http.StatusNotFound, "", "problem_not_found", "Problem not found")
 }
 
 func TestProfileHandlerReturnsProfile(t *testing.T) {
@@ -306,9 +317,10 @@ func TestProfileHandlerRejectsTrackUpdateWhenPickDisabled(t *testing.T) {
 
 	body := bytes.NewBufferString(`{"track":"throughput"}`)
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPut, "/api/labs/sorting/track", body)
-	req.SetPathValue("labID", "sorting")
-	repo.signRequest(t, req, "/api/labs/sorting/track", []byte(`{"track":"throughput"}`), "nonce-track-disabled", 11)
+	req := httptest.NewRequest(http.MethodPut, "/api/labs/perflab/problems/p1/track", body)
+	req.SetPathValue("labID", "perflab")
+	req.SetPathValue("problemID", "p1")
+	repo.signRequest(t, req, "/api/labs/perflab/problems/p1/track", []byte(`{"track":"throughput"}`), "nonce-track-disabled", 11)
 
 	handler.UpdateTrack(rr, req)
 
@@ -322,9 +334,10 @@ func TestProfileHandlerUpdatesTrackWhenPickEnabled(t *testing.T) {
 
 	body := bytes.NewBufferString(`{"track":"latency"}`)
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPut, "/api/labs/sorting/track", body)
-	req.SetPathValue("labID", "sorting")
-	repo.signRequest(t, req, "/api/labs/sorting/track", []byte(`{"track":"latency"}`), "nonce-track-enabled", 11)
+	req := httptest.NewRequest(http.MethodPut, "/api/labs/perflab/problems/p1/track", body)
+	req.SetPathValue("labID", "perflab")
+	req.SetPathValue("problemID", "p1")
+	repo.signRequest(t, req, "/api/labs/perflab/problems/p1/track", []byte(`{"track":"latency"}`), "nonce-track-enabled", 11)
 
 	handler.UpdateTrack(rr, req)
 
@@ -332,12 +345,18 @@ func TestProfileHandlerUpdatesTrackWhenPickEnabled(t *testing.T) {
 		t.Fatalf("status = %d, want %d body=%s", rr.Code, http.StatusOK, rr.Body.String())
 	}
 
-	var payload personal.Profile
+	var payload personal.TrackChoice
 	if err := json.Unmarshal(rr.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("unmarshal response: %v", err)
 	}
-	if payload.Track != "latency" {
-		t.Fatalf("track = %q, want %q", payload.Track, "latency")
+	if payload.LabID != "perflab" || payload.ProblemID != "p1" || payload.Track != "latency" {
+		t.Fatalf("track choice = %+v, want perflab/p1 latency", payload)
+	}
+	if got := repo.profiles["perflab/p1"][7].Track.String; got != "latency" {
+		t.Fatalf("stored p1 track = %q, want latency", got)
+	}
+	if _, ok := repo.profiles["perflab/p2"][7]; ok {
+		t.Fatal("p2 profile was written, want only p1")
 	}
 }
 
@@ -434,13 +453,12 @@ func TestBrowserSessionAuthorizesMutatingPersonalRequests(t *testing.T) {
 	svc := personal.NewService(repo)
 	handler := &ProfileHandler{Service: svc}
 
-	req := httptest.NewRequest(http.MethodPut, "/api/labs/sorting/nickname", bytes.NewBufferString(`{"nickname":"Cat"}`))
-	req.SetPathValue("labID", "sorting")
+	req := httptest.NewRequest(http.MethodPut, "/api/profile", bytes.NewBufferString(`{"nickname":"Cat"}`))
 	req.Header.Set(webClientHeader, "web")
 	req = withBrowserSession(req, deviceSession(7, 12))
 	rr := httptest.NewRecorder()
 
-	handler.UpdateNickname(rr, req)
+	handler.UpdateProfile(rr, req)
 
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d body=%s", rr.Code, http.StatusOK, rr.Body.String())
@@ -452,13 +470,12 @@ func TestWebLoginSessionCanMutateProfile(t *testing.T) {
 	svc := personal.NewService(repo)
 	handler := &ProfileHandler{Service: svc}
 
-	req := httptest.NewRequest(http.MethodPut, "/api/labs/sorting/nickname", bytes.NewBufferString(`{"nickname":"Cat"}`))
-	req.SetPathValue("labID", "sorting")
+	req := httptest.NewRequest(http.MethodPut, "/api/profile", bytes.NewBufferString(`{"nickname":"Cat"}`))
 	req.Header.Set(webClientHeader, "web")
 	req = withBrowserSession(req, webSession(7, "2026001"))
 	rr := httptest.NewRecorder()
 
-	handler.UpdateNickname(rr, req)
+	handler.UpdateProfile(rr, req)
 
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d body=%s", rr.Code, http.StatusOK, rr.Body.String())
@@ -470,12 +487,11 @@ func TestBrowserSessionWriteRequiresWebClientHeader(t *testing.T) {
 	svc := personal.NewService(repo)
 	handler := &ProfileHandler{Service: svc}
 
-	req := httptest.NewRequest(http.MethodPut, "/api/labs/sorting/nickname", bytes.NewBufferString(`{"nickname":"Cat"}`))
-	req.SetPathValue("labID", "sorting")
+	req := httptest.NewRequest(http.MethodPut, "/api/profile", bytes.NewBufferString(`{"nickname":"Cat"}`))
 	req = withBrowserSession(req, webSession(7, "2026001"))
 	rr := httptest.NewRecorder()
 
-	handler.UpdateNickname(rr, req)
+	handler.UpdateProfile(rr, req)
 
 	assertStructuredErrorResponse(t, rr, http.StatusForbidden, "", "missing_client_header", webClientHeader+" header is required for browser-session writes")
 }
@@ -508,9 +524,8 @@ func TestRouterWiresAuthenticatedPersonalRoutes(t *testing.T) {
 	router := NewRouter(WithPersonalService(personalSvc))
 
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/labs/sorting/history", nil)
-	req.SetPathValue("labID", "sorting")
-	repo.signRequest(t, req, "/api/labs/sorting/history", nil, "nonce-router-history", 11)
+	req := httptest.NewRequest(http.MethodGet, "/api/labs/perflab/problems/p1/history", nil)
+	repo.signRequest(t, req, "/api/labs/perflab/problems/p1/history", nil, "nonce-router-history", 11)
 	router.ServeHTTP(rr, req)
 
 	if rr.Code != http.StatusOK {
@@ -533,8 +548,9 @@ func TestProfileHandlerRejectsMissingAuthentication(t *testing.T) {
 	handler := &HistoryHandler{Service: svc}
 
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/labs/sorting/history", nil)
-	req.SetPathValue("labID", "sorting")
+	req := httptest.NewRequest(http.MethodGet, "/api/labs/perflab/problems/p1/history", nil)
+	req.SetPathValue("labID", "perflab")
+	req.SetPathValue("problemID", "p1")
 
 	handler.ListHistory(rr, req)
 
@@ -547,9 +563,10 @@ func TestHistoryHandlerRejectsForgedKeyFingerprint(t *testing.T) {
 	handler := &HistoryHandler{Service: svc}
 
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/labs/sorting/history", nil)
-	req.SetPathValue("labID", "sorting")
-	repo.signRequest(t, req, "/api/labs/sorting/history", nil, "nonce-forged", 11)
+	req := httptest.NewRequest(http.MethodGet, "/api/labs/perflab/problems/p1/history", nil)
+	req.SetPathValue("labID", "perflab")
+	req.SetPathValue("problemID", "p1")
+	repo.signRequest(t, req, "/api/labs/perflab/problems/p1/history", nil, "nonce-forged", 11)
 	req.Header.Set("X-LabKit-Key-Fingerprint", "SHA256:forged")
 
 	handler.ListHistory(rr, req)
@@ -560,7 +577,8 @@ func TestHistoryHandlerRejectsForgedKeyFingerprint(t *testing.T) {
 type personalTestRepo struct {
 	t         *testing.T
 	labs      map[string]sqlc.Labs
-	profiles  map[string]map[int64]sqlc.LabProfiles
+	problems  map[string][]sqlc.Problems
+	profiles  map[string]map[int64]sqlc.ProblemProfiles // keyed by "lab/problem"
 	users     map[int64]sqlc.Users
 	submits   map[uuid.UUID]sqlc.Submissions
 	scores    map[uuid.UUID][]sqlc.Scores
@@ -581,42 +599,20 @@ func newPersonalTestRepo(t *testing.T, pick bool) *personalTestRepo {
 		t.Fatalf("NewPublicKey() error = %v", err)
 	}
 
-	labManifest := manifest.Manifest{
-		Lab: manifest.LabSection{ID: "sorting", Name: "Sorting Lab"},
-		Submit: manifest.SubmitSection{
-			Files:   []string{"main.c"},
-			MaxSize: "1MB",
-		},
-		Eval:  manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1", Timeout: 300},
-		Quota: manifest.QuotaSection{Daily: 3},
-		Metrics: []manifest.MetricSection{
-			{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
-			{ID: "latency", Name: "Latency", Sort: manifest.MetricSortAsc},
-		},
-		Board:    manifest.BoardSection{RankBy: "throughput", Pick: pick},
-		Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-	}
-	rawManifest, err := json.Marshal(labManifest)
-	if err != nil {
-		t.Fatalf("marshal manifest: %v", err)
-	}
+	labRow, problemRows := storedLab(t, perflabTOML(pick, openSchedule))
 
 	submissionA := uuid.MustParse("11111111-1111-7111-8111-111111111111")
 	submissionB := uuid.MustParse("22222222-2222-7222-8222-222222222222")
 	submissionC := uuid.MustParse("33333333-3333-7333-8333-333333333333")
+	submissionD := uuid.MustParse("44444444-4444-7444-8444-444444444444")
 
 	return &personalTestRepo{
-		t: t,
-		labs: map[string]sqlc.Labs{
-			"sorting": {
-				ID:       "sorting",
-				Name:     "Sorting Lab",
-				Manifest: rawManifest,
-			},
-		},
-		profiles: map[string]map[int64]sqlc.LabProfiles{
-			"sorting": {
-				7: {UserID: 7, LabID: "sorting", Nickname: "Anonymous", Track: pgtype.Text{String: "throughput", Valid: true}},
+		t:        t,
+		labs:     map[string]sqlc.Labs{perflabID: labRow},
+		problems: map[string][]sqlc.Problems{perflabID: problemRows},
+		profiles: map[string]map[int64]sqlc.ProblemProfiles{
+			"perflab/p1": {
+				7: {UserID: 7, LabID: perflabID, ProblemID: "p1", Track: pgtype.Text{String: "throughput", Valid: true}},
 			},
 		},
 		users: map[int64]sqlc.Users{
@@ -627,7 +623,8 @@ func newPersonalTestRepo(t *testing.T, pick bool) *personalTestRepo {
 			submissionA: {
 				ID:          submissionA,
 				UserID:      7,
-				LabID:       "sorting",
+				LabID:       perflabID,
+				ProblemID:   "p1",
 				KeyID:       pgtype.Int8{Int64: 11, Valid: true},
 				Status:      "done",
 				QuotaState:  "charged",
@@ -635,35 +632,55 @@ func newPersonalTestRepo(t *testing.T, pick bool) *personalTestRepo {
 				Message:     pgtype.Text{String: "all good", Valid: true},
 				Detail:      []byte(`{"format":"markdown","content":"great"}`),
 				ContentHash: "hash-a",
-				ArtifactKey: "sorting/7/a.tar.gz",
+				ArtifactKey: "perflab/p1/7/a.tar.gz",
 				FinishedAt:  pgtype.Timestamptz{Time: time.Date(2026, 3, 31, 12, 10, 0, 0, time.UTC), Valid: true},
 				CreatedAt:   pgtype.Timestamptz{Time: time.Date(2026, 3, 31, 12, 0, 0, 0, time.UTC), Valid: true},
 			},
 			submissionB: {
 				ID:          submissionB,
 				UserID:      7,
-				LabID:       "sorting",
+				LabID:       perflabID,
+				ProblemID:   "p1",
 				Status:      "queued",
 				QuotaState:  "pending",
 				ContentHash: "hash-b",
-				ArtifactKey: "sorting/7/b.tar.gz",
+				ArtifactKey: "perflab/p1/7/b.tar.gz",
 				CreatedAt:   pgtype.Timestamptz{Time: time.Date(2026, 3, 31, 13, 0, 0, 0, time.UTC), Valid: true},
 			},
 			submissionC: {
 				ID:          submissionC,
 				UserID:      8,
-				LabID:       "sorting",
+				LabID:       perflabID,
+				ProblemID:   "p1",
 				Status:      "done",
 				QuotaState:  "charged",
 				Verdict:     pgtype.Text{String: "scored", Valid: true},
 				Message:     pgtype.Text{String: "other user", Valid: true},
 				ContentHash: "hash-c",
-				ArtifactKey: "sorting/8/c.tar.gz",
+				ArtifactKey: "perflab/p1/8/c.tar.gz",
 				FinishedAt:  pgtype.Timestamptz{Time: time.Date(2026, 3, 31, 13, 20, 0, 0, time.UTC), Valid: true},
 				CreatedAt:   pgtype.Timestamptz{Time: time.Date(2026, 3, 31, 13, 10, 0, 0, time.UTC), Valid: true},
 			},
+			// User 7's own submission on p2; p1 views must not see it.
+			submissionD: {
+				ID:          submissionD,
+				UserID:      7,
+				LabID:       perflabID,
+				ProblemID:   "p2",
+				KeyID:       pgtype.Int8{Int64: 11, Valid: true},
+				Status:      "done",
+				QuotaState:  "charged",
+				Verdict:     pgtype.Text{String: "scored", Valid: true},
+				ContentHash: "hash-d",
+				ArtifactKey: "perflab/p2/7/d.tar.gz",
+				FinishedAt:  pgtype.Timestamptz{Time: time.Date(2026, 3, 31, 12, 40, 0, 0, time.UTC), Valid: true},
+				CreatedAt:   pgtype.Timestamptz{Time: time.Date(2026, 3, 31, 12, 30, 0, 0, time.UTC), Valid: true},
+			},
 		},
 		scores: map[uuid.UUID][]sqlc.Scores{
+			submissionD: {
+				{SubmissionID: submissionD, MetricID: "speedup", Value: 3},
+			},
 			submissionA: {
 				{SubmissionID: submissionA, MetricID: "latency", Value: 1.45},
 				{SubmissionID: submissionA, MetricID: "throughput", Value: 1.82},
@@ -688,10 +705,14 @@ func (r *personalTestRepo) GetLab(_ context.Context, labID string) (sqlc.Labs, e
 	return row, nil
 }
 
-func (r *personalTestRepo) ListSubmissionsByUserLab(_ context.Context, arg sqlc.ListSubmissionsByUserLabParams) ([]sqlc.Submissions, error) {
+func (r *personalTestRepo) ListProblemsByLab(_ context.Context, labID string) ([]sqlc.Problems, error) {
+	return append([]sqlc.Problems(nil), r.problems[labID]...), nil
+}
+
+func (r *personalTestRepo) ListSubmissionsByUserProblem(_ context.Context, arg sqlc.ListSubmissionsByUserProblemParams) ([]sqlc.Submissions, error) {
 	rows := make([]sqlc.Submissions, 0)
 	for _, row := range r.submits {
-		if row.UserID == arg.UserID && row.LabID == arg.LabID {
+		if row.UserID == arg.UserID && row.LabID == arg.LabID && row.ProblemID == arg.ProblemID {
 			rows = append(rows, row)
 		}
 	}
@@ -749,10 +770,10 @@ func (r *personalTestRepo) ListScoresBySubmission(_ context.Context, submissionI
 	return rows, nil
 }
 
-func (r *personalTestRepo) ListScoresByUserLab(_ context.Context, arg sqlc.ListScoresByUserLabParams) ([]sqlc.Scores, error) {
+func (r *personalTestRepo) ListScoresByUserProblem(_ context.Context, arg sqlc.ListScoresByUserProblemParams) ([]sqlc.Scores, error) {
 	rows := make([]sqlc.Scores, 0)
 	for id, submission := range r.submits {
-		if submission.UserID == arg.UserID && submission.LabID == arg.LabID {
+		if submission.UserID == arg.UserID && submission.LabID == arg.LabID && submission.ProblemID == arg.ProblemID {
 			rows = append(rows, r.scores[id]...)
 		}
 	}
@@ -791,32 +812,15 @@ func (r *personalTestRepo) ReserveNonce(_ context.Context, nonce string) (bool, 
 	return true, nil
 }
 
-func (r *personalTestRepo) UpsertLabProfileNickname(_ context.Context, arg sqlc.UpsertLabProfileNicknameParams) (sqlc.LabProfiles, error) {
-	labProfiles := r.profiles[arg.LabID]
-	row := labProfiles[arg.UserID]
-	row.UserID = arg.UserID
-	row.LabID = arg.LabID
-	if arg.Nickname != "" {
-		row.Nickname = arg.Nickname
+func (r *personalTestRepo) UpsertProblemProfileTrack(_ context.Context, arg sqlc.UpsertProblemProfileTrackParams) (sqlc.ProblemProfiles, error) {
+	key := arg.LabID + "/" + arg.ProblemID
+	problemProfiles := r.profiles[key]
+	if problemProfiles == nil {
+		problemProfiles = map[int64]sqlc.ProblemProfiles{}
 	}
-	labProfiles[arg.UserID] = row
-	r.profiles[arg.LabID] = labProfiles
-	return row, nil
-}
-
-func (r *personalTestRepo) UpsertLabProfileTrack(_ context.Context, arg sqlc.UpsertLabProfileTrackParams) (sqlc.LabProfiles, error) {
-	labProfiles := r.profiles[arg.LabID]
-	row := labProfiles[arg.UserID]
-	row.UserID = arg.UserID
-	row.LabID = arg.LabID
-	if row.Nickname == "" {
-		row.Nickname = "匿名"
-	}
-	if arg.Track.Valid {
-		row.Track = arg.Track
-	}
-	labProfiles[arg.UserID] = row
-	r.profiles[arg.LabID] = labProfiles
+	row := sqlc.ProblemProfiles{UserID: arg.UserID, LabID: arg.LabID, ProblemID: arg.ProblemID, Track: arg.Track}
+	problemProfiles[arg.UserID] = row
+	r.profiles[key] = problemProfiles
 	return row, nil
 }
 

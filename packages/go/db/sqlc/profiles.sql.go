@@ -11,27 +11,32 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const listLabProfilesByLab = `-- name: ListLabProfilesByLab :many
-SELECT user_id, lab_id, nickname, track
-FROM lab_profiles
-WHERE lab_id = $1
+const listProblemProfilesByProblem = `-- name: ListProblemProfilesByProblem :many
+SELECT user_id, lab_id, track, problem_id
+FROM problem_profiles
+WHERE lab_id = $1 AND problem_id = $2
 ORDER BY user_id
 `
 
-func (q *Queries) ListLabProfilesByLab(ctx context.Context, labID string) ([]LabProfiles, error) {
-	rows, err := q.db.Query(ctx, listLabProfilesByLab, labID)
+type ListProblemProfilesByProblemParams struct {
+	LabID     string `json:"lab_id"`
+	ProblemID string `json:"problem_id"`
+}
+
+func (q *Queries) ListProblemProfilesByProblem(ctx context.Context, arg ListProblemProfilesByProblemParams) ([]ProblemProfiles, error) {
+	rows, err := q.db.Query(ctx, listProblemProfilesByProblem, arg.LabID, arg.ProblemID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []LabProfiles{}
+	items := []ProblemProfiles{}
 	for rows.Next() {
-		var i LabProfiles
+		var i ProblemProfiles
 		if err := rows.Scan(
 			&i.UserID,
 			&i.LabID,
-			&i.Nickname,
 			&i.Track,
+			&i.ProblemID,
 		); err != nil {
 			return nil, err
 		}
@@ -43,54 +48,34 @@ func (q *Queries) ListLabProfilesByLab(ctx context.Context, labID string) ([]Lab
 	return items, nil
 }
 
-const upsertLabProfileNickname = `-- name: UpsertLabProfileNickname :one
-INSERT INTO lab_profiles (user_id, lab_id, nickname)
-VALUES ($1, $2, $3)
-ON CONFLICT (user_id, lab_id)
-DO UPDATE SET nickname = EXCLUDED.nickname
-RETURNING user_id, lab_id, nickname, track
-`
-
-type UpsertLabProfileNicknameParams struct {
-	UserID   int64  `json:"user_id"`
-	LabID    string `json:"lab_id"`
-	Nickname string `json:"nickname"`
-}
-
-func (q *Queries) UpsertLabProfileNickname(ctx context.Context, arg UpsertLabProfileNicknameParams) (LabProfiles, error) {
-	row := q.db.QueryRow(ctx, upsertLabProfileNickname, arg.UserID, arg.LabID, arg.Nickname)
-	var i LabProfiles
-	err := row.Scan(
-		&i.UserID,
-		&i.LabID,
-		&i.Nickname,
-		&i.Track,
-	)
-	return i, err
-}
-
-const upsertLabProfileTrack = `-- name: UpsertLabProfileTrack :one
-INSERT INTO lab_profiles (user_id, lab_id, nickname, track)
-VALUES ($1, $2, '匿名', $3)
-ON CONFLICT (user_id, lab_id)
+const upsertProblemProfileTrack = `-- name: UpsertProblemProfileTrack :one
+INSERT INTO problem_profiles (user_id, lab_id, problem_id, track)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (user_id, lab_id, problem_id)
 DO UPDATE SET track = EXCLUDED.track
-RETURNING user_id, lab_id, nickname, track
+RETURNING user_id, lab_id, track, problem_id
 `
 
-type UpsertLabProfileTrackParams struct {
-	UserID int64       `json:"user_id"`
-	LabID  string      `json:"lab_id"`
-	Track  pgtype.Text `json:"track"`
+type UpsertProblemProfileTrackParams struct {
+	UserID    int64       `json:"user_id"`
+	LabID     string      `json:"lab_id"`
+	ProblemID string      `json:"problem_id"`
+	Track     pgtype.Text `json:"track"`
 }
 
-func (q *Queries) UpsertLabProfileTrack(ctx context.Context, arg UpsertLabProfileTrackParams) (LabProfiles, error) {
-	row := q.db.QueryRow(ctx, upsertLabProfileTrack, arg.UserID, arg.LabID, arg.Track)
-	var i LabProfiles
+func (q *Queries) UpsertProblemProfileTrack(ctx context.Context, arg UpsertProblemProfileTrackParams) (ProblemProfiles, error) {
+	row := q.db.QueryRow(ctx, upsertProblemProfileTrack,
+		arg.UserID,
+		arg.LabID,
+		arg.ProblemID,
+		arg.Track,
+	)
+	var i ProblemProfiles
 	err := row.Scan(
 		&i.UserID,
 		&i.LabID,
-		&i.Nickname,
 		&i.Track,
+		&i.ProblemID,
 	)
 	return i, err
 }

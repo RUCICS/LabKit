@@ -22,7 +22,7 @@ func TestSubmissionsHandlerCreateSubmissionParsesMultipartRequest(t *testing.T) 
 		response: submissionsvc.Submission{
 			ID:          uuid.MustParse("11111111-1111-7111-8111-111111111111"),
 			Status:      "queued",
-			ArtifactKey: "sorting/7/test.tar.gz",
+			ArtifactKey: "perflab/p1/7/test.tar.gz",
 			ContentHash: "hash",
 		},
 	}
@@ -48,13 +48,14 @@ func TestSubmissionsHandlerCreateSubmissionParsesMultipartRequest(t *testing.T) 
 		t.Fatalf("Close(): %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/api/labs/sorting/submit", body)
+	req := httptest.NewRequest(http.MethodPost, "/api/labs/perflab/problems/p1/submit", body)
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	req.Header.Set("X-LabKit-Timestamp", "2026-03-31T12:00:00Z")
 	req.Header.Set("X-LabKit-Nonce", "nonce-http")
 	req.Header.Set("X-LabKit-Signature", base64.StdEncoding.EncodeToString([]byte("signature")))
 	req.Header.Set("X-LabKit-Key-Fingerprint", "SHA256:test-fingerprint")
-	req.SetPathValue("labID", "sorting")
+	req.SetPathValue("labID", "perflab")
+	req.SetPathValue("problemID", "p1")
 
 	rr := httptest.NewRecorder()
 	handler.CreateSubmission(rr, req)
@@ -62,8 +63,8 @@ func TestSubmissionsHandlerCreateSubmissionParsesMultipartRequest(t *testing.T) 
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want %d body=%s", rr.Code, http.StatusCreated, rr.Body.String())
 	}
-	if service.input.LabID != "sorting" {
-		t.Fatalf("LabID = %q, want sorting", service.input.LabID)
+	if service.input.LabID != "perflab" || service.input.ProblemID != "p1" {
+		t.Fatalf("input = %s/%s, want perflab/p1", service.input.LabID, service.input.ProblemID)
 	}
 	if service.input.KeyFingerprint != "SHA256:test-fingerprint" {
 		t.Fatalf("KeyFingerprint = %q, want test fingerprint", service.input.KeyFingerprint)
@@ -86,7 +87,7 @@ func TestSubmissionsHandlerMapsOversizeSubmissionToBadRequest(t *testing.T) {
 	handler := &SubmissionsHandler{}
 
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/labs/sorting/submit", nil)
+	req := httptest.NewRequest(http.MethodPost, "/api/labs/perflab/problems/p1/submit", nil)
 
 	handler.writeError(rr, req, submissionsvc.ErrSubmissionTooLarge)
 
@@ -98,6 +99,7 @@ type capturingSubmissionsService struct {
 	intakeCalls  int
 	sessionInput submissionsvc.SessionSubmitInput
 	sessionCalls int
+	precheckRef  submissionsvc.ProblemRef
 	response     submissionsvc.Submission
 	precheck     submissionsvc.SubmitPrecheck
 	err          error
@@ -115,7 +117,8 @@ func (s *capturingSubmissionsService) IntakeFromSession(_ context.Context, input
 	return s.response, s.err
 }
 
-func (s *capturingSubmissionsService) GetSubmitPrecheck(_ context.Context, _ int64, _ string) (submissionsvc.SubmitPrecheck, error) {
+func (s *capturingSubmissionsService) GetSubmitPrecheck(_ context.Context, _ int64, ref submissionsvc.ProblemRef) (submissionsvc.SubmitPrecheck, error) {
+	s.precheckRef = ref
 	return s.precheck, s.err
 }
 
@@ -143,13 +146,14 @@ func TestSubmissionsHandlerCreateSubmissionMapsServiceErrors(t *testing.T) {
 		t.Fatalf("Close(): %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/api/labs/sorting/submit", body)
+	req := httptest.NewRequest(http.MethodPost, "/api/labs/perflab/problems/p1/submit", body)
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	req.Header.Set("X-LabKit-Timestamp", time.Date(2026, 3, 31, 12, 0, 0, 0, time.UTC).Format(time.RFC3339Nano))
 	req.Header.Set("X-LabKit-Nonce", "nonce-http-error")
 	req.Header.Set("X-LabKit-Signature", base64.StdEncoding.EncodeToString([]byte("signature")))
 	req.Header.Set("X-LabKit-Key-Fingerprint", "SHA256:test-fingerprint")
-	req.SetPathValue("labID", "sorting")
+	req.SetPathValue("labID", "perflab")
+	req.SetPathValue("problemID", "p1")
 
 	rr := httptest.NewRecorder()
 	handler.CreateSubmission(rr, req)
@@ -183,13 +187,14 @@ func TestSubmissionsHandlerCreateSubmissionMapsDailyQuotaExceeded(t *testing.T) 
 		t.Fatalf("Close(): %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodPost, "/api/labs/sorting/submit", body)
+	req := httptest.NewRequest(http.MethodPost, "/api/labs/perflab/problems/p1/submit", body)
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	req.Header.Set("X-LabKit-Timestamp", time.Date(2026, 3, 31, 12, 0, 0, 0, time.UTC).Format(time.RFC3339Nano))
 	req.Header.Set("X-LabKit-Nonce", "nonce-http-quota")
 	req.Header.Set("X-LabKit-Signature", base64.StdEncoding.EncodeToString([]byte("signature")))
 	req.Header.Set("X-LabKit-Key-Fingerprint", "SHA256:test-fingerprint")
-	req.SetPathValue("labID", "sorting")
+	req.SetPathValue("labID", "perflab")
+	req.SetPathValue("problemID", "p1")
 
 	rr := httptest.NewRecorder()
 	handler.CreateSubmission(rr, req)
@@ -212,8 +217,9 @@ func TestSubmissionsHandlerReturnsSubmitPrecheck(t *testing.T) {
 		Personal: submitPrecheckPersonalService{},
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/api/labs/sorting/submit/precheck", nil)
-	req.SetPathValue("labID", "sorting")
+	req := httptest.NewRequest(http.MethodGet, "/api/labs/perflab/problems/p1/submit/precheck", nil)
+	req.SetPathValue("labID", "perflab")
+	req.SetPathValue("problemID", "p1")
 	req.Header.Set("X-LabKit-Key-Fingerprint", "SHA256:test-fingerprint")
 	req.Header.Set("X-LabKit-Timestamp", time.Date(2026, 3, 31, 12, 0, 0, 0, time.UTC).Format(time.RFC3339Nano))
 	req.Header.Set("X-LabKit-Nonce", "nonce-precheck")
@@ -235,6 +241,9 @@ func TestSubmissionsHandlerReturnsSubmitPrecheck(t *testing.T) {
 	if payload.LatestSubmission == nil || payload.LatestSubmission.ContentHash != "hash-latest" {
 		t.Fatalf("latest submission = %#v, want hash-latest", payload.LatestSubmission)
 	}
+	if want := (submissionsvc.ProblemRef{LabID: "perflab", ProblemID: "p1"}); service.precheckRef != want {
+		t.Fatalf("precheck ref = %+v, want %+v", service.precheckRef, want)
+	}
 }
 
 func TestSubmissionsHandlerMapsSubmitPrecheckLabNotFound(t *testing.T) {
@@ -244,8 +253,9 @@ func TestSubmissionsHandlerMapsSubmitPrecheckLabNotFound(t *testing.T) {
 		Personal: submitPrecheckPersonalService{},
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/api/labs/missing/submit/precheck", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/labs/missing/problems/p1/submit/precheck", nil)
 	req.SetPathValue("labID", "missing")
+	req.SetPathValue("problemID", "p1")
 	req.Header.Set("X-LabKit-Key-Fingerprint", "SHA256:test-fingerprint")
 	req.Header.Set("X-LabKit-Timestamp", time.Date(2026, 3, 31, 12, 0, 0, 0, time.UTC).Format(time.RFC3339Nano))
 	req.Header.Set("X-LabKit-Nonce", "nonce-precheck-missing")
@@ -258,7 +268,6 @@ func TestSubmissionsHandlerMapsSubmitPrecheckLabNotFound(t *testing.T) {
 }
 
 var _ SubmissionsService = (*capturingSubmissionsService)(nil)
-var _ = json.Valid
 
 func mustLoadHTTPTestLocation(t *testing.T, name string) *time.Location {
 	t.Helper()
@@ -283,20 +292,16 @@ func (submitPrecheckPersonalService) UpdateUserProfile(context.Context, int64, s
 	return personal.UserProfile{}, nil
 }
 
-func (submitPrecheckPersonalService) ListSubmissionHistory(context.Context, int64, string) (personal.HistoryResponse, error) {
+func (submitPrecheckPersonalService) ListSubmissionHistory(context.Context, int64, submissionsvc.ProblemRef) (personal.HistoryResponse, error) {
 	return personal.HistoryResponse{}, nil
 }
 
-func (submitPrecheckPersonalService) GetSubmissionDetail(context.Context, int64, string, uuid.UUID) (personal.SubmissionDetail, error) {
+func (submitPrecheckPersonalService) GetSubmissionDetail(context.Context, int64, submissionsvc.ProblemRef, uuid.UUID) (personal.SubmissionDetail, error) {
 	return personal.SubmissionDetail{}, nil
 }
 
-func (submitPrecheckPersonalService) UpdateNickname(context.Context, int64, string, string) (personal.Profile, error) {
-	return personal.Profile{}, nil
-}
-
-func (submitPrecheckPersonalService) UpdateTrack(context.Context, int64, string, string) (personal.Profile, error) {
-	return personal.Profile{}, nil
+func (submitPrecheckPersonalService) UpdateTrack(context.Context, int64, submissionsvc.ProblemRef, string) (personal.TrackChoice, error) {
+	return personal.TrackChoice{}, nil
 }
 
 func (submitPrecheckPersonalService) ListKeys(context.Context, int64) ([]personal.Key, error) {
@@ -329,8 +334,9 @@ func TestSubmissionsHandlerAcceptsBrowserSessionSubmission(t *testing.T) {
 	handler := &SubmissionsHandler{Service: service}
 
 	body, contentType := newMultipartSubmission(t, "kernel.c", "int main(void){return 0;}")
-	req := httptest.NewRequest(http.MethodPost, "/api/labs/perf/submit", body)
-	req.SetPathValue("labID", "perf")
+	req := httptest.NewRequest(http.MethodPost, "/api/labs/perflab/problems/p2/submit", body)
+	req.SetPathValue("labID", "perflab")
+	req.SetPathValue("problemID", "p2")
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set(webClientHeader, "web")
 	req = withBrowserSession(req, webSession(7, "2026001"))
@@ -345,8 +351,8 @@ func TestSubmissionsHandlerAcceptsBrowserSessionSubmission(t *testing.T) {
 		t.Fatalf("session calls = %d, signed calls = %d; want 1 and 0", service.sessionCalls, service.intakeCalls)
 	}
 	got := service.sessionInput
-	if got.LabID != "perf" || got.UserID != 7 {
-		t.Fatalf("session input = %+v, want lab perf user 7", got)
+	if got.LabID != "perflab" || got.ProblemID != "p2" || got.UserID != 7 {
+		t.Fatalf("session input = %+v, want perflab/p2 user 7", got)
 	}
 	if len(got.Files) != 1 || got.Files[0].Name != "kernel.c" || string(got.Files[0].Content) != "int main(void){return 0;}" {
 		t.Fatalf("files = %+v, want kernel.c with its content", got.Files)
@@ -358,8 +364,9 @@ func TestSubmissionsHandlerRejectsBrowserSessionSubmissionWithoutClientHeader(t 
 	handler := &SubmissionsHandler{Service: service}
 
 	body, contentType := newMultipartSubmission(t, "kernel.c", "x")
-	req := httptest.NewRequest(http.MethodPost, "/api/labs/perf/submit", body)
-	req.SetPathValue("labID", "perf")
+	req := httptest.NewRequest(http.MethodPost, "/api/labs/perflab/problems/p2/submit", body)
+	req.SetPathValue("labID", "perflab")
+	req.SetPathValue("problemID", "p2")
 	req.Header.Set("Content-Type", contentType)
 	req = withBrowserSession(req, webSession(7, "2026001"))
 	rr := httptest.NewRecorder()
@@ -369,5 +376,35 @@ func TestSubmissionsHandlerRejectsBrowserSessionSubmissionWithoutClientHeader(t 
 	assertStructuredErrorResponse(t, rr, http.StatusForbidden, "", "missing_client_header", webClientHeader+" header is required for browser-session writes")
 	if service.sessionCalls != 0 || service.intakeCalls != 0 {
 		t.Fatalf("service was called (session %d, signed %d); want no calls", service.sessionCalls, service.intakeCalls)
+	}
+}
+
+func TestSubmissionsHandlerMapsProblemErrors(t *testing.T) {
+	for _, tc := range []struct {
+		err         error
+		wantStatus  int
+		wantCode    string
+		wantMessage string
+	}{
+		{err: submissionsvc.ErrProblemNotFound, wantStatus: http.StatusNotFound, wantCode: "problem_not_found", wantMessage: "Problem not found"},
+		{err: submissionsvc.ErrProblemClosed, wantStatus: http.StatusConflict, wantCode: "problem_closed", wantMessage: "Problem is not open for submissions"},
+	} {
+		t.Run(tc.wantCode, func(t *testing.T) {
+			service := &capturingSubmissionsService{err: tc.err}
+			handler := &SubmissionsHandler{Service: service}
+
+			body, contentType := newMultipartSubmission(t, "kernel.c", "x")
+			req := httptest.NewRequest(http.MethodPost, "/api/labs/perflab/problems/p1/submit", body)
+			req.SetPathValue("labID", "perflab")
+			req.SetPathValue("problemID", "p1")
+			req.Header.Set("Content-Type", contentType)
+			req.Header.Set(webClientHeader, "web")
+			req = withBrowserSession(req, webSession(7, "2026001"))
+			rr := httptest.NewRecorder()
+
+			handler.CreateSubmission(rr, req)
+
+			assertStructuredErrorResponse(t, rr, tc.wantStatus, "", tc.wantCode, tc.wantMessage)
+		})
 	}
 }

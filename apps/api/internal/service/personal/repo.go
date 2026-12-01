@@ -31,8 +31,12 @@ func (r *repo) GetLab(ctx context.Context, labID string) (sqlc.Labs, error) {
 	return r.store.GetLab(ctx, labID)
 }
 
-func (r *repo) ListSubmissionsByUserLab(ctx context.Context, arg sqlc.ListSubmissionsByUserLabParams) ([]sqlc.Submissions, error) {
-	return r.store.ListSubmissionsByUserLab(ctx, arg)
+func (r *repo) ListProblemsByLab(ctx context.Context, labID string) ([]sqlc.Problems, error) {
+	return r.store.ListProblemsByLab(ctx, labID)
+}
+
+func (r *repo) ListSubmissionsByUserProblem(ctx context.Context, arg sqlc.ListSubmissionsByUserProblemParams) ([]sqlc.Submissions, error) {
+	return r.store.ListSubmissionsByUserProblem(ctx, arg)
 }
 
 func (r *repo) GetUserProfileByID(ctx context.Context, userID int64) (sqlc.Users, error) {
@@ -55,8 +59,8 @@ func (r *repo) ListScoresBySubmission(ctx context.Context, submissionID uuid.UUI
 	return r.store.ListScoresBySubmission(ctx, submissionID)
 }
 
-func (r *repo) ListScoresByUserLab(ctx context.Context, arg sqlc.ListScoresByUserLabParams) ([]sqlc.Scores, error) {
-	return r.store.ListScoresByUserLab(ctx, arg)
+func (r *repo) ListScoresByUserProblem(ctx context.Context, arg sqlc.ListScoresByUserProblemParams) ([]sqlc.Scores, error) {
+	return r.store.ListScoresByUserProblem(ctx, arg)
 }
 
 func (r *repo) GetUserKeyByFingerprint(ctx context.Context, fingerprint string) (sqlc.UserKeys, error) {
@@ -98,12 +102,8 @@ func (r *repo) ReserveNonce(ctx context.Context, nonce string) (bool, error) {
 	return tag.RowsAffected() == 1, nil
 }
 
-func (r *repo) UpsertLabProfileNickname(ctx context.Context, arg sqlc.UpsertLabProfileNicknameParams) (sqlc.LabProfiles, error) {
-	return r.store.UpsertLabProfileNickname(ctx, arg)
-}
-
-func (r *repo) UpsertLabProfileTrack(ctx context.Context, arg sqlc.UpsertLabProfileTrackParams) (sqlc.LabProfiles, error) {
-	return r.store.UpsertLabProfileTrack(ctx, arg)
+func (r *repo) UpsertProblemProfileTrack(ctx context.Context, arg sqlc.UpsertProblemProfileTrackParams) (sqlc.ProblemProfiles, error) {
+	return r.store.UpsertProblemProfileTrack(ctx, arg)
 }
 
 func (r *repo) ListUserKeys(ctx context.Context, userID int64) ([]sqlc.UserKeys, error) {

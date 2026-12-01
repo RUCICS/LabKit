@@ -5,35 +5,36 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"labkit.local/apps/api/internal/http/middleware"
 	adminsvc "labkit.local/apps/api/internal/service/admin"
+	submissionsvc "labkit.local/apps/api/internal/service/submissions"
 )
 
 type AdminService interface {
-	ExportGrades(context.Context, string) (adminsvc.ExportGradesResult, error)
-	Reevaluate(context.Context, string) (adminsvc.ReevaluateResult, error)
-	QueueStatus(context.Context, string) (adminsvc.QueueStatus, error)
-	GetLab(context.Context, string) (adminsvc.GetLabResult, error)
-	ResetLabQuota(context.Context, string) (adminsvc.ResetLabQuotaResult, error)
-	AdjustBonusQuota(context.Context, string, int, bool) (adminsvc.AdjustBonusQuotaResult, error)
-	ResetBonusQuota(context.Context, string, bool) (adminsvc.AdjustBonusQuotaResult, error)
+	ExportRanking(context.Context, submissionsvc.ProblemRef) (adminsvc.ExportRankingResult, error)
+	Reevaluate(context.Context, submissionsvc.ProblemRef) (adminsvc.ReevaluateResult, error)
+	QueueStatus(context.Context, submissionsvc.ProblemRef) (adminsvc.QueueStatus, error)
+	ResetQuota(context.Context, submissionsvc.ProblemRef) (adminsvc.ResetQuotaResult, error)
+	AdjustBonusQuota(context.Context, submissionsvc.ProblemRef, int, bool) (adminsvc.AdjustBonusQuotaResult, error)
+	ResetBonusQuota(context.Context, submissionsvc.ProblemRef, bool) (adminsvc.AdjustBonusQuotaResult, error)
 }
 
 type AdminHandler struct {
 	Service AdminService
 }
 
-func (h *AdminHandler) ExportGrades(w http.ResponseWriter, r *http.Request) {
+func (h *AdminHandler) ExportRanking(w http.ResponseWriter, r *http.Request) {
 	if h == nil || h.Service == nil {
 		middleware.WriteError(w, r, http.StatusInternalServerError, "internal_server_error", http.StatusText(http.StatusInternalServerError))
 		return
 	}
 
-	result, err := h.Service.ExportGrades(r.Context(), r.PathValue("labID"))
+	result, err := h.Service.ExportRanking(r.Context(), problemRef(r))
 	if err != nil {
 		h.writeError(w, r, err)
 		return
@@ -63,7 +64,7 @@ func (h *AdminHandler) Reevaluate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := h.Service.Reevaluate(r.Context(), r.PathValue("labID"))
+	result, err := h.Service.Reevaluate(r.Context(), problemRef(r))
 	if err != nil {
 		h.writeError(w, r, err)
 		return
@@ -77,7 +78,7 @@ func (h *AdminHandler) GetQueueStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := h.Service.QueueStatus(r.Context(), r.PathValue("labID"))
+	result, err := h.Service.QueueStatus(r.Context(), problemRef(r))
 	if err != nil {
 		h.writeError(w, r, err)
 		return
@@ -85,26 +86,12 @@ func (h *AdminHandler) GetQueueStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
-func (h *AdminHandler) GetLabDetail(w http.ResponseWriter, r *http.Request) {
+func (h *AdminHandler) ResetQuota(w http.ResponseWriter, r *http.Request) {
 	if h == nil || h.Service == nil {
 		middleware.WriteError(w, r, http.StatusInternalServerError, "internal_server_error", http.StatusText(http.StatusInternalServerError))
 		return
 	}
-
-	result, err := h.Service.GetLab(r.Context(), r.PathValue("labID"))
-	if err != nil {
-		h.writeError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, result)
-}
-
-func (h *AdminHandler) ResetLabQuota(w http.ResponseWriter, r *http.Request) {
-	if h == nil || h.Service == nil {
-		middleware.WriteError(w, r, http.StatusInternalServerError, "internal_server_error", http.StatusText(http.StatusInternalServerError))
-		return
-	}
-	result, err := h.Service.ResetLabQuota(r.Context(), r.PathValue("labID"))
+	result, err := h.Service.ResetQuota(r.Context(), problemRef(r))
 	if err != nil {
 		h.writeError(w, r, err)
 		return
@@ -129,7 +116,7 @@ func (h *AdminHandler) AdjustBonusQuota(w http.ResponseWriter, r *http.Request) 
 		middleware.WriteError(w, r, http.StatusBadRequest, "invalid_delta", "delta must be non-zero")
 		return
 	}
-	result, err := h.Service.AdjustBonusQuota(r.Context(), r.PathValue("labID"), body.Delta, body.DryRun)
+	result, err := h.Service.AdjustBonusQuota(r.Context(), problemRef(r), body.Delta, body.DryRun)
 	if err != nil {
 		h.writeError(w, r, err)
 		return
@@ -145,8 +132,13 @@ func (h *AdminHandler) ResetBonusQuota(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		DryRun bool `json:"dry_run"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
-	result, err := h.Service.ResetBonusQuota(r.Context(), r.PathValue("labID"), body.DryRun)
+	// The body is optional (an apply call sends none), but a body that is
+	// present must parse: a mangled dry run must not turn into a real reset.
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		middleware.WriteError(w, r, http.StatusBadRequest, "invalid_request_body", "Request body must be JSON")
+		return
+	}
+	result, err := h.Service.ResetBonusQuota(r.Context(), problemRef(r), body.DryRun)
 	if err != nil {
 		h.writeError(w, r, err)
 		return
@@ -158,8 +150,8 @@ func (h *AdminHandler) writeError(w http.ResponseWriter, r *http.Request, err er
 	switch {
 	case errors.Is(err, adminsvc.ErrLabNotFound):
 		middleware.WriteError(w, r, http.StatusNotFound, "lab_not_found", "Lab not found")
-	case errors.Is(err, adminsvc.ErrInvalidManifest):
-		middleware.WriteError(w, r, http.StatusBadRequest, "invalid_manifest", "Invalid manifest")
+	case errors.Is(err, adminsvc.ErrProblemNotFound):
+		middleware.WriteError(w, r, http.StatusNotFound, "problem_not_found", "Problem not found")
 	default:
 		middleware.WriteError(w, r, http.StatusInternalServerError, "internal_server_error", http.StatusText(http.StatusInternalServerError))
 	}

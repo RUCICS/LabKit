@@ -15,10 +15,6 @@ type ProfileHandler struct {
 	Service PersonalService
 }
 
-type updateNicknameRequest struct {
-	Nickname string `json:"nickname"`
-}
-
 type updateProfileRequest struct {
 	Nickname string `json:"nickname"`
 }
@@ -71,34 +67,6 @@ func (h *ProfileHandler) UpdateProfile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, profile)
 }
 
-func (h *ProfileHandler) UpdateNickname(w http.ResponseWriter, r *http.Request) {
-	if h == nil || h.Service == nil {
-		middleware.WriteError(w, r, http.StatusInternalServerError, "internal_server_error", http.StatusText(http.StatusInternalServerError))
-		return
-	}
-	body, err := readRequestBody(r)
-	if err != nil {
-		middleware.WriteError(w, r, http.StatusBadRequest, "invalid_request", "invalid request body")
-		return
-	}
-	user, ok := authenticateWritableRequest(w, r, h.Service, body)
-	if !ok {
-		return
-	}
-	var req updateNicknameRequest
-	if err := json.NewDecoder(bytes.NewReader(body)).Decode(&req); err != nil {
-		middleware.WriteError(w, r, http.StatusBadRequest, "invalid_request", "invalid request body")
-		return
-	}
-
-	profile, err := h.Service.UpdateNickname(r.Context(), user.UserID, r.PathValue("labID"), strings.TrimSpace(req.Nickname))
-	if err != nil {
-		h.writeError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, profile)
-}
-
 func (h *ProfileHandler) UpdateTrack(w http.ResponseWriter, r *http.Request) {
 	if h == nil || h.Service == nil {
 		middleware.WriteError(w, r, http.StatusInternalServerError, "internal_server_error", http.StatusText(http.StatusInternalServerError))
@@ -119,7 +87,7 @@ func (h *ProfileHandler) UpdateTrack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	profile, err := h.Service.UpdateTrack(r.Context(), user.UserID, r.PathValue("labID"), strings.TrimSpace(req.Track))
+	profile, err := h.Service.UpdateTrack(r.Context(), user.UserID, problemRef(r), strings.TrimSpace(req.Track))
 	if err != nil {
 		h.writeError(w, r, err)
 		return
@@ -133,6 +101,8 @@ func (h *ProfileHandler) writeError(w http.ResponseWriter, r *http.Request, err 
 		return
 	case errors.Is(err, personal.ErrLabNotFound):
 		middleware.WriteError(w, r, http.StatusNotFound, "lab_not_found", "Lab not found")
+	case errors.Is(err, personal.ErrProblemNotFound):
+		middleware.WriteError(w, r, http.StatusNotFound, "problem_not_found", "Problem not found")
 	case errors.Is(err, personal.ErrInvalidNickname):
 		middleware.WriteError(w, r, http.StatusBadRequest, "invalid_nickname", err.Error())
 	case errors.Is(err, personal.ErrInvalidTrack):

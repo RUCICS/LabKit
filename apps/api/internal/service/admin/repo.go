@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"labkit.local/apps/api/internal/service/submissions"
 	dbpkg "labkit.local/packages/go/db"
 	"labkit.local/packages/go/db/sqlc"
 
@@ -29,6 +30,10 @@ func (r *repo) GetLab(ctx context.Context, labID string) (sqlc.Labs, error) {
 	return r.store.GetLab(ctx, labID)
 }
 
+func (r *repo) ListProblemsByLab(ctx context.Context, labID string) ([]sqlc.Problems, error) {
+	return r.store.ListProblemsByLab(ctx, labID)
+}
+
 func (r *repo) GetSubmission(ctx context.Context, id uuid.UUID) (sqlc.Submissions, error) {
 	return r.store.GetSubmission(ctx, id)
 }
@@ -37,42 +42,48 @@ func (r *repo) GetUserByID(ctx context.Context, id int64) (sqlc.Users, error) {
 	return r.store.GetUserByID(ctx, id)
 }
 
-func (r *repo) ListLeaderboardByLab(ctx context.Context, labID string) ([]sqlc.Leaderboard, error) {
-	return r.store.ListLeaderboardByLab(ctx, labID)
+func (r *repo) ListLeaderboardByProblem(ctx context.Context, ref submissions.ProblemRef) ([]sqlc.Leaderboard, error) {
+	return r.store.ListLeaderboardByProblem(ctx, sqlc.ListLeaderboardByProblemParams{LabID: ref.LabID, ProblemID: ref.ProblemID})
 }
 
-func (r *repo) ListLabProfilesByLab(ctx context.Context, labID string) ([]sqlc.LabProfiles, error) {
-	return r.store.ListLabProfilesByLab(ctx, labID)
+func (r *repo) ListProblemProfilesByProblem(ctx context.Context, ref submissions.ProblemRef) ([]sqlc.ProblemProfiles, error) {
+	return r.store.ListProblemProfilesByProblem(ctx, sqlc.ListProblemProfilesByProblemParams{LabID: ref.LabID, ProblemID: ref.ProblemID})
 }
 
-func (r *repo) ListScoresByLab(ctx context.Context, labID string) ([]sqlc.Scores, error) {
-	return r.store.ListScoresByLab(ctx, labID)
+func (r *repo) ListScoresByProblem(ctx context.Context, ref submissions.ProblemRef) ([]sqlc.Scores, error) {
+	return r.store.ListScoresByProblem(ctx, sqlc.ListScoresByProblemParams{LabID: ref.LabID, ProblemID: ref.ProblemID})
 }
 
-func (r *repo) ListRecentEvaluationJobsByLab(ctx context.Context, arg sqlc.ListRecentEvaluationJobsByLabParams) ([]sqlc.ListRecentEvaluationJobsByLabRow, error) {
-	return r.store.ListRecentEvaluationJobsByLab(ctx, arg)
+func (r *repo) ListRecentEvaluationJobsByProblem(ctx context.Context, ref submissions.ProblemRef, limit int32) ([]sqlc.ListRecentEvaluationJobsByProblemRow, error) {
+	return r.store.ListRecentEvaluationJobsByProblem(ctx, sqlc.ListRecentEvaluationJobsByProblemParams{
+		LabID:     ref.LabID,
+		ProblemID: ref.ProblemID,
+		Limit:     limit,
+	})
 }
 
-func (r *repo) AdminResetLabQuotaToday(ctx context.Context, labID string, windowStart time.Time) (int64, error) {
-	return r.store.AdminResetLabQuotaToday(ctx, sqlc.AdminResetLabQuotaTodayParams{
-		LabID:     labID,
+func (r *repo) AdminResetProblemQuotaToday(ctx context.Context, ref submissions.ProblemRef, windowStart time.Time) (int64, error) {
+	return r.store.AdminResetProblemQuotaToday(ctx, sqlc.AdminResetProblemQuotaTodayParams{
+		LabID:     ref.LabID,
+		ProblemID: ref.ProblemID,
 		CreatedAt: pgtype.Timestamptz{Time: windowStart, Valid: true},
 	})
 }
 
-func (r *repo) CountLabParticipants(ctx context.Context, labID string) (int64, error) {
-	return r.store.CountLabParticipants(ctx, labID)
+func (r *repo) CountProblemParticipants(ctx context.Context, ref submissions.ProblemRef) (int64, error) {
+	return r.store.CountProblemParticipants(ctx, sqlc.CountProblemParticipantsParams{LabID: ref.LabID, ProblemID: ref.ProblemID})
 }
 
-func (r *repo) AdjustBonusQuotaForLab(ctx context.Context, labID string, delta int) (int64, error) {
-	return r.store.AdjustBonusQuotaForLab(ctx, sqlc.AdjustBonusQuotaForLabParams{
-		LabID: labID,
-		Delta: int32(delta),
+func (r *repo) AdjustBonusQuotaForProblem(ctx context.Context, ref submissions.ProblemRef, delta int) (int64, error) {
+	return r.store.AdjustBonusQuotaForProblem(ctx, sqlc.AdjustBonusQuotaForProblemParams{
+		LabID:     ref.LabID,
+		ProblemID: ref.ProblemID,
+		Delta:     int32(delta),
 	})
 }
 
-func (r *repo) ResetBonusQuotaForLab(ctx context.Context, labID string) (int64, error) {
-	return r.store.ResetBonusQuotaForLab(ctx, labID)
+func (r *repo) ResetBonusQuotaForProblem(ctx context.Context, ref submissions.ProblemRef) (int64, error) {
+	return r.store.ResetBonusQuotaForProblem(ctx, sqlc.ResetBonusQuotaForProblemParams{LabID: ref.LabID, ProblemID: ref.ProblemID})
 }
 
 func (r *repo) BeginTx(ctx context.Context) (Tx, error) {
@@ -88,8 +99,8 @@ type storeTx struct {
 	store *dbpkg.Store
 }
 
-func (tx *storeTx) ListLeaderboardByLab(ctx context.Context, labID string) ([]sqlc.Leaderboard, error) {
-	return tx.store.ListLeaderboardByLab(ctx, labID)
+func (tx *storeTx) ListLeaderboardByProblem(ctx context.Context, ref submissions.ProblemRef) ([]sqlc.Leaderboard, error) {
+	return tx.store.ListLeaderboardByProblem(ctx, sqlc.ListLeaderboardByProblemParams{LabID: ref.LabID, ProblemID: ref.ProblemID})
 }
 
 func (tx *storeTx) CreateFreeSubmission(ctx context.Context, arg sqlc.CreateFreeSubmissionParams) (sqlc.Submissions, error) {

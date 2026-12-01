@@ -159,6 +159,8 @@ func (h *GradeHandler) writeImportError(w http.ResponseWriter, r *http.Request, 
 		middleware.WriteError(w, r, http.StatusBadRequest, "invalid_csv", err.Error())
 	case errors.Is(err, gradesvc.ErrInvalidLab):
 		middleware.WriteError(w, r, http.StatusBadRequest, "invalid_request", "lab id is required")
+	case errors.Is(err, gradesvc.ErrLabNotFound):
+		middleware.WriteError(w, r, http.StatusNotFound, "lab_not_found", "Lab not found")
 	default:
 		middleware.WriteError(w, r, http.StatusInternalServerError, "internal_server_error", http.StatusText(http.StatusInternalServerError))
 	}

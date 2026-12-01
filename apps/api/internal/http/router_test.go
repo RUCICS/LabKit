@@ -1,14 +1,17 @@
 package httpapi
 
 import (
-	"bytes"
+	"cmp"
 	"context"
 	cryptorand "crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +20,7 @@ import (
 	labsvc "labkit.local/apps/api/internal/service/labs"
 	boardsvc "labkit.local/apps/api/internal/service/leaderboard"
 	personal "labkit.local/apps/api/internal/service/personal"
+	submissionsvc "labkit.local/apps/api/internal/service/submissions"
 	"labkit.local/packages/go/db/sqlc"
 
 	"github.com/jackc/pgx/v5"
@@ -174,13 +178,19 @@ func TestRouterWiresLeaderboardRoute(t *testing.T) {
 	handler := NewRouter(WithLeaderboardService(failingLeaderboardService{}))
 
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/labs/sorting/board", nil)
-	req.SetPathValue("labID", "sorting")
+	req := httptest.NewRequest(http.MethodGet, "/api/labs/perflab/problems/p2/board?by=speedup", nil)
 
 	handler.ServeHTTP(rr, req)
 
 	if rr.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d body=%s", rr.Code, http.StatusOK, rr.Body.String())
+	}
+	var board boardsvc.Board
+	if err := json.Unmarshal(rr.Body.Bytes(), &board); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if board.LabID != "perflab" || board.ProblemID != "p2" || board.SelectedMetric != "speedup" {
+		t.Fatalf("board = %+v, want perflab/p2 by speedup", board)
 	}
 }
 
@@ -246,14 +256,8 @@ func TestRouterLabsEndpointsAreReachableWithProvidedService(t *testing.T) {
 	service := labsvc.NewService(repo)
 	router := NewRouter(WithLabsService(service), WithAdminToken("secret-token"))
 
-	manifest := []byte(validLabManifestForHTTP(`
-visible = 2000-03-30T00:00:00Z
-open = 2000-03-31T00:00:00Z
-close = 2099-04-30T00:00:00Z
-`))
-
 	registerResponse := httptest.NewRecorder()
-	registerRequest := httptest.NewRequest(http.MethodPost, "/api/admin/labs", bytes.NewReader(manifest))
+	registerRequest := httptest.NewRequest(http.MethodPost, "/api/admin/labs", strings.NewReader(perflabTOML(false, openSchedule)))
 	registerRequest.Header.Set("Authorization", "Bearer secret-token")
 	router.ServeHTTP(registerResponse, registerRequest)
 
@@ -262,11 +266,7 @@ close = 2099-04-30T00:00:00Z
 	}
 
 	secondRegisterResponse := httptest.NewRecorder()
-	secondRegisterRequest := httptest.NewRequest(http.MethodPost, "/api/admin/labs", bytes.NewReader([]byte(nonStructuralLabManifestForHTTP(`
-visible = 2000-03-30T00:00:00Z
-open = 2000-03-31T00:00:00Z
-close = 2099-04-30T00:00:00Z
-`))))
+	secondRegisterRequest := httptest.NewRequest(http.MethodPost, "/api/admin/labs", strings.NewReader(perflabNonStructuralTOML(openSchedule)))
 	secondRegisterRequest.Header.Set("Authorization", "Bearer secret-token")
 	router.ServeHTTP(secondRegisterResponse, secondRegisterRequest)
 
@@ -281,14 +281,7 @@ close = 2099-04-30T00:00:00Z
 	}
 
 	var listPayload struct {
-		Labs []struct {
-			ID       string `json:"id"`
-			Manifest struct {
-				Eval struct {
-					Image string `json:"image"`
-				} `json:"eval"`
-			} `json:"manifest"`
-		} `json:"labs"`
+		Labs []labsvc.Lab `json:"labs"`
 	}
 	if err := json.Unmarshal(listResponse.Body.Bytes(), &listPayload); err != nil {
 		t.Fatalf("unmarshal GET /api/labs response: %v", err)
@@ -296,111 +289,45 @@ close = 2099-04-30T00:00:00Z
 	if len(listPayload.Labs) != 1 {
 		t.Fatalf("len(labs) = %d, want 1", len(listPayload.Labs))
 	}
-	if listPayload.Labs[0].ID != "sorting" {
-		t.Fatalf("lab id = %q, want %q", listPayload.Labs[0].ID, "sorting")
+	lab := listPayload.Labs[0]
+	if lab.ID != "perflab" || len(lab.Problems) != 2 || lab.Problems[0].ID != "p1" || lab.Problems[1].ID != "p2" {
+		t.Fatalf("lab = %s with problems %+v, want perflab with p1, p2", lab.ID, lab.Problems)
 	}
-	if listPayload.Labs[0].Manifest.Eval.Image != "" {
-		t.Fatalf("public eval image = %q, want empty", listPayload.Labs[0].Manifest.Eval.Image)
-	}
+	assertNoEvaluatorImage(t, listResponse.Body.String())
 
 	detailResponse := httptest.NewRecorder()
-	detailRequest := httptest.NewRequest(http.MethodGet, "/api/labs/sorting", nil)
+	detailRequest := httptest.NewRequest(http.MethodGet, "/api/labs/perflab", nil)
 	router.ServeHTTP(detailResponse, detailRequest)
 
 	if detailResponse.Code != http.StatusOK {
-		t.Fatalf("GET /api/labs/sorting status = %d, want %d body=%s", detailResponse.Code, http.StatusOK, detailResponse.Body.String())
+		t.Fatalf("GET /api/labs/perflab status = %d, want %d body=%s", detailResponse.Code, http.StatusOK, detailResponse.Body.String())
+	}
+	assertNoEvaluatorImage(t, detailResponse.Body.String())
+	if upper := regexp.MustCompile(`"[A-Z][A-Za-z]*":`).FindString(detailResponse.Body.String()); upper != "" {
+		t.Fatalf("GET /api/labs/perflab has Go-style key %s: %s", upper, detailResponse.Body.String())
 	}
 
 	updateResponse := httptest.NewRecorder()
-	updateRequest := httptest.NewRequest(http.MethodPut, "/api/admin/labs/sorting", bytes.NewReader([]byte(nonStructuralLabManifestForHTTP(`
-visible = 2000-03-30T00:00:00Z
-open = 2000-03-31T00:00:00Z
-close = 2099-04-30T00:00:00Z
-`))))
+	updateRequest := httptest.NewRequest(http.MethodPut, "/api/admin/labs/perflab", strings.NewReader(perflabNonStructuralTOML(openSchedule)))
 	updateRequest.Header.Set("Authorization", "Bearer secret-token")
 	router.ServeHTTP(updateResponse, updateRequest)
 
 	if updateResponse.Code != http.StatusOK {
-		t.Fatalf("PUT /api/admin/labs/sorting status = %d, want %d body=%s", updateResponse.Code, http.StatusOK, updateResponse.Body.String())
+		t.Fatalf("PUT /api/admin/labs/perflab status = %d, want %d body=%s", updateResponse.Code, http.StatusOK, updateResponse.Body.String())
+	}
+	var updated labsvc.Lab
+	if err := json.Unmarshal(updateResponse.Body.Bytes(), &updated); err != nil {
+		t.Fatalf("unmarshal PUT response: %v", err)
+	}
+	if updated.Name != "Perf Lab Renamed" || updated.Problems[0].Quota.Daily != 10 {
+		t.Fatalf("updated lab = %+v, want renamed with p1 daily 10", updated)
 	}
 }
 
-func TestRouterRegistersV1AliasRoutes(t *testing.T) {
-	repo := newHTTPFakeLabRepository()
-	service := labsvc.NewService(repo)
-	router := NewRouter(WithLabsService(service), WithAdminToken("secret-token"))
-
-	manifest := []byte(validLabManifestForHTTP(`
-visible = 2000-03-30T00:00:00Z
-open = 2000-03-31T00:00:00Z
-close = 2099-04-30T00:00:00Z
-`))
-	registerResponse := httptest.NewRecorder()
-	registerRequest := httptest.NewRequest(http.MethodPost, "/api/admin/labs", bytes.NewReader(manifest))
-	registerRequest.Header.Set("Authorization", "Bearer secret-token")
-	router.ServeHTTP(registerResponse, registerRequest)
-	if registerResponse.Code != http.StatusCreated {
-		t.Fatalf("POST /api/admin/labs status = %d, want %d body=%s", registerResponse.Code, http.StatusCreated, registerResponse.Body.String())
-	}
-
-	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/labs/sorting", nil)
-	router.ServeHTTP(rr, req)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("GET /api/v1/labs/sorting status = %d, want %d body=%s", rr.Code, http.StatusOK, rr.Body.String())
-	}
-
-	var payload map[string]any
-	if err := json.Unmarshal(rr.Body.Bytes(), &payload); err != nil {
-		t.Fatalf("unmarshal response: %v", err)
-	}
-	if _, ok := payload["manifest"]; !ok {
-		t.Fatalf("payload missing manifest")
-	}
-}
-
-func TestRouterV2LabsEndpointsReturnLowercaseManifestKeys(t *testing.T) {
-	repo := newHTTPFakeLabRepository()
-	service := labsvc.NewService(repo)
-	router := NewRouter(WithLabsService(service), WithAdminToken("secret-token"))
-
-	manifest := []byte(validLabManifestForHTTP(`
-visible = 2000-03-30T00:00:00Z
-open = 2000-03-31T00:00:00Z
-close = 2099-04-30T00:00:00Z
-`))
-	registerResponse := httptest.NewRecorder()
-	registerRequest := httptest.NewRequest(http.MethodPost, "/api/admin/labs", bytes.NewReader(manifest))
-	registerRequest.Header.Set("Authorization", "Bearer secret-token")
-	router.ServeHTTP(registerResponse, registerRequest)
-	if registerResponse.Code != http.StatusCreated {
-		t.Fatalf("POST /api/admin/labs status = %d, want %d body=%s", registerResponse.Code, http.StatusCreated, registerResponse.Body.String())
-	}
-
-	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/v2/labs/sorting", nil)
-	router.ServeHTTP(rr, req)
-	if rr.Code != http.StatusOK {
-		t.Fatalf("GET /api/v2/labs/sorting status = %d, want %d body=%s", rr.Code, http.StatusOK, rr.Body.String())
-	}
-
-	var payload map[string]any
-	if err := json.Unmarshal(rr.Body.Bytes(), &payload); err != nil {
-		t.Fatalf("unmarshal response: %v", err)
-	}
-	manifestAny, ok := payload["manifest"]
-	if !ok {
-		t.Fatalf("payload missing manifest")
-	}
-	manifestMap, ok := manifestAny.(map[string]any)
-	if !ok {
-		t.Fatalf("manifest is not an object")
-	}
-	if _, ok := manifestMap["schedule"]; !ok {
-		t.Fatalf("manifest missing schedule")
-	}
-	if _, ok := manifestMap["Schedule"]; ok {
-		t.Fatalf("manifest unexpectedly contains Schedule (Go-style key)")
+func assertNoEvaluatorImage(t *testing.T, body string) {
+	t.Helper()
+	if strings.Contains(body, "labkit-perf-") || strings.Contains(body, `"image"`) {
+		t.Fatalf("public response exposes evaluator image: %s", body)
 	}
 }
 
@@ -417,16 +344,12 @@ func TestRouterAdminLabEndpointsRequireBearerToken(t *testing.T) {
 	}{
 		{name: "post missing token", method: http.MethodPost, path: "/api/admin/labs"},
 		{name: "post wrong token", method: http.MethodPost, path: "/api/admin/labs", token: "Bearer wrong-token"},
-		{name: "put missing token", method: http.MethodPut, path: "/api/admin/labs/sorting"},
-		{name: "put wrong token", method: http.MethodPut, path: "/api/admin/labs/sorting", token: "Bearer wrong-token"},
+		{name: "put missing token", method: http.MethodPut, path: "/api/admin/labs/perflab"},
+		{name: "put wrong token", method: http.MethodPut, path: "/api/admin/labs/perflab", token: "Bearer wrong-token"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rr := httptest.NewRecorder()
-			req := httptest.NewRequest(tc.method, tc.path, bytes.NewReader([]byte(validLabManifestForHTTP(`
-visible = 2000-03-30T00:00:00Z
-open = 2000-03-31T00:00:00Z
-close = 2099-04-30T00:00:00Z
-`))))
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(perflabTOML(false, openSchedule)))
 			if tc.token != "" {
 				req.Header.Set("Authorization", tc.token)
 			}
@@ -444,11 +367,7 @@ func TestRouterAdminLabEndpointsAcceptCaseInsensitiveBearerScheme(t *testing.T) 
 	router := NewRouter(WithLabsService(service), WithAdminToken("secret-token"))
 
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/admin/labs", bytes.NewReader([]byte(validLabManifestForHTTP(`
-visible = 2000-03-30T00:00:00Z
-open = 2000-03-31T00:00:00Z
-close = 2099-04-30T00:00:00Z
-`))))
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/labs", strings.NewReader(perflabTOML(false, openSchedule)))
 	req.Header.Set("Authorization", "bearer secret-token")
 
 	router.ServeHTTP(rr, req)
@@ -484,7 +403,7 @@ func TestRouterReturnsBadRequestForInvalidManifest(t *testing.T) {
 	router := NewRouter(WithLabsService(service), WithAdminToken("secret-token"))
 
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/admin/labs", bytes.NewReader([]byte("not toml")))
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/labs", strings.NewReader("not toml"))
 	req.Header.Set("Authorization", "Bearer secret-token")
 	router.ServeHTTP(rr, req)
 
@@ -504,7 +423,7 @@ func TestRouterReturnsBadRequestForInvalidManifest(t *testing.T) {
 	if payload.Error.Code != "invalid_manifest" {
 		t.Fatalf("error code = %q, want %q", payload.Error.Code, "invalid_manifest")
 	}
-	if !strings.Contains(payload.Error.Message, "invalid manifest: parse manifest:") {
+	if !strings.Contains(payload.Error.Message, "invalid manifest: parse lab manifest:") {
 		t.Fatalf("error message = %q, want parse prefix", payload.Error.Message)
 	}
 }
@@ -592,25 +511,107 @@ func (s failingLabsService) ListPublicLabs(context.Context) ([]labsvc.Lab, error
 	return nil, s.err
 }
 
+func (s failingLabsService) ListAllLabs(context.Context) ([]labsvc.Lab, error) {
+	return nil, s.err
+}
+
 func (s failingLabsService) GetPublicLab(context.Context, string) (labsvc.Lab, error) {
 	return labsvc.Lab{}, s.err
 }
 
+func (s failingLabsService) GetLabManifest(context.Context, string) (labsvc.LabManifest, error) {
+	return labsvc.LabManifest{}, s.err
+}
+
 type failingLeaderboardService struct{}
 
-func (failingLeaderboardService) GetBoard(_ context.Context, labID, by string, _ int64) (boardsvc.Board, error) {
+func (failingLeaderboardService) GetBoard(_ context.Context, ref submissionsvc.ProblemRef, by string, _ int64) (boardsvc.Board, error) {
 	return boardsvc.Board{
-		LabID:          labID,
+		LabID:          ref.LabID,
+		ProblemID:      ref.ProblemID,
 		SelectedMetric: by,
 	}, nil
 }
 
+func (failingLeaderboardService) Standings(context.Context, string, int64) ([]boardsvc.Standing, error) {
+	return nil, nil
+}
+
+// httpFakeLabRepository is an in-memory labs.Repository. A transaction
+// works on a copy that replaces the repository only when fn succeeds.
 type httpFakeLabRepository struct {
-	labs map[string]sqlc.Labs
+	labs     map[string]sqlc.Labs
+	problems map[string][]sqlc.Problems
+	// withSubmissions marks "lab/problem" pairs that have submissions.
+	withSubmissions map[string]bool
 }
 
 func newHTTPFakeLabRepository() *httpFakeLabRepository {
-	return &httpFakeLabRepository{labs: map[string]sqlc.Labs{}}
+	return &httpFakeLabRepository{
+		labs:            map[string]sqlc.Labs{},
+		problems:        map[string][]sqlc.Problems{},
+		withSubmissions: map[string]bool{},
+	}
+}
+
+// seed stores a lab as the labs service would have registered it.
+func (r *httpFakeLabRepository) seed(t *testing.T, doc string) {
+	t.Helper()
+	lab, problems := storedLab(t, doc)
+	r.labs[lab.ID] = lab
+	r.problems[lab.ID] = problems
+}
+
+func (r *httpFakeLabRepository) WithTx(_ context.Context, fn func(labsvc.TxRepository) error) error {
+	tx := &httpFakeLabRepository{
+		labs:            maps.Clone(r.labs),
+		problems:        map[string][]sqlc.Problems{},
+		withSubmissions: r.withSubmissions,
+	}
+	for id, rows := range r.problems {
+		tx.problems[id] = slices.Clone(rows)
+	}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	r.labs, r.problems = tx.labs, tx.problems
+	return nil
+}
+
+func (r *httpFakeLabRepository) GetLab(_ context.Context, id string) (sqlc.Labs, error) {
+	row, ok := r.labs[id]
+	if !ok {
+		return sqlc.Labs{}, pgx.ErrNoRows
+	}
+	return row, nil
+}
+
+func (r *httpFakeLabRepository) ListProblemsByLab(_ context.Context, labID string) ([]sqlc.Problems, error) {
+	rows := slices.Clone(r.problems[labID])
+	slices.SortFunc(rows, func(a, b sqlc.Problems) int { return cmp.Compare(a.Position, b.Position) })
+	return rows, nil
+}
+
+func (r *httpFakeLabRepository) ListLabs(_ context.Context) ([]sqlc.Labs, error) {
+	items := slices.Collect(maps.Values(r.labs))
+	slices.SortFunc(items, func(a, b sqlc.Labs) int { return cmp.Compare(a.ID, b.ID) })
+	return items, nil
+}
+
+func (r *httpFakeLabRepository) ListProblems(ctx context.Context) ([]sqlc.Problems, error) {
+	labs, err := r.ListLabs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var items []sqlc.Problems
+	for _, lab := range labs {
+		rows, err := r.ListProblemsByLab(ctx, lab.ID)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, rows...)
+	}
+	return items, nil
 }
 
 func (r *httpFakeLabRepository) CreateLab(_ context.Context, arg sqlc.CreateLabParams) (sqlc.Labs, error) {
@@ -624,23 +625,7 @@ func (r *httpFakeLabRepository) CreateLab(_ context.Context, arg sqlc.CreateLabP
 	return row, nil
 }
 
-func (r *httpFakeLabRepository) GetLab(_ context.Context, id string) (sqlc.Labs, error) {
-	row, ok := r.labs[id]
-	if !ok {
-		return sqlc.Labs{}, pgx.ErrNoRows
-	}
-	return row, nil
-}
-
-func (r *httpFakeLabRepository) ListLabs(_ context.Context) ([]sqlc.Labs, error) {
-	items := make([]sqlc.Labs, 0, len(r.labs))
-	for _, lab := range r.labs {
-		items = append(items, lab)
-	}
-	return items, nil
-}
-
-func (r *httpFakeLabRepository) UpdateLabManifest(_ context.Context, arg sqlc.UpdateLabManifestParams) error {
+func (r *httpFakeLabRepository) UpdateLab(_ context.Context, arg sqlc.UpdateLabParams) error {
 	row, ok := r.labs[arg.ID]
 	if !ok {
 		return pgx.ErrNoRows
@@ -652,66 +637,47 @@ func (r *httpFakeLabRepository) UpdateLabManifest(_ context.Context, arg sqlc.Up
 	return nil
 }
 
-func validLabManifestForHTTP(schedule string) string {
-	return `
-[lab]
-id = "sorting"
-name = "Sorting Lab"
-
-[submit]
-files = ["main.py"]
-max_size = "1MB"
-
-[eval]
-image = "ghcr.io/labkit/sorting:1"
-timeout = 60
-
-[quota]
-daily = 3
-free = ["build_failed"]
-
-[[metric]]
-id = "runtime_ms"
-name = "Runtime"
-sort = "asc"
-unit = "ms"
-
-[board]
-rank_by = "runtime_ms"
-pick = false
-
-[schedule]
-` + schedule
+func (r *httpFakeLabRepository) CreateProblem(_ context.Context, arg sqlc.CreateProblemParams) (sqlc.Problems, error) {
+	row := sqlc.Problems{
+		LabID:    arg.LabID,
+		ID:       arg.ID,
+		Name:     arg.Name,
+		Manifest: append([]byte(nil), arg.Manifest...),
+		Position: arg.Position,
+	}
+	r.problems[arg.LabID] = append(r.problems[arg.LabID], row)
+	return row, nil
 }
 
-func nonStructuralLabManifestForHTTP(schedule string) string {
-	return `
-[lab]
-id = "sorting"
-name = "Sorting Lab Renamed"
-
-[submit]
-files = ["main.py"]
-max_size = "1MB"
-
-[eval]
-image = "ghcr.io/labkit/sorting:2"
-timeout = 120
-
-[quota]
-daily = 10
-free = ["build_failed", "rejected"]
-
-[[metric]]
-id = "runtime_ms"
-name = "Runtime v2"
-sort = "asc"
-unit = "milliseconds"
-
-[board]
-rank_by = "runtime_ms"
-pick = true
-
-[schedule]
-` + schedule
+func (r *httpFakeLabRepository) UpdateProblem(_ context.Context, arg sqlc.UpdateProblemParams) error {
+	rows := r.problems[arg.LabID]
+	for i := range rows {
+		if rows[i].ID == arg.ID {
+			rows[i].Name = arg.Name
+			rows[i].Manifest = append([]byte(nil), arg.Manifest...)
+			rows[i].Position = arg.Position
+			return nil
+		}
+	}
+	return pgx.ErrNoRows
 }
+
+func (r *httpFakeLabRepository) ProblemHasSubmissions(_ context.Context, arg sqlc.ProblemHasSubmissionsParams) (bool, error) {
+	return r.withSubmissions[arg.LabID+"/"+arg.ProblemID], nil
+}
+
+func (r *httpFakeLabRepository) DeleteProblemProfiles(context.Context, sqlc.DeleteProblemProfilesParams) error {
+	return nil
+}
+
+func (r *httpFakeLabRepository) DeleteProblemBonusQuota(context.Context, sqlc.DeleteProblemBonusQuotaParams) error {
+	return nil
+}
+
+func (r *httpFakeLabRepository) DeleteProblem(_ context.Context, arg sqlc.DeleteProblemParams) error {
+	r.problems[arg.LabID] = slices.DeleteFunc(r.problems[arg.LabID], func(p sqlc.Problems) bool { return p.ID == arg.ID })
+	return nil
+}
+
+var _ labsvc.Repository = (*httpFakeLabRepository)(nil)
+var _ labsvc.TxRepository = (*httpFakeLabRepository)(nil)

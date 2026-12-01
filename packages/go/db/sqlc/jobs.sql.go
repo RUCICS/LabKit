@@ -65,12 +65,13 @@ func (q *Queries) GetNextQueuedEvaluationJob(ctx context.Context) (EvaluationJob
 	return i, err
 }
 
-const listRecentEvaluationJobsByLab = `-- name: ListRecentEvaluationJobsByLab :many
+const listRecentEvaluationJobsByProblem = `-- name: ListRecentEvaluationJobsByProblem :many
 SELECT
     ej.id,
     ej.submission_id,
     s.user_id,
     s.lab_id,
+    s.problem_id,
     ej.status,
     ej.attempts,
     ej.available_at,
@@ -82,21 +83,23 @@ SELECT
     ej.updated_at
 FROM evaluation_jobs ej
 JOIN submissions s ON s.id = ej.submission_id
-WHERE s.lab_id = $1
+WHERE s.lab_id = $1 AND s.problem_id = $2
 ORDER BY ej.updated_at DESC, ej.created_at DESC
-LIMIT $2
+LIMIT $3
 `
 
-type ListRecentEvaluationJobsByLabParams struct {
-	LabID string `json:"lab_id"`
-	Limit int32  `json:"limit"`
+type ListRecentEvaluationJobsByProblemParams struct {
+	LabID     string `json:"lab_id"`
+	ProblemID string `json:"problem_id"`
+	Limit     int32  `json:"limit"`
 }
 
-type ListRecentEvaluationJobsByLabRow struct {
+type ListRecentEvaluationJobsByProblemRow struct {
 	ID           uuid.UUID          `json:"id"`
 	SubmissionID uuid.UUID          `json:"submission_id"`
 	UserID       int64              `json:"user_id"`
 	LabID        string             `json:"lab_id"`
+	ProblemID    string             `json:"problem_id"`
 	Status       string             `json:"status"`
 	Attempts     int32              `json:"attempts"`
 	AvailableAt  pgtype.Timestamptz `json:"available_at"`
@@ -108,20 +111,21 @@ type ListRecentEvaluationJobsByLabRow struct {
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
 }
 
-func (q *Queries) ListRecentEvaluationJobsByLab(ctx context.Context, arg ListRecentEvaluationJobsByLabParams) ([]ListRecentEvaluationJobsByLabRow, error) {
-	rows, err := q.db.Query(ctx, listRecentEvaluationJobsByLab, arg.LabID, arg.Limit)
+func (q *Queries) ListRecentEvaluationJobsByProblem(ctx context.Context, arg ListRecentEvaluationJobsByProblemParams) ([]ListRecentEvaluationJobsByProblemRow, error) {
+	rows, err := q.db.Query(ctx, listRecentEvaluationJobsByProblem, arg.LabID, arg.ProblemID, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListRecentEvaluationJobsByLabRow{}
+	items := []ListRecentEvaluationJobsByProblemRow{}
 	for rows.Next() {
-		var i ListRecentEvaluationJobsByLabRow
+		var i ListRecentEvaluationJobsByProblemRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.SubmissionID,
 			&i.UserID,
 			&i.LabID,
+			&i.ProblemID,
 			&i.Status,
 			&i.Attempts,
 			&i.AvailableAt,

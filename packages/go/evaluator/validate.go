@@ -36,7 +36,7 @@ func ExtractLastLine(stdout []byte) ([]byte, error) {
 }
 
 // ParseResult extracts the last stdout line, decodes it, and validates it.
-func ParseResult(m *manifest.Manifest, stdout []byte) (Result, error) {
+func ParseResult(m *manifest.Problem, stdout []byte) (Result, error) {
 	line, err := ExtractLastLine(stdout)
 	if err != nil {
 		return Result{}, err
@@ -53,7 +53,7 @@ func ParseResult(m *manifest.Manifest, stdout []byte) (Result, error) {
 }
 
 // ValidateResult validates the evaluator payload against the protocol contract.
-func ValidateResult(m *manifest.Manifest, result Result) error {
+func ValidateResult(m *manifest.Problem, result Result) error {
 	if m == nil {
 		return fmt.Errorf("manifest is required")
 	}
@@ -76,7 +76,7 @@ func ValidateResult(m *manifest.Manifest, result Result) error {
 }
 
 // ValidateScores checks that scored metrics exactly match the manifest declaration.
-func ValidateScores(m *manifest.Manifest, scores map[string]float64) error {
+func ValidateScores(m *manifest.Problem, scores map[string]float64) error {
 	if m == nil {
 		return fmt.Errorf("manifest is required")
 	}
