@@ -1304,6 +1304,33 @@ textarea.input {
   color: var(--text-2);
 }
 
+/* ::: details blocks: folded hints */
+.markdown details {
+  margin: 0 0 12px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.markdown summary {
+  padding: 9px 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.markdown summary:hover {
+  color: var(--accent);
+}
+
+.markdown details[open] > summary {
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.markdown details[open] {
+  padding-bottom: 2px;
+}
+
 .markdown code {
   padding: 1px 5px;
   border-radius: 4px;
