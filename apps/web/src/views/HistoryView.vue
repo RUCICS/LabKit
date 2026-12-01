@@ -259,7 +259,9 @@ onBeforeUnmount(stopPolling);
 
     <section v-else-if="history.length === 0" class="state" data-testid="history-empty">
       <p class="state__title">还没有提交</p>
-      <p class="state__desc">在网页上提交，或在终端里运行 <code>labkit submit {{ problem.id }}</code>。</p>
+      <p class="state__desc">
+        在网页上提交，或在终端里运行 <code>labkit submit {{ problem.id }}</code>（<RouterLink to="/cli">安装命令行工具</RouterLink>）。
+      </p>
       <RouterLink
         v-if="problem.phase === 'open'"
         :to="`${problemPath(lab.id, problem.id)}/submit`"

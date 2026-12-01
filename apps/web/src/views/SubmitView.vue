@@ -123,6 +123,7 @@ watch(() => [props.labId, props.problemId] as const, () => void loadQuota(), { i
         <div class="submit-view__rules">
           <div class="panel__label">也可以用命令行</div>
           <code class="submit-view__cli">labkit submit {{ problem.id }}</code>
+          <RouterLink to="/cli" class="submit-view__install">还没安装？安装命令行工具 →</RouterLink>
         </div>
         <p class="muted submit-view__note">在题目目录里可以省略 <span class="mono">{{ problem.id }}</span>，文件按题目配置自动收集。</p>
         <p class="muted submit-view__note">提交后会跳到「提交记录」，结果出来前无需刷新页面。</p>
@@ -164,6 +165,13 @@ watch(() => [props.labId, props.problemId] as const, () => void loadQuota(), { i
 
 .submit-view__rules .panel__label {
   margin-bottom: 2px;
+}
+
+.submit-view__install {
+  display: inline-block;
+  margin-top: 8px;
+  color: var(--accent);
+  font-size: 12.5px;
 }
 
 .submit-view__cli {

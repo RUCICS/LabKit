@@ -79,6 +79,7 @@ const scheduleNote = computed(() => {
         <div class="panel__label">命令行</div>
         <code class="intro__cli">labkit submit {{ problem.id }}</code>
         <code class="intro__cli">labkit board {{ problem.id }}</code>
+        <RouterLink to="/cli" class="intro__install" data-testid="cli-install-link">还没安装？安装命令行工具 →</RouterLink>
       </div>
     </aside>
   </div>
@@ -95,6 +96,11 @@ const scheduleNote = computed(() => {
   font-family: var(--font-sans) !important;
   font-size: 13px;
   font-weight: 400 !important;
+}
+
+.intro__install {
+  color: var(--accent);
+  font-size: 12.5px;
 }
 
 .intro__note {

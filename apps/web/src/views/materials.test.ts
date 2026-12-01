@@ -41,6 +41,7 @@ describe('materials', () => {
       ['w1.zip', '/api/labs/perflab/materials/w1.zip'],
       ['perflab.zip', '/api/labs/perflab/materials/perflab.zip']
     ]);
+    expect(el.querySelector('[data-testid="cli-install-link"]')?.getAttribute('href')).toBe('/cli');
     unmount();
   });
 

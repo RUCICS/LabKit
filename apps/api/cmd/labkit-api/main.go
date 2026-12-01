@@ -43,10 +43,14 @@ func main() {
 	if artifactRoot == "" {
 		artifactRoot = "artifacts"
 	}
-	// Optional: without it, manifests may not declare materials.
-	var materialStore *storage.FileStore
+	// Optional: without them, manifests may not declare materials and the
+	// CLI install endpoints report that no build is published.
+	var materialStore, cliStore *storage.FileStore
 	if root := os.Getenv("LABKIT_MATERIALS_ROOT"); root != "" {
 		materialStore = storage.NewFileStore(root)
+	}
+	if root := os.Getenv("LABKIT_CLI_ROOT"); root != "" {
+		cliStore = storage.NewFileStore(root)
 	}
 
 	poolConfig, err := db.ResolvePoolConfigFromEnv(os.Getenv)
@@ -103,6 +107,7 @@ func main() {
 			httpapi.WithAdminToken(adminToken),
 			httpapi.WithDevMode(devMode),
 			httpapi.WithMaterialStore(materialStore),
+			httpapi.WithCLIStore(cliStore),
 		),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,

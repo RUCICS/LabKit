@@ -30,12 +30,20 @@ type routerConfig struct {
 	webSessionService  *websession.Service
 	browserSessions    BrowserSessions
 	materialStore      *storage.FileStore
+	cliStore           *storage.FileStore
 }
 
 // WithMaterialStore enables lab material downloads and uploads.
 func WithMaterialStore(store *storage.FileStore) RouterOption {
 	return func(cfg *routerConfig) {
 		cfg.materialStore = store
+	}
+}
+
+// WithCLIStore enables serving CLI builds to the install scripts.
+func WithCLIStore(store *storage.FileStore) RouterOption {
+	return func(cfg *routerConfig) {
+		cfg.cliStore = store
 	}
 }
 
@@ -147,6 +155,7 @@ func NewRouter(options ...RouterOption) *Router {
 
 	registerAPIRoutes(mux, labsHandler, leaderboardHandler, submissionsHandler, historyHandler, profileHandler, keysHandler, adminHandler, gradeHandler, adminGuard)
 	registerMaterialRoutes(mux, &MaterialsHandler{Labs: cfg.labsService, Store: cfg.materialStore}, adminGuard)
+	registerCLIRoutes(mux, &CLIHandler{Store: cfg.cliStore}, adminGuard)
 
 	// Old CLI builds call the removed versioned prefixes. Tell them to
 	// upgrade instead of answering 404.
@@ -261,6 +270,18 @@ func registerAPIRoutes(
 func registerMaterialRoutes(mux *http.ServeMux, materials *MaterialsHandler, adminGuard func(http.Handler) http.Handler) {
 	mux.HandleFunc("GET /api/labs/{labID}/materials/{name}", materials.Download)
 	mux.Handle("PUT /api/admin/labs/{labID}/materials/{name}", adminGuard(http.HandlerFunc(materials.Upload)))
+}
+
+// registerCLIRoutes serves the CLI install scripts and the builds they
+// download. They sit under /api/ so every proxy in front of the API (Caddy,
+// nginx, the Vite dev server) already routes them.
+func registerCLIRoutes(mux *http.ServeMux, cli *CLIHandler, adminGuard func(http.Handler) http.Handler) {
+	mux.HandleFunc("GET /api/cli/install.sh", cli.InstallScript)
+	mux.HandleFunc("GET /api/cli/install.ps1", cli.InstallScript)
+	mux.HandleFunc("GET /api/cli/latest", cli.Latest)
+	mux.HandleFunc("GET /api/cli/dist/{version}/{name}", cli.Dist)
+	mux.Handle("PUT /api/admin/cli/dist/{version}/{name}", adminGuard(http.HandlerFunc(cli.UploadDist)))
+	mux.Handle("PUT /api/admin/cli/latest", adminGuard(http.HandlerFunc(cli.SetLatest)))
 }
 
 func outdatedClient(w http.ResponseWriter, r *http.Request) {

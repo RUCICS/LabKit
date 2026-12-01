@@ -26,6 +26,36 @@ go run ./apps/cli/cmd/labkit --server-url http://localhost:8083 --lab local-smok
 
 如果材料包根目录已经有 `.labkit/config.toml`，就可以省掉 `--server-url` 和 `--lab`；在题目目录里连题号都不用写。
 
+## 0. 安装
+
+学生在自己的电脑上运行一行命令即可（把地址换成你们的 LabKit 服务器）：
+
+```bash
+curl -fsSL https://lab.example/api/cli/install.sh | sh      # macOS、Linux、WSL
+```
+
+```powershell
+irm https://lab.example/api/cli/install.ps1 | iex           # Windows PowerShell
+```
+
+安装脚本会：
+
+- 识别系统和处理器架构，从这台服务器下载对应的 `labkit`，按 `checksums.txt` 校验 SHA-256；
+- 装到 `~/.labkit/bin`（Windows 为 `%USERPROFILE%\.labkit\bin`）；
+- 把这个目录加入 `PATH`：bash 写 `~/.bashrc` 和登录 shell 的启动文件，zsh 写 `${ZDOTDIR:-~}/.zshrc`，fish 写 `conf.d/labkit.fish`，其他 shell 写 `~/.profile`；Windows 写当前用户的 PATH。
+
+安装脚本不改 `labkit` 自己的配置。之后运行一次 `labkit --server-url https://lab.example auth`：认证成功后这台服务器会成为默认服务器。在带 `.labkit/config.toml` 的材料包里，直接 `labkit auth` 也可以。
+
+脚本可以重复运行（用来更新），不会重复添加 PATH。`LABKIT_INSTALL_DIR`、`LABKIT_VERSION`、`LABKIT_NO_MODIFY_PATH=1` 可以改变默认行为。网页上的「命令行工具」页（`/cli`）给出了带本站地址的安装命令。
+
+服务器端需要先发布一个版本：在能访问 GitHub 的机器上运行
+
+```bash
+LABKIT_SERVER_URL=https://lab.example LABKIT_ADMIN_TOKEN=... scripts/publish-cli.sh v1.0.0
+```
+
+它把这个 release 的全部安装包和 `checksums.txt` 上传到服务器（需要 `LABKIT_CLI_ROOT`，`deploy/docker-compose.yml` 已配置），再把 `/api/cli/latest` 指向这个版本。
+
 ## 1. CLI 能做什么
 
 当前 `labkit` 提供这些命令：

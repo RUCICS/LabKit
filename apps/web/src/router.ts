@@ -3,6 +3,7 @@ import AdminLabsView from './views/AdminLabsView.vue';
 import AdminLoginView from './views/AdminLoginView.vue';
 import AdminQueueView from './views/AdminQueueView.vue';
 import AuthConfirmView from './views/AuthConfirmView.vue';
+import CliView from './views/CliView.vue';
 import DeviceAuthView from './views/DeviceAuthView.vue';
 import GradeView from './views/GradeView.vue';
 import GradesIndexView from './views/GradesIndexView.vue';
@@ -80,6 +81,11 @@ export function createAppRouter(history = createWebHistory()) {
         path: '/login',
         name: 'login',
         component: LoginView
+      },
+      {
+        path: '/cli',
+        name: 'cli',
+        component: CliView
       },
       {
         path: '/grade',

@@ -13,6 +13,15 @@ describe('router', () => {
     expect(router.currentRoute.value.query.token).toBe('secret');
   });
 
+  it('routes /cli to the command-line tool page', async () => {
+    const router = createAppRouter(createMemoryHistory());
+
+    await router.push('/cli');
+    await router.isReady();
+
+    expect(router.currentRoute.value.name).toBe('cli');
+  });
+
   it('routes /auth/device to the device auth screen', async () => {
     const router = createAppRouter(createMemoryHistory());
 
