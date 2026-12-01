@@ -209,7 +209,8 @@ WITH reclaimed AS (
         started_at = NULL,
         progress = NULL,
         updated_at = NOW()
-    WHERE status = 'running' AND worker_id = $1
+    WHERE status = 'running'
+      AND (worker_id = $1::text OR starts_with(worker_id, $1::text || '/'))
     RETURNING submission_id
 )
 UPDATE submissions
@@ -220,9 +221,10 @@ WHERE submissions.id = reclaimed.submission_id
 RETURNING submissions.id
 `
 
-// Requeue the jobs a worker held when it stopped. The interruption was not
-// the job's doing, so the claim does not count as an attempt.
-func (q *Queries) ReclaimWorkerEvaluationJobs(ctx context.Context, workerID pgtype.Text) ([]uuid.UUID, error) {
+// Requeue the jobs a worker held when it stopped: those claimed under its
+// id or one of its slots' ids ("<id>/<n>"). The interruption was not the
+// job's doing, so the claim does not count as an attempt.
+func (q *Queries) ReclaimWorkerEvaluationJobs(ctx context.Context, workerID string) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, reclaimWorkerEvaluationJobs, workerID)
 	if err != nil {
 		return nil, err

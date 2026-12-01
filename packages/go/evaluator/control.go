@@ -83,6 +83,10 @@ type Progress struct {
 	Steps          []Step         `json:"steps,omitempty"`
 	Exclusive      ExclusiveState `json:"exclusive,omitempty"`
 	ExclusiveSince *time.Time     `json:"exclusive_since,omitempty"`
+	// ExclusiveSeconds is how long the evaluation has held the exclusive
+	// section so far, not counting a hold in progress. The platform uses
+	// it to estimate waits: the section, not the slots, is the bottleneck.
+	ExclusiveSeconds float64 `json:"exclusive_seconds,omitempty"`
 }
 
 // Action tells the runner what a control message asks of it.
@@ -281,6 +285,9 @@ func (c *Control) step(msg controlMessage) (Action, error) {
 }
 
 func (c *Control) setExclusive(state ExclusiveState) {
+	if c.progress.Exclusive == ExclusiveHeld && state == ExclusiveNone {
+		c.progress.ExclusiveSeconds += c.now().UTC().Sub(*c.progress.ExclusiveSince).Seconds()
+	}
 	c.progress.Exclusive = state
 	if state == ExclusiveNone {
 		c.progress.ExclusiveSince = nil

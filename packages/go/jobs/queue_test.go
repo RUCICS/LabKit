@@ -571,11 +571,12 @@ func TestQueueReclaimRequeuesOnlyThatWorkersJobsWithoutAnAttempt(t *testing.T) {
 			t.Fatalf("Enqueue() error = %v", err)
 		}
 	}
-	mine, err := queue.Claim(tctx, "worker-a")
+	mine, err := queue.Claim(tctx, "worker-a/2")
 	if err != nil {
 		t.Fatalf("Claim() error = %v", err)
 	}
-	if _, err := queue.Claim(tctx, "worker-b"); err != nil {
+	// "worker-ab" shares the prefix but is another worker.
+	if _, err := queue.Claim(tctx, "worker-ab/1"); err != nil {
 		t.Fatalf("Claim() error = %v", err)
 	}
 	if _, err := pool.Exec(tctx, `UPDATE submissions SET status = 'running', started_at = NOW()`); err != nil {

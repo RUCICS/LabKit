@@ -46,6 +46,9 @@ type RunRequest struct {
 	// control message changes it. It is called from the goroutine reading
 	// the evaluator's stderr and must not block.
 	OnProgress func(evaluator.Progress)
+	// Order is when the submission was made; the exclusive section is
+	// granted in this order.
+	Order time.Time
 }
 
 type RunResult struct {
@@ -68,6 +71,11 @@ type DockerRunner struct {
 	// quota alone lets the timed process migrate between cores and throttles
 	// multi-threaded submissions mid-measurement.
 	CPUSet string
+	// Mems pins their memory to these NUMA nodes (docker --cpuset-mems).
+	Mems string
+	// Exclusive, when set, is the section evaluators ask for over the
+	// control channel; containers move onto it from CPUSet and back.
+	Exclusive *Exclusive
 	// SecurityOpts are passed as docker --security-opt, e.g.
 	// "seccomp=unconfined" for an evaluator image that installs its own,
 	// stricter seccomp filter on the processes running student code.
@@ -111,30 +119,47 @@ func (r DockerRunner) Evaluate(ctx context.Context, req RunRequest) (RunResult, 
 	if err != nil {
 		return RunResult{}, labkit.WrapSystemError("create control token", err)
 	}
-	containerID, err := createContainer(ctx, execRunner, r.WorkerID, token, req.Image, r.Memory, r.CPUs, r.CPUSet, r.SecurityOpts)
+	containerID, err := createContainer(ctx, execRunner, r.WorkerID, token, req.Image, r.Memory, r.CPUs, r.CPUSet, r.Mems, r.SecurityOpts)
 	if err != nil {
 		return RunResult{}, labkit.WrapSystemError("create evaluator container", err)
 	}
+	runCtx, abort := context.WithCancelCause(ctx)
+	defer abort(nil)
+	hold := &exclusiveHold{
+		section:     r.Exclusive,
+		exec:        execRunner,
+		containerID: containerID,
+		order:       req.Order,
+		shared:      cpuPlacement{cpus: r.CPUSet, mems: r.Mems, quota: valueOrDefault(r.CPUs, defaultCPULimit)},
+		ctx:         runCtx,
+		abort:       abort,
+	}
+	// The section is handed on only after the container is gone, so the
+	// next evaluation never times alongside this one.
+	defer hold.finish()
 	defer removeContainer(execRunner, containerID)
 
 	if err := copySubmission(ctx, execRunner, containerID, stagedSubmissionDir); err != nil {
 		return RunResult{}, labkit.WrapSystemError("copy submission into evaluator container", err)
 	}
 
-	timeoutCtx, cancelTimeout := context.WithTimeout(ctx, timeout)
-	defer cancelTimeout()
-	runCtx, abort := context.WithCancelCause(timeoutCtx)
-	defer abort(nil)
-	session := newControlSession(token, req.OnProgress, abort)
+	// The limit runs only while the evaluation does: waiting for the
+	// exclusive section pauses it.
+	hold.budget = startBudget(timeout, func() { abort(context.DeadlineExceeded) })
+	defer hold.budget.stop()
+	session := newControlSession(token, req.OnProgress, abort, hold)
 	stdout, err := startContainer(runCtx, execRunner, containerID, session)
-	if violation := session.violation(); violation != nil {
+	cause := context.Cause(runCtx)
+	switch violation := session.violation(); {
+	case violation != nil:
 		return RunResult{Stdout: stdout}, labkit.WrapEvaluatorError("evaluator broke the control protocol", violation)
-	}
-	if errors.Is(runCtx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
-		return RunResult{Stdout: stdout}, labkit.WrapSystemError("evaluator execution interrupted", context.Canceled)
-	}
-	if errors.Is(runCtx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+	case ctx.Err() != nil:
+		return RunResult{Stdout: stdout}, labkit.WrapSystemError("evaluator execution interrupted", ctx.Err())
+	case errors.Is(cause, context.DeadlineExceeded):
 		return RunResult{Stdout: stdout}, labkit.WrapEvaluatorError("evaluator timed out", context.DeadlineExceeded)
+	case cause != nil:
+		// The worker stopped it, e.g. failing to move it between cores.
+		return RunResult{Stdout: stdout}, cause
 	}
 	if err != nil {
 		return RunResult{Stdout: stdout}, labkit.WrapEvaluatorError("evaluator exited abnormally", err)
@@ -158,9 +183,9 @@ func (r DockerRunner) workspaces() TempDirManager {
 	return r.Workspaces
 }
 
-func createContainer(ctx context.Context, execRunner commandExecutor, workerID, token, image, memory, cpus, cpuset string, securityOpts []string) (string, error) {
+func createContainer(ctx context.Context, execRunner commandExecutor, workerID, token, image, memory, cpus, cpuset, mems string, securityOpts []string) (string, error) {
 	var stdout bytes.Buffer
-	if err := execRunner.Run(ctx, nil, &stdout, io.Discard, "docker", createArgs(workerID, token, image, memory, cpus, cpuset, securityOpts)...); err != nil {
+	if err := execRunner.Run(ctx, nil, &stdout, io.Discard, "docker", createArgs(workerID, token, image, memory, cpus, cpuset, mems, securityOpts)...); err != nil {
 		return "", err
 	}
 
@@ -229,7 +254,7 @@ func removeContainer(execRunner commandExecutor, containerID string) {
 	_ = execRunner.Run(cleanupCtx, nil, io.Discard, io.Discard, "docker", "rm", "-f", containerID)
 }
 
-func createArgs(workerID, token, image, memory, cpus, cpuset string, securityOpts []string) []string {
+func createArgs(workerID, token, image, memory, cpus, cpuset, mems string, securityOpts []string) []string {
 	args := []string{
 		"create",
 		"--network=none",
@@ -242,6 +267,9 @@ func createArgs(workerID, token, image, memory, cpus, cpuset string, securityOpt
 	}
 	if cpuset != "" {
 		args = append(args, "--cpuset-cpus", cpuset)
+	}
+	if mems != "" {
+		args = append(args, "--cpuset-mems", mems)
 	}
 	for _, opt := range securityOpts {
 		args = append(args, "--security-opt", opt)

@@ -84,14 +84,15 @@ func (q *Queue) UpdateProgress(ctx context.Context, jobID uuid.UUID, workerID st
 	return err
 }
 
-// Reclaim requeues the jobs workerID held when it stopped, without counting
-// that claim as an attempt, and returns how many it requeued. A worker calls
+// Reclaim requeues the jobs workerID or any of its slots ("<workerID>/<n>")
+// held when it stopped, without counting that claim as an attempt, and
+// returns how many it requeued. A worker calls
 // it on startup: nothing else ever moves a job out of running.
 func (q *Queue) Reclaim(ctx context.Context, workerID string) (int, error) {
 	if err := validateWorkerID(workerID); err != nil {
 		return 0, err
 	}
-	ids, err := sqlc.New(q.pool).ReclaimWorkerEvaluationJobs(ctx, textValue(workerID))
+	ids, err := sqlc.New(q.pool).ReclaimWorkerEvaluationJobs(ctx, workerID)
 	if err != nil {
 		return 0, err
 	}

@@ -639,7 +639,7 @@ func TestControlSessionDropsOverlongLinesAndKeepsReading(t *testing.T) {
 	t.Parallel()
 
 	var reports int
-	s := newControlSession("tok", func(evaluator.Progress) { reports++ }, func(error) {})
+	s := newControlSession("tok", func(evaluator.Progress) { reports++ }, func(error) {}, nil)
 	long := strings.Repeat("x", maxControlLine+10)
 	plan := `@labkit tok {"type":"plan","steps":[{"id":"a","title":"甲"}]}`
 	// Split across writes the way a pipe may deliver it.
@@ -673,7 +673,7 @@ echo '@labkit tok {"type":"release"}' >&2
 echo '{"verdict":"build_failed"}'`
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	session := newControlSession("tok", nil, func(error) {})
+	session := newControlSession("tok", nil, func(error) {}, nil)
 	stdout, err := startContainer(ctx, shellExecutor{script: script}, "container-123", session)
 	if err != nil {
 		t.Fatalf("startContainer() error = %v (ctx: %v)", err, ctx.Err())

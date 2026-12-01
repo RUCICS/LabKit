@@ -47,8 +47,9 @@ func (r *progressReporter) report(p evaluator.Progress) {
 	}
 }
 
-// stop ends the reporter; progress not yet written is dropped, since the
-// job is about to finish or go back to the queue.
+// stop ends the reporter after writing any progress not yet written: the
+// final progress records how long the job held the exclusive section,
+// which wait estimates are drawn from.
 func (r *progressReporter) stop() {
 	close(r.quit)
 	<-r.done
@@ -56,32 +57,37 @@ func (r *progressReporter) stop() {
 
 func (r *progressReporter) run(ctx context.Context, store progressStore, jobID uuid.UUID, workerID string, interval time.Duration) {
 	defer close(r.done)
-	for {
-		select {
-		case <-r.quit:
-			return
-		case <-ctx.Done():
-			return
-		case <-r.wake:
-		}
+	write := func() {
 		r.mu.Lock()
 		p := r.latest
 		r.latest = nil
 		r.mu.Unlock()
 		if p == nil {
-			continue
+			return
 		}
 		body, err := json.Marshal(p)
 		if err != nil {
 			panic(err) // Progress holds only strings, numbers and times
 		}
-		// Progress is for display only: a failed write must not fail the
-		// evaluation, and the next report overwrites it anyway.
+		// Progress serves display and estimates only: a failed write must
+		// not fail the evaluation, and the next report overwrites it.
 		if err := store.UpdateProgress(ctx, jobID, workerID, body); err != nil {
 			log.Printf("labkit worker %q: store progress of job %s: %v", workerID, jobID, err)
 		}
+	}
+	for {
 		select {
 		case <-r.quit:
+			write()
+			return
+		case <-ctx.Done():
+			return
+		case <-r.wake:
+		}
+		write()
+		select {
+		case <-r.quit:
+			write()
 			return
 		case <-ctx.Done():
 			return

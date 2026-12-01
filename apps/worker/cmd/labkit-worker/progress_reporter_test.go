@@ -56,3 +56,24 @@ func TestProgressReporterWritesTheLatestProgressAtMostOncePerInterval(t *testing
 		t.Fatalf("second write done = %d, want the latest (9)", last.Steps[0].Done)
 	}
 }
+
+func TestProgressReporterWritesThePendingProgressWhenStopped(t *testing.T) {
+	store := &recordingProgressStore{wrote: make(chan struct{}, 16)}
+	r := startProgressReporter(context.Background(), store, uuid.New(), "worker-1", time.Hour)
+	r.report(evaluator.Progress{ExclusiveSeconds: 1})
+	<-store.wrote
+	// Inside the interval: held back until stop.
+	r.report(evaluator.Progress{ExclusiveSeconds: 12.5})
+	r.stop()
+
+	if len(store.writes) != 2 {
+		t.Fatalf("writes = %d, want the pending one written on stop", len(store.writes))
+	}
+	var last evaluator.Progress
+	if err := json.Unmarshal(store.writes[1], &last); err != nil {
+		t.Fatalf("decode write: %v", err)
+	}
+	if last.ExclusiveSeconds != 12.5 {
+		t.Fatalf("final write = %+v", last)
+	}
+}

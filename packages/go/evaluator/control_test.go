@@ -70,6 +70,10 @@ func TestControlFollowsPlanStepsAndExclusiveSection(t *testing.T) {
 	if p.Exclusive != ExclusiveNone || p.ExclusiveSince != nil {
 		t.Fatalf("exclusive after release = %q %v", p.Exclusive, p.ExclusiveSince)
 	}
+	// The test clock ticks a second per reading: granted, one step, released.
+	if p.ExclusiveSeconds != 2 {
+		t.Fatalf("exclusive seconds = %v, want 2", p.ExclusiveSeconds)
+	}
 }
 
 func TestControlIgnoresLinesWithoutTheToken(t *testing.T) {

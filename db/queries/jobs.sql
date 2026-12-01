@@ -53,8 +53,9 @@ WHERE id = $1
   AND worker_id = $2;
 
 -- name: ReclaimWorkerEvaluationJobs :many
--- Requeue the jobs a worker held when it stopped. The interruption was not
--- the job's doing, so the claim does not count as an attempt.
+-- Requeue the jobs a worker held when it stopped: those claimed under its
+-- id or one of its slots' ids ("<id>/<n>"). The interruption was not the
+-- job's doing, so the claim does not count as an attempt.
 WITH reclaimed AS (
     UPDATE evaluation_jobs
     SET status = 'queued',
@@ -63,7 +64,8 @@ WITH reclaimed AS (
         started_at = NULL,
         progress = NULL,
         updated_at = NOW()
-    WHERE status = 'running' AND worker_id = $1
+    WHERE status = 'running'
+      AND (worker_id = sqlc.arg(worker_id)::text OR starts_with(worker_id, sqlc.arg(worker_id)::text || '/'))
     RETURNING submission_id
 )
 UPDATE submissions

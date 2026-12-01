@@ -105,7 +105,7 @@ func (h *runtimeHandler) Handle(ctx context.Context, job *sqlc.EvaluationJobs) e
 
 	imageDigest, _ := h.resolveImageDigest(ctx, parsed.Eval.Image)
 	progress := startProgressReporter(ctx, h.queue, job.ID, h.workerID, h.progressInterval())
-	result, err := h.evaluate(ctx, submission, parsed, progress.report)
+	result, err := h.evaluate(ctx, job, submission, parsed, progress.report)
 	progress.stop()
 	// A system fault, or an evaluator reporting one of its own (verdict
 	// "error"), says nothing about the submission and may not recur, so the
@@ -173,7 +173,7 @@ func loadProblem(ctx context.Context, queries dbpkg.LabReader, submission sqlc.S
 	return problem, nil
 }
 
-func (h *runtimeHandler) evaluate(ctx context.Context, submission sqlc.Submissions, parsed *manifest.Problem, onProgress func(evaluator.Progress)) (evaluator.Result, error) {
+func (h *runtimeHandler) evaluate(ctx context.Context, job *sqlc.EvaluationJobs, submission sqlc.Submissions, parsed *manifest.Problem, onProgress func(evaluator.Progress)) (evaluator.Result, error) {
 	archivePath := filepath.Join(h.artifactRoot, filepath.FromSlash(submission.ArtifactKey))
 	archive, err := os.ReadFile(archivePath)
 	if err != nil {
@@ -202,6 +202,7 @@ func (h *runtimeHandler) evaluate(ctx context.Context, submission sqlc.Submissio
 		Timeout:       time.Duration(parsed.Eval.Timeout) * time.Second,
 		Manifest:      parsed,
 		OnProgress:    onProgress,
+		Order:         job.CreatedAt.Time,
 	})
 	if err != nil {
 		return evaluator.Result{}, err

@@ -60,7 +60,14 @@ type realWorkerOptions struct {
 	memoryLimit   string
 	cpuLimit      string
 	cpuSet        string
+	mems          string
 	securityOpts  []string
+	// slots is how many evaluations run at once.
+	slots int
+	// exclusiveCPUs and exclusiveMems name the exclusive section; empty
+	// means none, and every request for it is granted at once.
+	exclusiveCPUs string
+	exclusiveMems string
 }
 
 var newLoop = func(cfg loopConfig) loopRunner {
@@ -107,7 +114,11 @@ func run(ctx context.Context, workerID string) error {
 		})
 	}
 
-	return runRealWorker(ctx, realWorkerOptions{
+	slots, err := resolveSlots()
+	if err != nil {
+		return err
+	}
+	opts := realWorkerOptions{
 		workerID:      resolvedWorkerID,
 		pollInterval:  pollInterval,
 		runOnce:       runOnce,
@@ -115,8 +126,21 @@ func run(ctx context.Context, workerID string) error {
 		memoryLimit:   strings.TrimSpace(os.Getenv("LABKIT_WORKER_MEMORY_LIMIT")),
 		cpuLimit:      strings.TrimSpace(os.Getenv("LABKIT_WORKER_CPU_LIMIT")),
 		cpuSet:        strings.TrimSpace(os.Getenv("LABKIT_WORKER_CPUSET")),
+		mems:          strings.TrimSpace(os.Getenv("LABKIT_WORKER_MEMS")),
 		securityOpts:  splitList(os.Getenv("LABKIT_WORKER_SECURITY_OPTS")),
-	})
+		slots:         slots,
+		exclusiveCPUs: strings.TrimSpace(os.Getenv("LABKIT_WORKER_EXCLUSIVE_CPUSET")),
+		exclusiveMems: strings.TrimSpace(os.Getenv("LABKIT_WORKER_EXCLUSIVE_MEMS")),
+	}
+	// A container moves back from the exclusive section to the shared
+	// cores, so those must be named.
+	if opts.exclusiveCPUs != "" && opts.cpuSet == "" {
+		return fmt.Errorf("LABKIT_WORKER_EXCLUSIVE_CPUSET needs LABKIT_WORKER_CPUSET for the shared cores")
+	}
+	if opts.exclusiveMems != "" && opts.exclusiveCPUs == "" {
+		return fmt.Errorf("LABKIT_WORKER_EXCLUSIVE_MEMS needs LABKIT_WORKER_EXCLUSIVE_CPUSET")
+	}
+	return runRealWorker(ctx, opts)
 }
 
 func defaultRunDevWorker(ctx context.Context, opts devWorkerOptions) error {
@@ -197,24 +221,36 @@ func defaultRunRealWorker(ctx context.Context, opts realWorkerOptions) error {
 	}
 
 	queue := jobs.New(pool)
-	handler := &runtimeHandler{
-		workerID:     opts.workerID,
-		queue:        queue,
-		queries:      sqlc.New(pool),
-		persister:    evaluation.NewService(evaluation.NewRepository(pool)),
-		artifactRoot: artifactRoot,
-		now:          time.Now,
-		runner: runtime.DockerRunner{
-			WorkerID:     opts.workerID,
-			Memory:       opts.memoryLimit,
-			CPUs:         opts.cpuLimit,
-			CPUSet:       opts.cpuSet,
-			SecurityOpts: opts.securityOpts,
-			Workspaces: runtime.TempDirManager{
-				Root: opts.workspaceRoot,
-			},
+	runner := runtime.DockerRunner{
+		WorkerID:     opts.workerID,
+		Memory:       opts.memoryLimit,
+		CPUs:         opts.cpuLimit,
+		CPUSet:       opts.cpuSet,
+		Mems:         opts.mems,
+		SecurityOpts: opts.securityOpts,
+		Workspaces: runtime.TempDirManager{
+			Root: opts.workspaceRoot,
 		},
-		imageInspector: dockerImageInspector{},
+	}
+	if opts.exclusiveCPUs != "" {
+		runner.Exclusive = &runtime.Exclusive{CPUs: opts.exclusiveCPUs, Mems: opts.exclusiveMems}
+		if _, err := runner.Exclusive.CPUCount(); err != nil {
+			return fmt.Errorf("LABKIT_WORKER_EXCLUSIVE_CPUSET: %w", err)
+		}
+	}
+	// Each slot claims jobs under its own id, so a job always names the
+	// slot running it; containers carry the worker's id for cleanup.
+	handlerFor := func(slotID string) *runtimeHandler {
+		return &runtimeHandler{
+			workerID:       slotID,
+			queue:          queue,
+			queries:        sqlc.New(pool),
+			persister:      evaluation.NewService(evaluation.NewRepository(pool)),
+			artifactRoot:   artifactRoot,
+			now:            time.Now,
+			runner:         runner,
+			imageInspector: dockerImageInspector{},
+		}
 	}
 	if err := runtime.RemoveWorkerContainers(ctx, opts.workerID); err != nil {
 		return err
@@ -224,19 +260,60 @@ func defaultRunRealWorker(ctx context.Context, opts realWorkerOptions) error {
 	}
 
 	if opts.runOnce {
-		log.Printf("labkit worker processing one job for worker %q", opts.workerID)
-		return runOneShot(ctx, queue, opts.workerID, handler)
+		slotID := slotWorkerID(opts.workerID, 1)
+		log.Printf("labkit worker processing one job for worker %q", slotID)
+		return runOneShot(ctx, queue, slotID, handlerFor(slotID))
 	}
 
-	log.Printf("labkit worker ready for worker %q", opts.workerID)
+	log.Printf("labkit worker ready for worker %q with %d slot(s), exclusive section %q", opts.workerID, opts.slots, opts.exclusiveCPUs)
+	loops := make([]loopRunner, opts.slots)
+	for i := range loops {
+		slotID := slotWorkerID(opts.workerID, i+1)
+		loops[i] = newLoop(loopConfig{
+			workerID:     slotID,
+			pollInterval: opts.pollInterval,
+			queue:        queue,
+			handler:      handlerFor(slotID),
+		})
+	}
+	return runLoops(ctx, loops)
+}
 
-	loop := newLoop(loopConfig{
-		workerID:     opts.workerID,
-		pollInterval: opts.pollInterval,
-		queue:        queue,
-		handler:      handler,
-	})
-	return loop.Run(ctx)
+func slotWorkerID(workerID string, slot int) string {
+	return fmt.Sprintf("%s/%d", workerID, slot)
+}
+
+// runLoops runs the slots' loops until one fails or ctx ends; a failure
+// stops the others, since the worker exits and restarts as a whole.
+func runLoops(ctx context.Context, loops []loopRunner) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	errs := make(chan error, len(loops))
+	for _, loop := range loops {
+		go func() { errs <- loop.Run(ctx) }()
+	}
+	var first error
+	for range loops {
+		if err := <-errs; err != nil && first == nil {
+			first = err
+			cancel()
+		}
+	}
+	return first
+}
+
+// resolveSlots reads LABKIT_WORKER_SLOTS, the number of evaluations run at
+// once; unset means one.
+func resolveSlots() (int, error) {
+	raw := strings.TrimSpace(os.Getenv("LABKIT_WORKER_SLOTS"))
+	if raw == "" {
+		return 1, nil
+	}
+	slots, err := strconv.Atoi(raw)
+	if err != nil || slots < 1 {
+		return 0, fmt.Errorf("invalid LABKIT_WORKER_SLOTS: %q", raw)
+	}
+	return slots, nil
 }
 
 // reclaim requeues the jobs a previous run of this worker was evaluating

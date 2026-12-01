@@ -34,17 +34,24 @@ type controlSession struct {
 	ctl        *evaluator.Control
 	onProgress func(evaluator.Progress)
 	abort      context.CancelCauseFunc
+	hold       *exclusiveHold
 	replies    io.WriteCloser
 	partial    []byte
 	skipping   bool
 	err        error
 }
 
-func newControlSession(token string, onProgress func(evaluator.Progress), abort context.CancelCauseFunc) *controlSession {
+// newControlSession follows one evaluator's channel. hold takes it through
+// the exclusive section; nil grants every request at once.
+func newControlSession(token string, onProgress func(evaluator.Progress), abort context.CancelCauseFunc, hold *exclusiveHold) *controlSession {
+	if hold == nil {
+		hold = &exclusiveHold{}
+	}
 	return &controlSession{
 		ctl:        evaluator.NewControl(token, time.Now),
 		onProgress: onProgress,
 		abort:      abort,
+		hold:       hold,
 	}
 }
 
@@ -95,9 +102,23 @@ func (s *controlSession) line(b []byte) {
 		return
 	case evaluator.ActionAcquire:
 		s.report()
-		s.ctl.Granted()
-		s.reply(evaluator.GrantLine)
+		s.hold.acquire(s.granted)
+		return
+	case evaluator.ActionRelease:
+		s.hold.release()
 	}
+	s.report()
+}
+
+// granted answers the pending acquire once the section is the evaluator's.
+func (s *controlSession) granted() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return
+	}
+	s.ctl.Granted()
+	s.reply(evaluator.GrantLine)
 	s.report()
 }
 

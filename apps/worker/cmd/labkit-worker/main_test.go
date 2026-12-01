@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -127,6 +128,10 @@ func TestRunDelegatesToRealWorkerByDefault(t *testing.T) {
 	t.Setenv("LABKIT_WORKER_CPU_LIMIT", "1.5")
 	t.Setenv("LABKIT_WORKER_CPUSET", "1,3,5,7")
 	t.Setenv("LABKIT_WORKER_SECURITY_OPTS", "seccomp=unconfined, no-new-privileges ,")
+	t.Setenv("LABKIT_WORKER_SLOTS", "3")
+	t.Setenv("LABKIT_WORKER_MEMS", "0")
+	t.Setenv("LABKIT_WORKER_EXCLUSIVE_CPUSET", "9,11")
+	t.Setenv("LABKIT_WORKER_EXCLUSIVE_MEMS", "1")
 
 	previousRunRealWorker := runRealWorker
 	t.Cleanup(func() {
@@ -156,6 +161,9 @@ func TestRunDelegatesToRealWorkerByDefault(t *testing.T) {
 		}
 		if len(opts.securityOpts) != 2 || opts.securityOpts[0] != "seccomp=unconfined" || opts.securityOpts[1] != "no-new-privileges" {
 			t.Fatalf("securityOpts = %q", opts.securityOpts)
+		}
+		if opts.slots != 3 || opts.mems != "0" || opts.exclusiveCPUs != "9,11" || opts.exclusiveMems != "1" {
+			t.Fatalf("slots %d mems %q exclusive %q/%q", opts.slots, opts.mems, opts.exclusiveCPUs, opts.exclusiveMems)
 		}
 		return nil
 	}
@@ -231,4 +239,48 @@ type fakeOneShotHandler struct {
 func (h *fakeOneShotHandler) Handle(context.Context, *sqlc.EvaluationJobs) error {
 	h.handleCalls++
 	return h.err
+}
+
+func TestRunRejectsAnIncompleteExclusiveSection(t *testing.T) {
+	t.Setenv("LABKIT_WORKER_BOOTSTRAP_ONLY", "false")
+	t.Setenv("LABKIT_DEV_MODE", "false")
+	previousRunRealWorker := runRealWorker
+	t.Cleanup(func() { runRealWorker = previousRunRealWorker })
+	runRealWorker = func(context.Context, realWorkerOptions) error {
+		t.Fatal("runRealWorker called with an invalid configuration")
+		return nil
+	}
+
+	for _, tc := range []struct{ name, slots, cpuset, exclusive, exclusiveMems, want string }{
+		{"bad slots", "0", "", "", "", "LABKIT_WORKER_SLOTS"},
+		{"no shared cores", "", "", "1,3", "", "needs LABKIT_WORKER_CPUSET"},
+		{"mems without cores", "", "0,2", "", "1", "needs LABKIT_WORKER_EXCLUSIVE_CPUSET"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("LABKIT_WORKER_SLOTS", tc.slots)
+			t.Setenv("LABKIT_WORKER_CPUSET", tc.cpuset)
+			t.Setenv("LABKIT_WORKER_EXCLUSIVE_CPUSET", tc.exclusive)
+			t.Setenv("LABKIT_WORKER_EXCLUSIVE_MEMS", tc.exclusiveMems)
+			if err := run(context.Background(), "worker-test"); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("run() error = %v, want one mentioning %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestRunLoopsStopsEverySlotWhenOneFails(t *testing.T) {
+	boom := errors.New("slot failed")
+	stopped := make(chan struct{}, 2)
+	waiting := loopRunnerFunc(func(ctx context.Context) error {
+		<-ctx.Done()
+		stopped <- struct{}{}
+		return nil
+	})
+	failing := loopRunnerFunc(func(context.Context) error { return boom })
+	if err := runLoops(context.Background(), []loopRunner{waiting, failing, waiting}); !errors.Is(err, boom) {
+		t.Fatalf("runLoops() error = %v, want the failure", err)
+	}
+	if len(stopped) != 2 {
+		t.Fatalf("%d of 2 other slots stopped", len(stopped))
+	}
 }
