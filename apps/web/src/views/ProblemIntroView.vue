@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { formatDate, formatDateTime, problemWindow, type Lab, type Problem } from '../lib/labs';
 import { renderMarkdown } from '../lib/markdown';
+import MaterialLinks from '../components/labs/MaterialLinks.vue';
 
 const props = defineProps<{
   lab: Lab;
@@ -10,6 +11,11 @@ const props = defineProps<{
 
 const description = computed(() => (props.problem.description.trim() ? renderMarkdown(props.problem.description) : ''));
 const window = computed(() => problemWindow(props.problem));
+/** This problem's own files first, then the lab-wide ones. */
+const materials = computed(() => [
+  ...props.problem.materials,
+  ...props.lab.materials.filter((name) => !props.problem.materials.includes(name))
+]);
 
 /** Says which times the problem sets itself and how they relate to the lab default. */
 const scheduleNote = computed(() => {
@@ -39,6 +45,13 @@ const scheduleNote = computed(() => {
     </section>
 
     <aside class="panel">
+      <template v-if="materials.length">
+        <div class="intro__group" data-testid="problem-materials">
+          <div class="panel__label">材料</div>
+          <MaterialLinks :lab-id="lab.id" :names="materials" />
+        </div>
+        <div class="panel__divider" />
+      </template>
       <div class="intro__group">
         <div class="panel__label">提交</div>
         <div class="kv"><span>需要文件</span><span>{{ problem.submit.files.join(', ') }}</span></div>

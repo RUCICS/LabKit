@@ -121,6 +121,33 @@ open = 2026-12-09T00:00:00+08:00
 - 已有题目的结构不能改：`submit.files`、`submit.max_size`、指标的 `id` 和 `sort`、`board.rank_by`。名称、说明、镜像、超时、次数、时间都可以改。
 - 写错的键会被直接拒绝（例如把 `visible` 写进 `[problem.schedule]`），不会被悄悄忽略。
 
+### 2.10 `materials`：给学生下载的文件
+
+`[lab]` 和每个 `[[problem]]` 都可以写 `materials`，列出学生能下载的文件（通常是材料包）：
+
+```toml
+[lab]
+materials = ["perflab.zip"]      # 实验概览页提供下载
+
+[[problem]]
+id = "w1"
+materials = ["perflab-w1.zip"]   # 题目页提供下载，排在实验的文件前面
+```
+
+- 文件名只能是普通文件名：字母、数字开头，只含字母、数字、`.`、`_`、`-`。
+- 文件要先上传，再注册或更新 manifest。manifest 里列出的文件没有上传时，注册会直接失败并列出缺少的文件，网页上不会出现点了报 404 的下载链接。
+- 上传（同名文件会被整体替换，替换是原子的）：
+
+  ```bash
+  curl -fsS -X PUT -H "Authorization: Bearer $LABKIT_ADMIN_TOKEN" \
+    --upload-file perflab-w1.zip \
+    https://lab.example/api/admin/labs/perflab/materials/perflab-w1.zip
+  ```
+
+  单个文件不超过 64 MiB。实验还没注册时也可以上传。
+- 学生通过 `GET /api/labs/{lab}/materials/{file}` 下载：实验可见之后才能下载，且只能下载 manifest 里列出的文件。
+- 服务器需要设置 `LABKIT_MATERIALS_ROOT`（`deploy/docker-compose.yml` 已配置为一个持久卷）；没有配置时，声明了 `materials` 的 manifest 会被拒绝。
+
 ## 3. Evaluator 镜像应该怎么写
 
 当前 worker 会直接调用宿主机 Docker Engine 运行 evaluator。最小镜像只需要做到一件事：

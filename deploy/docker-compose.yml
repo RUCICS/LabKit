@@ -63,6 +63,7 @@ services:
       POSTGRES_SSLMODE: ${POSTGRES_SSLMODE:-disable}
       LABKIT_ADMIN_TOKEN: ${LABKIT_ADMIN_TOKEN:-dev-admin-token}
       LABKIT_ARTIFACT_ROOT: ${LABKIT_ARTIFACT_ROOT:-/var/lib/labkit/artifacts}
+      LABKIT_MATERIALS_ROOT: /var/lib/labkit/materials
       LABKIT_DEV_MODE: ${LABKIT_DEV_MODE:-false}
       LABKIT_AUTH_PROVIDER: ${LABKIT_AUTH_PROVIDER:-cas_ruc}
       LABKIT_OAUTH_CLIENT_ID: ${LABKIT_OAUTH_CLIENT_ID:-dev-client-id}
@@ -76,6 +77,7 @@ services:
       LABKIT_OAUTH_DEVICE_AUTH_TTL: ${LABKIT_OAUTH_DEVICE_AUTH_TTL:-15m}
     volumes:
       - artifacts-data:${LABKIT_ARTIFACT_ROOT:-/var/lib/labkit/artifacts}
+      - materials-data:/var/lib/labkit/materials
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null"]
       interval: 5s
@@ -145,5 +147,6 @@ services:
 volumes:
   postgres-data:
   artifacts-data:
+  materials-data:
   caddy-data:
   caddy-config:

@@ -18,6 +18,8 @@ export interface ManifestProblem {
   id: string;
   name: string;
   description: string;
+  /** Downloadable files for this problem; the API omits an empty list. */
+  materials?: string[];
   submit: { files: string[]; max_size: string };
   eval: { image: string; timeout: number };
   quota: { daily: number; free: string[] };
@@ -28,7 +30,7 @@ export interface ManifestProblem {
 }
 
 export interface LabManifest {
-  lab: { id: string; name: string; description: string };
+  lab: { id: string; name: string; description: string; materials?: string[] };
   schedule: { visible: string; open: string; close: string };
   problems: ManifestProblem[];
 }
@@ -133,6 +135,7 @@ export function manifestToToml(manifest: LabManifest): string {
   line('id', tomlString(manifest.lab.id));
   line('name', tomlString(manifest.lab.name));
   if (manifest.lab.description) line('description', tomlString(manifest.lab.description));
+  if (manifest.lab.materials?.length) line('materials', tomlList(manifest.lab.materials));
 
   out.push('', '[schedule]');
   const { visible, open, close } = manifest.schedule;
@@ -146,6 +149,7 @@ export function manifestToToml(manifest: LabManifest): string {
     line('id', tomlString(problem.id));
     line('name', tomlString(problem.name));
     if (problem.description) line('description', tomlString(problem.description));
+    if (problem.materials?.length) line('materials', tomlList(problem.materials));
 
     out.push('', '[problem.submit]');
     line('files', tomlList(problem.submit.files));
@@ -191,7 +195,8 @@ export function manifestFromToml(text: string): LabManifest {
   const root = table(parseToml(text), '');
   known(root, '', ['lab', 'schedule', 'problem']);
   const lab = table(root.lab ?? {}, 'lab');
-  known(lab, 'lab', ['id', 'name', 'description']);
+  known(lab, 'lab', ['id', 'name', 'description', 'materials']);
+  const labMaterials = strings(lab.materials, 'lab.materials');
   const schedule = table(root.schedule ?? {}, 'schedule');
   known(schedule, 'schedule', ['visible', 'open', 'close']);
   const problems = list(root.problem ?? [], 'problem');
@@ -200,7 +205,8 @@ export function manifestFromToml(text: string): LabManifest {
     lab: {
       id: str(lab.id, 'lab.id'),
       name: str(lab.name, 'lab.name'),
-      description: str(lab.description, 'lab.description')
+      description: str(lab.description, 'lab.description'),
+      ...(labMaterials.length ? { materials: labMaterials } : {})
     },
     schedule: {
       visible: time(schedule.visible, 'schedule.visible'),
@@ -213,7 +219,8 @@ export function manifestFromToml(text: string): LabManifest {
 
 function readProblem(raw: unknown, at: string): ManifestProblem {
   const problem = table(raw, at);
-  known(problem, at, ['id', 'name', 'description', 'submit', 'eval', 'quota', 'metric', 'board', 'schedule']);
+  known(problem, at, ['id', 'name', 'description', 'materials', 'submit', 'eval', 'quota', 'metric', 'board', 'schedule']);
+  const materials = strings(problem.materials, `${at}.materials`);
   const submit = table(problem.submit ?? {}, `${at}.submit`);
   known(submit, `${at}.submit`, ['files', 'max_size']);
   const evaluation = table(problem.eval ?? {}, `${at}.eval`);
@@ -231,6 +238,7 @@ function readProblem(raw: unknown, at: string): ManifestProblem {
     id: str(problem.id, `${at}.id`),
     name: str(problem.name, `${at}.name`),
     description: str(problem.description, `${at}.description`),
+    ...(materials.length ? { materials } : {}),
     submit: {
       files: strings(submit.files, `${at}.submit.files`),
       max_size: str(submit.max_size, `${at}.submit.max_size`)

@@ -22,6 +22,9 @@ func (m *LabManifest) Validate() error {
 	if m.Lab.Name == "" {
 		add("lab.name is required")
 	}
+	for _, issue := range materialIssues(m.Lab.Materials) {
+		add("lab.%s", issue)
+	}
 	if m.Schedule.Open.IsZero() {
 		add("schedule.open is required")
 	}
@@ -89,6 +92,7 @@ func (p *Problem) issues() []string {
 	if p.Name == "" {
 		add("name is required")
 	}
+	out = append(out, materialIssues(p.Materials)...)
 	if len(p.Submit.Files) == 0 {
 		add("submit.files is required")
 	}

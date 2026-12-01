@@ -37,6 +37,22 @@ describe('manifestFromToml', () => {
     expect(manifestFromToml(manifestToToml(manifest))).toEqual(manifest);
   });
 
+  it('keeps materials on the lab and its problems through TOML and JSON', () => {
+    const manifest = makeManifest();
+    manifest.lab.materials = ['perflab.zip'];
+    manifest.problems[0].materials = ['w1.zip'];
+
+    const toml = manifestToToml(manifest);
+    expect(toml).toContain('materials = ["perflab.zip"]');
+    expect(toml).toContain('materials = ["w1.zip"]');
+    expect(manifestFromToml(toml)).toEqual(manifest);
+
+    const body = JSON.parse(manifestToJSON(manifest));
+    expect(body.lab.materials).toEqual(['perflab.zip']);
+    expect(body.problems[0].materials).toEqual(['w1.zip']);
+    expect(body.problems[1].materials).toBeUndefined();
+  });
+
   it('reads a hand-written file, defaulting what it leaves out', () => {
     const manifest = manifestFromToml(`
 [lab]

@@ -24,6 +24,9 @@ type LabInfo struct {
 	ID          string `toml:"id" json:"id"`
 	Name        string `toml:"name" json:"name"`
 	Description string `toml:"description" json:"description"`
+	// Materials are files students download for the whole lab, uploaded
+	// separately and named here so the web can offer them.
+	Materials []string `toml:"materials" json:"materials,omitempty"`
 }
 
 // Schedule is the lab-wide time window. Problems inherit it unless they
@@ -46,6 +49,7 @@ type Problem struct {
 	ID          string          `toml:"id" json:"id"`
 	Name        string          `toml:"name" json:"name"`
 	Description string          `toml:"description" json:"description"`
+	Materials   []string        `toml:"materials" json:"materials,omitempty"`
 	Submit      SubmitSection   `toml:"submit" json:"submit"`
 	Eval        EvalSection     `toml:"eval" json:"eval"`
 	Quota       QuotaSection    `toml:"quota" json:"quota"`
@@ -138,6 +142,26 @@ func decodeStrict(raw []byte, v any) error {
 	return dec.Decode(v)
 }
 
+// MaterialNames lists every material the lab declares, its own and its
+// problems', once each in declaration order.
+func (m *LabManifest) MaterialNames() []string {
+	seen := map[string]struct{}{}
+	var out []string
+	add := func(names []string) {
+		for _, name := range names {
+			if _, ok := seen[name]; !ok {
+				seen[name] = struct{}{}
+				out = append(out, name)
+			}
+		}
+	}
+	add(m.Lab.Materials)
+	for i := range m.Problems {
+		add(m.Problems[i].Materials)
+	}
+	return out
+}
+
 // Header returns the lab-level part of the manifest.
 func (m *LabManifest) Header() LabHeader {
 	return LabHeader{Lab: m.Lab, Schedule: m.Schedule}
@@ -207,6 +231,7 @@ func (m *LabManifest) PhaseAt(now time.Time) Phase {
 // removed and no slice is shared with the receiver.
 func (m *LabManifest) Public() LabManifest {
 	pub := LabManifest{Lab: m.Lab, Schedule: m.Schedule, Problems: make([]Problem, len(m.Problems))}
+	pub.Lab.Materials = append([]string(nil), m.Lab.Materials...)
 	for i := range m.Problems {
 		pub.Problems[i] = m.Problems[i].Public()
 	}
@@ -217,6 +242,7 @@ func (m *LabManifest) Public() LabManifest {
 func (p *Problem) Public() Problem {
 	out := *p
 	out.Eval.Image = ""
+	out.Materials = append([]string(nil), p.Materials...)
 	out.Submit.Files = append([]string(nil), p.Submit.Files...)
 	out.Quota.Free = append([]string{}, p.Quota.Free...)
 	out.Metrics = append([]MetricSection(nil), p.Metrics...)

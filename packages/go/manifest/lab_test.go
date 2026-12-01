@@ -2,6 +2,7 @@ package manifest
 
 import (
 	"encoding/json"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ const perfLab = `
 id = "perflab"
 name = "Perf Lab"
 description = "## 简介"
+materials = ["perflab.zip"]
 
 [schedule]
 visible = 2026-12-01T00:00:00+08:00
@@ -25,6 +27,7 @@ close   = 2026-12-21T23:59:00+08:00
 id = "p1"
 name = "Edge Detection"
 description = "本题要求……"
+materials = ["p1.zip", "perflab.zip"]
 
 [problem.submit]
 files = ["kernel.c"]
@@ -160,6 +163,15 @@ func TestParseLabRejects(t *testing.T) {
 		{"problem visible", func(s string) string {
 			return strings.Replace(s, "[problem.schedule]\n", "[problem.schedule]\nvisible = 2026-12-01T00:00:00+08:00\n", 1)
 		}, "unknown keys: problem.schedule.visible"},
+		{"material with a path", func(s string) string {
+			return strings.Replace(s, `materials = ["p1.zip", "perflab.zip"]`, `materials = ["../p1.zip"]`, 1)
+		}, `problem "p1": materials: "../p1.zip" is not a plain file name`},
+		{"hidden material", func(s string) string {
+			return strings.Replace(s, `materials = ["perflab.zip"]`, `materials = [".env"]`, 1)
+		}, `lab.materials: ".env" is not a plain file name`},
+		{"material listed twice", func(s string) string {
+			return strings.Replace(s, `materials = ["p1.zip", "perflab.zip"]`, `materials = ["p1.zip", "p1.zip"]`, 1)
+		}, `problem "p1": materials: "p1.zip" is listed twice`},
 		{"lab schedule required", func(s string) string {
 			return strings.Replace(s, "close   = 2026-12-21T23:59:00+08:00\n", "", 1)
 		}, "schedule.close is required"},
@@ -212,7 +224,7 @@ func TestAssembleLabRebuildsFromHeaderAndProblems(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if back.Lab != m.Lab || len(back.Problems) != 2 {
+	if !reflect.DeepEqual(back.Lab, m.Lab) || len(back.Problems) != 2 {
 		t.Fatalf("unexpected assembly: %+v", back)
 	}
 	if _, err := AssembleLab(m.Header(), nil); err == nil {
@@ -231,11 +243,14 @@ func TestLabPublicOmitsImagesWithoutAliasing(t *testing.T) {
 			t.Fatalf("problem %s leaks its image", p.ID)
 		}
 	}
+	pub.Lab.Materials[0] = "changed"
+	pub.Problems[0].Materials[0] = "changed"
 	pub.Problems[0].Submit.Files[0] = "changed"
 	pub.Problems[0].Quota.Free[0] = "changed"
 	pub.Problems[0].Metrics[0].ID = "changed"
 	p1 := m.Problem("p1")
-	if p1.Submit.Files[0] != "kernel.c" || p1.Quota.Free[0] != "build_failed" || p1.Metrics[0].ID != "speedup" {
+	if m.Lab.Materials[0] != "perflab.zip" || p1.Materials[0] != "p1.zip" ||
+		p1.Submit.Files[0] != "kernel.c" || p1.Quota.Free[0] != "build_failed" || p1.Metrics[0].ID != "speedup" {
 		t.Fatal("public projection aliases the source manifest")
 	}
 	if p1.Eval.Image == "" {
@@ -297,7 +312,7 @@ func TestDecodeStoredRejectsUnknownKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h.Lab != m.Lab || !h.Schedule.Open.Equal(m.Schedule.Open) {
+	if !reflect.DeepEqual(h.Lab, m.Lab) || !h.Schedule.Open.Equal(m.Schedule.Open) {
 		t.Fatalf("header round trip: %+v", h)
 	}
 }
@@ -320,5 +335,16 @@ func TestBoardRankAllDefaults(t *testing.T) {
 	}
 	if m.Problem("p1").Board.IsRankAll() {
 		t.Fatal("explicit rank_all = false must be kept")
+	}
+}
+
+func TestMaterialNamesListsEachFileOnce(t *testing.T) {
+	m, err := parsePerfLab(t, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(m.MaterialNames(), ",")
+	if got != "perflab.zip,p1.zip" {
+		t.Fatalf("MaterialNames() = %s, want perflab.zip,p1.zip", got)
 	}
 }

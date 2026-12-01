@@ -43,6 +43,11 @@ func main() {
 	if artifactRoot == "" {
 		artifactRoot = "artifacts"
 	}
+	// Optional: without it, manifests may not declare materials.
+	var materialStore *storage.FileStore
+	if root := os.Getenv("LABKIT_MATERIALS_ROOT"); root != "" {
+		materialStore = storage.NewFileStore(root)
+	}
 
 	poolConfig, err := db.ResolvePoolConfigFromEnv(os.Getenv)
 	if err != nil {
@@ -78,11 +83,16 @@ func main() {
 	submissionsService := submissionsvc.NewService(submissionsvc.NewRepository(pool), storage.NewLocalArtifactStore(artifactRoot))
 	submissionsService.SetQuotaLocation(quotaLocation)
 
+	labsService := labsvc.NewService(labsvc.NewRepository(pool))
+	if materialStore != nil {
+		labsService.SetMaterials(materialStore)
+	}
+
 	server := &http.Server{
 		Addr: addr,
 		Handler: httpapi.NewRouter(
 			httpapi.WithAuthService(authsvc.NewServiceWithProvider(authsvc.NewRepository(pool), authProvider, oauthConfig)),
-			httpapi.WithLabsService(labsvc.NewService(labsvc.NewRepository(pool))),
+			httpapi.WithLabsService(labsService),
 			httpapi.WithAdminService(adminsvc.NewService(adminsvc.NewRepository(pool))),
 			httpapi.WithGradeService(gradesvc.NewService(gradesvc.NewRepository(pool))),
 			httpapi.WithLeaderboardService(leaderboardService),
@@ -92,6 +102,7 @@ func main() {
 			httpapi.WithSubmissionsService(submissionsService),
 			httpapi.WithAdminToken(adminToken),
 			httpapi.WithDevMode(devMode),
+			httpapi.WithMaterialStore(materialStore),
 		),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,

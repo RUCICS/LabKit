@@ -703,3 +703,71 @@ close = %s
 func perfLab() string {
 	return labTOML("perflab", "Perf Lab", "2026-03-30T00:00:00Z", defaultProblem("p1"), defaultProblem("p2"))
 }
+
+// withMaterials declares perflab.zip on the lab and p1.zip on problem p1.
+func withMaterials(doc string) string {
+	doc = strings.Replace(doc, `name = "Perf Lab"`, "name = \"Perf Lab\"\nmaterials = [\"perflab.zip\"]", 1)
+	return strings.Replace(doc, `name = "Problem p1"`, "name = \"Problem p1\"\nmaterials = [\"p1.zip\"]", 1)
+}
+
+type fakeMaterials struct {
+	present map[string]bool
+	dirs    []string
+}
+
+func (f *fakeMaterials) Missing(dir string, names []string) ([]string, error) {
+	f.dirs = append(f.dirs, dir)
+	var missing []string
+	for _, name := range names {
+		if !f.present[name] {
+			missing = append(missing, name)
+		}
+	}
+	return missing, nil
+}
+
+func TestRegisterLabRequiresUploadedMaterials(t *testing.T) {
+	svc := newTestService(newFakeRepository(), testNow)
+	store := &fakeMaterials{present: map[string]bool{"perflab.zip": true}}
+	svc.SetMaterials(store)
+
+	_, err := svc.RegisterLab(context.Background(), []byte(withMaterials(perfLab())))
+	if !errors.Is(err, ErrInvalidManifest) || !strings.Contains(err.Error(), "materials not uploaded: p1.zip") {
+		t.Fatalf("RegisterLab() error = %v, want the missing p1.zip named", err)
+	}
+	if !slices.Equal(store.dirs, []string{"perflab"}) {
+		t.Fatalf("looked in %v, want the lab's own directory", store.dirs)
+	}
+
+	store.present["p1.zip"] = true
+	lab, err := svc.RegisterLab(context.Background(), []byte(withMaterials(perfLab())))
+	if err != nil {
+		t.Fatalf("RegisterLab() error = %v", err)
+	}
+	if !slices.Equal(lab.Materials, []string{"perflab.zip"}) || !slices.Equal(lab.Problems[0].Materials, []string{"p1.zip"}) {
+		t.Fatalf("materials = lab %v, p1 %v", lab.Materials, lab.Problems[0].Materials)
+	}
+	if lab.Problems[1].Materials == nil {
+		t.Fatal("a problem without materials must list none, not null")
+	}
+}
+
+func TestUpdateLabRequiresUploadedMaterials(t *testing.T) {
+	svc := newTestService(newFakeRepository(), testNow)
+	svc.SetMaterials(&fakeMaterials{present: map[string]bool{"perflab.zip": true}})
+	mustRegister(t, svc, perfLab())
+
+	_, err := svc.UpdateLab(context.Background(), "perflab", []byte(withMaterials(perfLab())))
+	if !errors.Is(err, ErrInvalidManifest) || !strings.Contains(err.Error(), "p1.zip") {
+		t.Fatalf("UpdateLab() error = %v, want the missing p1.zip named", err)
+	}
+}
+
+func TestMaterialsNeedConfiguredStorage(t *testing.T) {
+	svc := newTestService(newFakeRepository(), testNow)
+	_, err := svc.RegisterLab(context.Background(), []byte(withMaterials(perfLab())))
+	if !errors.Is(err, ErrInvalidManifest) || !strings.Contains(err.Error(), "LABKIT_MATERIALS_ROOT") {
+		t.Fatalf("RegisterLab() error = %v, want a missing-storage error", err)
+	}
+	mustRegister(t, svc, perfLab())
+}

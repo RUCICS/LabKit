@@ -15,6 +15,8 @@ export interface Problem {
   id: string;
   name: string;
   description: string;
+  /** Files students can download for this problem. */
+  materials: string[];
   submit: { files: string[]; max_size: string };
   eval: { timeout: number };
   quota: { daily: number; free: string[] };
@@ -41,6 +43,8 @@ export interface Lab {
   id: string;
   name: string;
   description: string;
+  /** Files students can download for the whole lab. */
+  materials: string[];
   schedule: { visible: string; open: string; close: string };
   phase: LabPhase;
   visible: boolean;
@@ -69,6 +73,10 @@ export function labSpan(lab: Lab): TimeWindow {
     open: Math.min(...windows.map((window) => window.open)),
     close: Math.max(...windows.map((window) => window.close))
   };
+}
+
+export function materialURL(labId: string, name: string) {
+  return `/api/labs/${encodeURIComponent(labId)}/materials/${encodeURIComponent(name)}`;
 }
 
 export function labPath(labId: string) {

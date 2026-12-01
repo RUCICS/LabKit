@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MaterialLinks from '../components/labs/MaterialLinks.vue';
 import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
 import StatusBadge from '../components/chrome/StatusBadge.vue';
@@ -132,6 +133,13 @@ function scheduleEntry(problem: Problem) {
     </div>
 
     <aside class="panel overview__aside">
+      <template v-if="lab.materials.length">
+        <div data-testid="lab-materials">
+          <div class="panel__label">材料</div>
+          <MaterialLinks :lab-id="lab.id" :names="lab.materials" />
+        </div>
+        <div class="panel__divider" />
+      </template>
       <div>
         <div class="panel__label">时间安排</div>
         <div class="timeline">

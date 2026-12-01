@@ -8,6 +8,7 @@ import (
 	"labkit.local/apps/api/internal/http/middleware"
 	authsvc "labkit.local/apps/api/internal/service/auth"
 	websession "labkit.local/apps/api/internal/service/websession"
+	"labkit.local/apps/api/internal/storage"
 )
 
 type Router struct {
@@ -28,6 +29,14 @@ type routerConfig struct {
 	devMode            bool
 	webSessionService  *websession.Service
 	browserSessions    BrowserSessions
+	materialStore      *storage.FileStore
+}
+
+// WithMaterialStore enables lab material downloads and uploads.
+func WithMaterialStore(store *storage.FileStore) RouterOption {
+	return func(cfg *routerConfig) {
+		cfg.materialStore = store
+	}
 }
 
 func WithAuthService(service *authsvc.Service) RouterOption {
@@ -137,6 +146,7 @@ func NewRouter(options ...RouterOption) *Router {
 	}
 
 	registerAPIRoutes(mux, labsHandler, leaderboardHandler, submissionsHandler, historyHandler, profileHandler, keysHandler, adminHandler, gradeHandler, adminGuard)
+	registerMaterialRoutes(mux, &MaterialsHandler{Labs: cfg.labsService, Store: cfg.materialStore}, adminGuard)
 
 	// Old CLI builds call the removed versioned prefixes. Tell them to
 	// upgrade instead of answering 404.
@@ -245,6 +255,12 @@ func registerAPIRoutes(
 	admin("POST "+adminProblem+"/quota/reset", adminHandler.ResetQuota)
 	admin("POST "+adminProblem+"/quota/bonus", adminHandler.AdjustBonusQuota)
 	admin("POST "+adminProblem+"/quota/bonus/reset", adminHandler.ResetBonusQuota)
+}
+
+// registerMaterialRoutes serves lab materials and takes uploads from staff.
+func registerMaterialRoutes(mux *http.ServeMux, materials *MaterialsHandler, adminGuard func(http.Handler) http.Handler) {
+	mux.HandleFunc("GET /api/labs/{labID}/materials/{name}", materials.Download)
+	mux.Handle("PUT /api/admin/labs/{labID}/materials/{name}", adminGuard(http.HandlerFunc(materials.Upload)))
 }
 
 func outdatedClient(w http.ResponseWriter, r *http.Request) {

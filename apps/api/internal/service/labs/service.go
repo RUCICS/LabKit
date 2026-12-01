@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	dbpkg "labkit.local/packages/go/db"
@@ -47,8 +48,21 @@ type TxRepository interface {
 }
 
 type Service struct {
-	repo Repository
-	now  func() time.Time
+	repo      Repository
+	now       func() time.Time
+	materials MaterialStore
+}
+
+// MaterialStore reports which declared material files have not been
+// uploaded. Materials live in a directory named after the lab.
+type MaterialStore interface {
+	Missing(dir string, names []string) ([]string, error)
+}
+
+// SetMaterials enables manifests that declare materials. Without a store,
+// such a manifest is rejected rather than accepted with dead links.
+func (s *Service) SetMaterials(store MaterialStore) {
+	s.materials = store
 }
 
 // Lab is the client view of a lab: identity, schedule, its current phase and
@@ -57,6 +71,7 @@ type Lab struct {
 	ID                string            `json:"id"`
 	Name              string            `json:"name"`
 	Description       string            `json:"description"`
+	Materials         []string          `json:"materials"`
 	Schedule          manifest.Schedule `json:"schedule"`
 	Phase             manifest.Phase    `json:"phase"`
 	Visible           bool              `json:"visible"`
@@ -70,6 +85,7 @@ type Problem struct {
 	ID               string                   `json:"id"`
 	Name             string                   `json:"name"`
 	Description      string                   `json:"description"`
+	Materials        []string                 `json:"materials"`
 	Submit           manifest.SubmitSection   `json:"submit"`
 	Eval             EvalInfo                 `json:"eval"`
 	Quota            manifest.QuotaSection    `json:"quota"`
@@ -106,6 +122,9 @@ func NewService(repo Repository) *Service {
 func (s *Service) RegisterLab(ctx context.Context, rawManifest []byte) (Lab, error) {
 	parsed, err := parseManifest(rawManifest)
 	if err != nil {
+		return Lab{}, err
+	}
+	if err := s.checkMaterials(parsed); err != nil {
 		return Lab{}, err
 	}
 	err = s.repo.WithTx(ctx, func(tx TxRepository) error {
@@ -148,6 +167,9 @@ func (s *Service) UpdateLab(ctx context.Context, id string, rawManifest []byte) 
 	}
 	if parsed.Lab.ID != id {
 		return Lab{}, fmt.Errorf("%w: lab.id %q does not match %q", ErrStructuralUpdate, parsed.Lab.ID, id)
+	}
+	if err := s.checkMaterials(parsed); err != nil {
+		return Lab{}, err
 	}
 	err = s.repo.WithTx(ctx, func(tx TxRepository) error {
 		_, current, err := dbpkg.LoadLab(ctx, tx, id)
@@ -305,6 +327,7 @@ func View(row sqlc.Labs, m *manifest.LabManifest, now time.Time) Lab {
 		ID:                row.ID,
 		Name:              m.Lab.Name,
 		Description:       m.Lab.Description,
+		Materials:         nonNil(m.Lab.Materials),
 		Schedule:          m.Schedule,
 		Phase:             m.PhaseAt(now),
 		Visible:           m.Schedule.VisibleAt(now),
@@ -318,6 +341,7 @@ func View(row sqlc.Labs, m *manifest.LabManifest, now time.Time) Lab {
 			ID:               p.ID,
 			Name:             p.Name,
 			Description:      p.Description,
+			Materials:        nonNil(p.Materials),
 			Submit:           p.Submit,
 			Eval:             EvalInfo{Timeout: p.Eval.Timeout},
 			Quota:            p.Quota,
@@ -329,6 +353,33 @@ func View(row sqlc.Labs, m *manifest.LabManifest, now time.Time) Lab {
 		}
 	}
 	return lab
+}
+
+// checkMaterials requires every declared material to have been uploaded, so
+// the web never offers a download that 404s.
+func (s *Service) checkMaterials(m *manifest.LabManifest) error {
+	names := m.MaterialNames()
+	if len(names) == 0 {
+		return nil
+	}
+	if s.materials == nil {
+		return fmt.Errorf("%w: this server has no materials storage configured (LABKIT_MATERIALS_ROOT)", ErrInvalidManifest)
+	}
+	missing, err := s.materials.Missing(m.Lab.ID, names)
+	if err != nil {
+		return err
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("%w: materials not uploaded: %s", ErrInvalidManifest, strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+func nonNil(names []string) []string {
+	if names == nil {
+		return []string{}
+	}
+	return append([]string(nil), names...)
 }
 
 func (s *Service) nowUTC() time.Time {
