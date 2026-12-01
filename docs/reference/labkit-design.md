@@ -796,9 +796,12 @@ NULL 表示"使用 manifest 的默认值"。这样新用户参与 Lab 时不需�
 | POST | `/api/labs/{lab_id}/submit` | 签名 | 提交代码 |
 | GET | `/api/labs/{lab_id}/submissions/{id}` | 签名 | 查询某次提交结果 |
 | GET | `/api/labs/{lab_id}/history` | 签名 | 查看自己的提交历史 |
+| GET | `/api/queue` | 无 | 评测队列概况：排队数、正在评测数、现在提交大约要等多久 |
 | PUT | `/api/labs/{lab_id}/track` | 签名 | 切换声明赛道（需 `pick = true`） |
 | PUT | `/api/labs/{lab_id}/nickname` | 签名 | 修改昵称 |
 | GET | `/api/labs/{lab_id}/board` | 无 | 排行榜（公开），`?by=<metric_id>` 切换排序 |
+
+提交历史和提交详情中，排队或评测中的提交带有 `progress`：第几次评测（系统故障后会自动重评）；排队时前面有几个评测、预计多久开始；评测时已用时间、这道题通常需要多久，以及 evaluator 通过控制通道报告的步骤。预计时间取这道题最近 20 次出分评测的中位数，不足 3 次时不给出。
 
 ### 6.3 管理端点
 

@@ -13,6 +13,10 @@ import (
 	"labkit.local/packages/go/db/sqlc"
 )
 
+// MaxAttempts bounds how often a job runs when it keeps hitting system
+// errors; after that the error is final.
+const MaxAttempts = 3
+
 const (
 	StatusQueued  = "queued"
 	StatusRunning = "running"

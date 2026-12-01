@@ -24,11 +24,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"golang.org/x/crypto/ssh"
+	queuesvc "labkit.local/apps/api/internal/service/queue"
 )
 
 func TestHistoryHandlerListsSubmissionHistory(t *testing.T) {
 	repo := newPersonalTestRepo(t, true)
-	svc := personal.NewService(repo)
+	svc := newQueuedPersonalService(repo)
 	svc.SetNow(func() time.Time { return time.Date(2026, 3, 31, 13, 30, 0, 0, time.UTC) })
 	handler := &HistoryHandler{Service: svc}
 
@@ -76,7 +77,7 @@ func TestHistoryHandlerListsSubmissionHistory(t *testing.T) {
 
 func TestHistoryHandlerListsSubmissionHistoryFromBrowserSession(t *testing.T) {
 	repo := newPersonalTestRepo(t, true)
-	svc := personal.NewService(repo)
+	svc := newQueuedPersonalService(repo)
 	svc.SetNow(func() time.Time { return time.Date(2026, 3, 31, 13, 30, 0, 0, time.UTC) })
 	handler := &HistoryHandler{Service: svc}
 
@@ -105,7 +106,7 @@ func TestHistoryHandlerListsSubmissionHistoryFromBrowserSession(t *testing.T) {
 
 func TestHistoryHandlerFetchesSubmissionDetailWithScores(t *testing.T) {
 	repo := newPersonalTestRepo(t, true)
-	svc := personal.NewService(repo)
+	svc := newQueuedPersonalService(repo)
 	svc.SetNow(func() time.Time { return time.Date(2026, 3, 31, 13, 30, 0, 0, time.UTC) })
 	handler := &HistoryHandler{Service: svc}
 
@@ -142,7 +143,7 @@ func TestHistoryHandlerFetchesSubmissionDetailWithScores(t *testing.T) {
 
 func TestHistoryHandlerReturnsSubmissionDetailFieldsForWaitFlow(t *testing.T) {
 	repo := newPersonalTestRepo(t, true)
-	svc := personal.NewService(repo)
+	svc := newQueuedPersonalService(repo)
 	handler := &HistoryHandler{Service: svc}
 
 	rr := httptest.NewRecorder()
@@ -207,7 +208,7 @@ func TestHistoryHandlerReturnsSubmissionDetailFieldsForWaitFlow(t *testing.T) {
 
 func TestHistoryHandlerRejectsOtherUsersSubmissionDetail(t *testing.T) {
 	repo := newPersonalTestRepo(t, true)
-	svc := personal.NewService(repo)
+	svc := newQueuedPersonalService(repo)
 	handler := &HistoryHandler{Service: svc}
 
 	rr := httptest.NewRecorder()
@@ -224,7 +225,7 @@ func TestHistoryHandlerRejectsOtherUsersSubmissionDetail(t *testing.T) {
 
 func TestHistoryHandlerRejectsSubmissionDetailFromAnotherProblem(t *testing.T) {
 	repo := newPersonalTestRepo(t, true)
-	svc := personal.NewService(repo)
+	svc := newQueuedPersonalService(repo)
 	handler := &HistoryHandler{Service: svc}
 
 	// Submission 4444… is the user's own, but on p2.
@@ -243,7 +244,7 @@ func TestHistoryHandlerRejectsSubmissionDetailFromAnotherProblem(t *testing.T) {
 
 func TestHistoryHandlerReturnsProblemNotFoundForUnknownProblem(t *testing.T) {
 	repo := newPersonalTestRepo(t, true)
-	svc := personal.NewService(repo)
+	svc := newQueuedPersonalService(repo)
 	handler := &HistoryHandler{Service: svc}
 
 	rr := httptest.NewRecorder()
@@ -259,7 +260,7 @@ func TestHistoryHandlerReturnsProblemNotFoundForUnknownProblem(t *testing.T) {
 
 func TestProfileHandlerReturnsProfile(t *testing.T) {
 	repo := newPersonalTestRepo(t, true)
-	svc := personal.NewService(repo)
+	svc := newQueuedPersonalService(repo)
 	handler := &ProfileHandler{Service: svc}
 
 	rr := httptest.NewRecorder()
@@ -288,7 +289,7 @@ func TestProfileHandlerReturnsProfile(t *testing.T) {
 
 func TestProfileHandlerUpdatesProfileNickname(t *testing.T) {
 	repo := newPersonalTestRepo(t, true)
-	svc := personal.NewService(repo)
+	svc := newQueuedPersonalService(repo)
 	handler := &ProfileHandler{Service: svc}
 
 	body := []byte(`{"nickname":"New Nick"}`)
@@ -312,7 +313,7 @@ func TestProfileHandlerUpdatesProfileNickname(t *testing.T) {
 
 func TestProfileHandlerRejectsTrackUpdateWhenPickDisabled(t *testing.T) {
 	repo := newPersonalTestRepo(t, false)
-	svc := personal.NewService(repo)
+	svc := newQueuedPersonalService(repo)
 	handler := &ProfileHandler{Service: svc}
 
 	body := bytes.NewBufferString(`{"track":"throughput"}`)
@@ -329,7 +330,7 @@ func TestProfileHandlerRejectsTrackUpdateWhenPickDisabled(t *testing.T) {
 
 func TestProfileHandlerUpdatesTrackWhenPickEnabled(t *testing.T) {
 	repo := newPersonalTestRepo(t, true)
-	svc := personal.NewService(repo)
+	svc := newQueuedPersonalService(repo)
 	handler := &ProfileHandler{Service: svc}
 
 	body := bytes.NewBufferString(`{"track":"latency"}`)
@@ -362,7 +363,7 @@ func TestProfileHandlerUpdatesTrackWhenPickEnabled(t *testing.T) {
 
 func TestKeysHandlerListsAndRevokesKeys(t *testing.T) {
 	repo := newPersonalTestRepo(t, true)
-	svc := personal.NewService(repo)
+	svc := newQueuedPersonalService(repo)
 	handler := &KeysHandler{Service: svc}
 
 	listRR := httptest.NewRecorder()
@@ -430,7 +431,7 @@ func TestKeysHandlerListsAndRevokesKeys(t *testing.T) {
 
 func TestKeysHandlerDoesNotRevokeOtherUsersKey(t *testing.T) {
 	repo := newPersonalTestRepo(t, true)
-	svc := personal.NewService(repo)
+	svc := newQueuedPersonalService(repo)
 	handler := &KeysHandler{Service: svc}
 
 	deleteRR := httptest.NewRecorder()
@@ -450,7 +451,7 @@ func TestKeysHandlerDoesNotRevokeOtherUsersKey(t *testing.T) {
 
 func TestBrowserSessionAuthorizesMutatingPersonalRequests(t *testing.T) {
 	repo := newPersonalTestRepo(t, true)
-	svc := personal.NewService(repo)
+	svc := newQueuedPersonalService(repo)
 	handler := &ProfileHandler{Service: svc}
 
 	req := httptest.NewRequest(http.MethodPut, "/api/profile", bytes.NewBufferString(`{"nickname":"Cat"}`))
@@ -467,7 +468,7 @@ func TestBrowserSessionAuthorizesMutatingPersonalRequests(t *testing.T) {
 
 func TestWebLoginSessionCanMutateProfile(t *testing.T) {
 	repo := newPersonalTestRepo(t, true)
-	svc := personal.NewService(repo)
+	svc := newQueuedPersonalService(repo)
 	handler := &ProfileHandler{Service: svc}
 
 	req := httptest.NewRequest(http.MethodPut, "/api/profile", bytes.NewBufferString(`{"nickname":"Cat"}`))
@@ -484,7 +485,7 @@ func TestWebLoginSessionCanMutateProfile(t *testing.T) {
 
 func TestBrowserSessionWriteRequiresWebClientHeader(t *testing.T) {
 	repo := newPersonalTestRepo(t, true)
-	svc := personal.NewService(repo)
+	svc := newQueuedPersonalService(repo)
 	handler := &ProfileHandler{Service: svc}
 
 	req := httptest.NewRequest(http.MethodPut, "/api/profile", bytes.NewBufferString(`{"nickname":"Cat"}`))
@@ -520,7 +521,7 @@ func wantNumberField(t *testing.T, payload map[string]any, key string, want int6
 
 func TestRouterWiresAuthenticatedPersonalRoutes(t *testing.T) {
 	repo := newPersonalTestRepo(t, true)
-	personalSvc := personal.NewService(repo)
+	personalSvc := newQueuedPersonalService(repo)
 	router := NewRouter(WithPersonalService(personalSvc))
 
 	rr := httptest.NewRecorder()
@@ -544,7 +545,7 @@ func TestRouterWiresAuthenticatedPersonalRoutes(t *testing.T) {
 
 func TestProfileHandlerRejectsMissingAuthentication(t *testing.T) {
 	repo := newPersonalTestRepo(t, true)
-	svc := personal.NewService(repo)
+	svc := newQueuedPersonalService(repo)
 	handler := &HistoryHandler{Service: svc}
 
 	rr := httptest.NewRecorder()
@@ -559,7 +560,7 @@ func TestProfileHandlerRejectsMissingAuthentication(t *testing.T) {
 
 func TestHistoryHandlerRejectsForgedKeyFingerprint(t *testing.T) {
 	repo := newPersonalTestRepo(t, true)
-	svc := personal.NewService(repo)
+	svc := newQueuedPersonalService(repo)
 	handler := &HistoryHandler{Service: svc}
 
 	rr := httptest.NewRecorder()
@@ -877,3 +878,21 @@ func (r *personalTestRepo) signRequest(t *testing.T, req *http.Request, path str
 }
 
 var _ personal.Repository = (*personalTestRepo)(nil)
+
+// newQueuedPersonalService is a personal service whose queue has nothing
+// pending, as after every test submission has been evaluated.
+func newQueuedPersonalService(repo personal.Repository) *personal.Service {
+	svc := personal.NewService(repo)
+	svc.SetQueue(queuesvc.NewService(emptyQueue{}, 1))
+	return svc
+}
+
+type emptyQueue struct{}
+
+func (emptyQueue) ListPendingEvaluationJobs(context.Context) ([]sqlc.ListPendingEvaluationJobsRow, error) {
+	return nil, nil
+}
+
+func (emptyQueue) ListTypicalEvaluationSeconds(context.Context) ([]sqlc.ListTypicalEvaluationSecondsRow, error) {
+	return nil, nil
+}

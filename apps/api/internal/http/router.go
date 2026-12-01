@@ -7,6 +7,7 @@ import (
 
 	"labkit.local/apps/api/internal/http/middleware"
 	authsvc "labkit.local/apps/api/internal/service/auth"
+	queuesvc "labkit.local/apps/api/internal/service/queue"
 	websession "labkit.local/apps/api/internal/service/websession"
 	"labkit.local/apps/api/internal/storage"
 )
@@ -31,6 +32,14 @@ type routerConfig struct {
 	browserSessions    BrowserSessions
 	materialStore      *storage.FileStore
 	cliStore           *storage.FileStore
+	queueService       *queuesvc.Service
+}
+
+// WithQueueService enables the queue summary endpoint.
+func WithQueueService(service *queuesvc.Service) RouterOption {
+	return func(cfg *routerConfig) {
+		cfg.queueService = service
+	}
 }
 
 // WithMaterialStore enables lab material downloads and uploads.
@@ -156,6 +165,7 @@ func NewRouter(options ...RouterOption) *Router {
 	registerAPIRoutes(mux, labsHandler, leaderboardHandler, submissionsHandler, historyHandler, profileHandler, keysHandler, adminHandler, gradeHandler, adminGuard)
 	registerMaterialRoutes(mux, &MaterialsHandler{Labs: cfg.labsService, Store: cfg.materialStore}, adminGuard)
 	registerCLIRoutes(mux, &CLIHandler{Store: cfg.cliStore}, adminGuard)
+	mux.HandleFunc("GET /api/queue", (&QueueHandler{Service: cfg.queueService}).GetQueue)
 
 	// Old CLI builds call the removed versioned prefixes. Tell them to
 	// upgrade instead of answering 404.

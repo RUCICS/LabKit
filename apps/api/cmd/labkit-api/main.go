@@ -21,6 +21,7 @@ import (
 	labsvc "labkit.local/apps/api/internal/service/labs"
 	boardsvc "labkit.local/apps/api/internal/service/leaderboard"
 	personalsvc "labkit.local/apps/api/internal/service/personal"
+	queuesvc "labkit.local/apps/api/internal/service/queue"
 	submissionsvc "labkit.local/apps/api/internal/service/submissions"
 	websession "labkit.local/apps/api/internal/service/websession"
 	"labkit.local/apps/api/internal/storage"
@@ -82,8 +83,11 @@ func main() {
 	devMode := strings.EqualFold(strings.TrimSpace(os.Getenv("LABKIT_DEV_MODE")), "true")
 	leaderboardService := boardsvc.NewService(boardsvc.NewRepository(pool))
 	leaderboardService.SetQuotaLocation(quotaLocation)
+	// The worker runs one evaluation at a time.
+	queueService := queuesvc.NewService(queuesvc.NewRepository(pool), 1)
 	personalService := personalsvc.NewService(personalsvc.NewRepository(pool))
 	personalService.SetQuotaLocation(quotaLocation)
+	personalService.SetQueue(queueService)
 	submissionsService := submissionsvc.NewService(submissionsvc.NewRepository(pool), storage.NewLocalArtifactStore(artifactRoot))
 	submissionsService.SetQuotaLocation(quotaLocation)
 
@@ -101,6 +105,7 @@ func main() {
 			httpapi.WithGradeService(gradesvc.NewService(gradesvc.NewRepository(pool))),
 			httpapi.WithLeaderboardService(leaderboardService),
 			httpapi.WithPersonalService(personalService),
+			httpapi.WithQueueService(queueService),
 			httpapi.WithWebSessionService(websession.NewPersistentService(websession.NewRepository(pool))),
 			httpapi.WithBrowserSessions(browsersession.NewService(browsersession.NewRepository(pool))),
 			httpapi.WithSubmissionsService(submissionsService),

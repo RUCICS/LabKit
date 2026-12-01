@@ -53,9 +53,6 @@ type imageInspector interface {
 }
 
 const (
-	// maxAttempts bounds how often a job runs when it keeps hitting system
-	// errors; after that the error is final and shows in the admin queue.
-	maxAttempts = 3
 	// retryDelay leaves a transient fault (a busy host, a restarting
 	// container runtime) time to clear. Jobs are taken in submission order,
 	// so a retried job keeps its place in the queue.
@@ -123,7 +120,7 @@ func (h *runtimeHandler) Handle(ctx context.Context, job *sqlc.EvaluationJobs) e
 			Message: err.Error(),
 		}
 	}
-	if retryable && job.Attempts < maxAttempts {
+	if retryable && job.Attempts < jobs.MaxAttempts {
 		if err := h.persister.MarkQueued(ctx, submission.ID); err != nil {
 			return err
 		}

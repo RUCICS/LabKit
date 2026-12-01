@@ -160,7 +160,7 @@ func TestRuntimeHandlerMapsRunnerErrorToSubmissionErrorAndAcknowledgesError(t *t
 	persister := handler.persister.(*fakeRuntimePersister)
 
 	// The last attempt: the error is final.
-	if err := handler.Handle(tctx, &sqlc.EvaluationJobs{ID: jobID, SubmissionID: submissionID, Attempts: maxAttempts}); err != nil {
+	if err := handler.Handle(tctx, &sqlc.EvaluationJobs{ID: jobID, SubmissionID: submissionID, Attempts: jobs.MaxAttempts}); err != nil {
 		t.Fatalf("Handle() error = %v", err)
 	}
 

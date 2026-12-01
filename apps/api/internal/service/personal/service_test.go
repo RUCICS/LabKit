@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	queuesvc "labkit.local/apps/api/internal/service/queue"
 )
 
 var (
@@ -253,6 +254,13 @@ func TestListSubmissionHistoryOnlyIncludesTheRequestedProblem(t *testing.T) {
 	if gotP1.Submissions[1].Scores != nil {
 		t.Fatalf("queued p1 scores = %#v, want none", gotP1.Submissions[1].Scores)
 	}
+	if gotP1.Submissions[0].Progress != nil {
+		t.Fatalf("finished p1 progress = %#v, want none", gotP1.Submissions[0].Progress)
+	}
+	// The queued p2 submission was made first, so it is ahead.
+	if p := gotP1.Submissions[1].Progress; p == nil || p.State != "queued" || p.Ahead == nil || *p.Ahead != 1 || p.Attempt != 1 {
+		t.Fatalf("queued p1 progress = %#v, want queued with one ahead", p)
+	}
 
 	gotP2, err := svc.ListSubmissionHistory(context.Background(), 7, p2)
 	if err != nil {
@@ -344,7 +352,24 @@ func historyIDs(h HistoryResponse) []uuid.UUID {
 func newTestService(repo *personalTestRepo) *Service {
 	svc := NewService(repo)
 	svc.SetNow(func() time.Time { return testNow })
+	svc.SetQueue(queuesvc.NewService(testQueue{pending: []sqlc.ListPendingEvaluationJobsRow{
+		{SubmissionID: subP2Queued, LabID: "perflab", ProblemID: "p2", Status: "queued"},
+		{SubmissionID: subP1Queued, LabID: "perflab", ProblemID: "p1", Status: "queued"},
+	}}, 1))
 	return svc
+}
+
+// testQueue lists the pending jobs it was given and no history.
+type testQueue struct {
+	pending []sqlc.ListPendingEvaluationJobsRow
+}
+
+func (q testQueue) ListPendingEvaluationJobs(context.Context) ([]sqlc.ListPendingEvaluationJobsRow, error) {
+	return q.pending, nil
+}
+
+func (q testQueue) ListTypicalEvaluationSeconds(context.Context) ([]sqlc.ListTypicalEvaluationSecondsRow, error) {
+	return nil, nil
 }
 
 const perfLabTOML = `

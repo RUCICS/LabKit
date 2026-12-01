@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	queuesvc "labkit.local/apps/api/internal/service/queue"
 	submissionsvc "labkit.local/apps/api/internal/service/submissions"
 	"labkit.local/packages/go/auth"
 	dbpkg "labkit.local/packages/go/db"
@@ -51,8 +52,15 @@ type Repository interface {
 
 type Service struct {
 	repo          Repository
+	queue         *queuesvc.Service
 	quotaLocation *time.Location
 	now           func() time.Time
+}
+
+// SetQueue gives the service the queue it reports pending submissions'
+// progress from. History with a pending submission needs it.
+func (s *Service) SetQueue(queue *queuesvc.Service) {
+	s.queue = queue
 }
 
 type AuthInput struct {
@@ -80,6 +88,8 @@ type HistoryItem struct {
 	// Scores lets the history list show each result without one detail
 	// request per row; empty until the submission is scored.
 	Scores []Score `json:"scores,omitempty"`
+	// Progress says where a queued or running submission stands.
+	Progress *queuesvc.Progress `json:"progress,omitempty"`
 }
 
 type Score struct {
@@ -213,6 +223,9 @@ func (s *Service) ListSubmissionHistory(ctx context.Context, userID int64, ref s
 		item.Scores = scoresFromRows(scoresBySubmission[row.ID])
 		items = append(items, item)
 	}
+	if err := s.attachProgress(ctx, items); err != nil {
+		return HistoryResponse{}, err
+	}
 	windowStart, windowEnd := submissionsvc.QuotaWindowForTime(s.nowUTC(), s.quotaLocationOrDefault())
 	return HistoryResponse{
 		Submissions: items,
@@ -249,6 +262,11 @@ func (s *Service) GetSubmissionDetail(ctx context.Context, userID int64, ref sub
 	}
 	windowStart, windowEnd := submissionsvc.QuotaWindowForTime(s.nowUTC(), s.quotaLocationOrDefault())
 	detail := submissionDetailFromRow(row, scores)
+	items := []HistoryItem{detail.HistoryItem}
+	if err := s.attachProgress(ctx, items); err != nil {
+		return SubmissionDetail{}, err
+	}
+	detail.HistoryItem = items[0]
 	detail.Quota = submissionsvc.BuildQuotaSummary(problem, submissionsvc.CountQuotaUsage(rows, windowStart, windowEnd), s.quotaLocationOrDefault())
 	return detail, nil
 }
@@ -384,6 +402,40 @@ func (s *Service) UpdateUserProfile(ctx context.Context, userID int64, nickname 
 		return UserProfile{}, err
 	}
 	return s.GetProfile(ctx, userID)
+}
+
+// attachProgress fills in the progress of the pending items, reading the
+// queue once and only when some item is pending.
+func (s *Service) attachProgress(ctx context.Context, items []HistoryItem) error {
+	pending := false
+	for _, item := range items {
+		pending = pending || isPending(item.Status)
+	}
+	if !pending {
+		return nil
+	}
+	if s.queue == nil {
+		return fmt.Errorf("personal service: queue is not configured")
+	}
+	snapshot, err := s.queue.Snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		if !isPending(items[i].Status) {
+			continue
+		}
+		progress, err := snapshot.Progress(items[i].ID)
+		if err != nil {
+			return err
+		}
+		items[i].Progress = progress
+	}
+	return nil
+}
+
+func isPending(status string) bool {
+	return status == "queued" || status == "running"
 }
 
 func historyItemFromSubmission(row sqlc.Submissions) HistoryItem {
