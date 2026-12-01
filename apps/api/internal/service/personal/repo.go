@@ -64,14 +64,13 @@ func (r *repo) GetUserKeyByFingerprint(ctx context.Context, fingerprint string) 
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return sqlc.UserKeys{}, err
 	}
-	rows, err := r.store.ListActiveUserKeys(ctx)
+	// Only keys registered before fingerprints were stored need the slow path;
+	// scanning every active key here made each unknown fingerprint cost O(keys).
+	rows, err := r.store.ListActiveUserKeysWithoutFingerprint(ctx)
 	if err != nil {
 		return sqlc.UserKeys{}, err
 	}
 	for _, row := range rows {
-		if row.Fingerprint.Valid && strings.TrimSpace(row.Fingerprint.String) != "" {
-			continue
-		}
 		publicKey, err := parseAuthorizedKey(row.PublicKey)
 		if err != nil {
 			continue

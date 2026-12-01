@@ -59,10 +59,11 @@ WHERE user_id = $1
   AND revoked_at IS NULL
 ORDER BY created_at DESC;
 
--- name: ListActiveUserKeys :many
+-- name: ListActiveUserKeysWithoutFingerprint :many
 SELECT *
 FROM user_keys
 WHERE revoked_at IS NULL
+  AND fingerprint IS NULL
 ORDER BY created_at DESC;
 
 -- name: DeleteUserKey :exec

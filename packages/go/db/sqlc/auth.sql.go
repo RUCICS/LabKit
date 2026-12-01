@@ -372,15 +372,16 @@ func (q *Queries) GetUserKeyByID(ctx context.Context, id int64) (UserKeys, error
 	return i, err
 }
 
-const listActiveUserKeys = `-- name: ListActiveUserKeys :many
+const listActiveUserKeysWithoutFingerprint = `-- name: ListActiveUserKeysWithoutFingerprint :many
 SELECT id, user_id, public_key, device_name, created_at, revoked_at, fingerprint
 FROM user_keys
 WHERE revoked_at IS NULL
+  AND fingerprint IS NULL
 ORDER BY created_at DESC
 `
 
-func (q *Queries) ListActiveUserKeys(ctx context.Context) ([]UserKeys, error) {
-	rows, err := q.db.Query(ctx, listActiveUserKeys)
+func (q *Queries) ListActiveUserKeysWithoutFingerprint(ctx context.Context) ([]UserKeys, error) {
+	rows, err := q.db.Query(ctx, listActiveUserKeysWithoutFingerprint)
 	if err != nil {
 		return nil, err
 	}
