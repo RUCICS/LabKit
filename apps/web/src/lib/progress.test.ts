@@ -50,7 +50,8 @@ describe('submission progress wording', () => {
     expect(progressHeadline(p)).toBe('已用时 14 秒，通常需要约 28 秒');
     expect(progressHeadline({ ...p, typical_seconds: undefined })).toBe('已用时 14 秒');
     expect(steps!.map((step) => stepLabel(step, p))).toEqual(['编译', '正确性检查 12/12', '性能测试 7/15 · 倾斜']);
-    expect(stepLabel(steps![2], { ...p, exclusive: 'waiting' })).toBe('性能测试：排队中');
+    expect(stepLabel(steps![2], { ...p, exclusive: 'waiting', exclusive_ahead: 0 })).toBe('性能测试：排队中');
+    expect(stepLabel(steps![2], { ...p, exclusive: 'waiting', exclusive_ahead: 1 })).toBe('性能测试：排队中，前方 1 个');
     // Two steps done and the third 7/15 of the way: (1 + 1 + 7/15) / 3.
     expect(progressFraction(p)).toBeCloseTo((2 + 7 / 15) / 3);
   });

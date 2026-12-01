@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -83,8 +85,11 @@ func main() {
 	devMode := strings.EqualFold(strings.TrimSpace(os.Getenv("LABKIT_DEV_MODE")), "true")
 	leaderboardService := boardsvc.NewService(boardsvc.NewRepository(pool))
 	leaderboardService.SetQuotaLocation(quotaLocation)
-	// The worker runs one evaluation at a time.
-	queueService := queuesvc.NewService(queuesvc.NewRepository(pool), 1)
+	slots, err := workerSlots()
+	if err != nil {
+		log.Fatal(err)
+	}
+	queueService := queuesvc.NewService(queuesvc.NewRepository(pool), slots)
 	personalService := personalsvc.NewService(personalsvc.NewRepository(pool))
 	personalService.SetQuotaLocation(quotaLocation)
 	personalService.SetQueue(queueService)
@@ -147,4 +152,18 @@ func main() {
 	if err := <-errCh; err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
+}
+
+// workerSlots reads LABKIT_WORKER_SLOTS, how many evaluations the worker
+// runs at once (unset: one), which queue wait estimates depend on.
+func workerSlots() (int, error) {
+	raw := strings.TrimSpace(os.Getenv("LABKIT_WORKER_SLOTS"))
+	if raw == "" {
+		return 1, nil
+	}
+	slots, err := strconv.Atoi(raw)
+	if err != nil || slots < 1 {
+		return 0, fmt.Errorf("invalid LABKIT_WORKER_SLOTS: %q", raw)
+	}
+	return slots, nil
 }

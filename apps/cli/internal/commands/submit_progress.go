@@ -14,6 +14,7 @@ type submissionProgress struct {
 	TypicalSeconds *int           `json:"typical_seconds,omitempty"`
 	Steps          []progressStep `json:"steps,omitempty"`
 	Exclusive      string         `json:"exclusive,omitempty"`
+	ExclusiveAhead *int           `json:"exclusive_ahead,omitempty"`
 }
 
 type progressStep struct {
@@ -55,6 +56,9 @@ func describeProgress(p *submissionProgress) string {
 		if step := runningStep(p); step != nil {
 			line += " · " + step.Title
 			if p.Exclusive == "waiting" {
+				if p.ExclusiveAhead != nil && *p.ExclusiveAhead > 0 {
+					return fmt.Sprintf("%s: queued, %d ahead", line, *p.ExclusiveAhead)
+				}
 				return line + ": queued"
 			}
 			if step.Total > 0 {

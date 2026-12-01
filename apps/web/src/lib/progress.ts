@@ -23,6 +23,7 @@ export type SubmissionProgress = {
   typical_seconds?: number;
   steps?: ProgressStep[];
   exclusive?: '' | 'waiting' | 'held';
+  exclusive_ahead?: number;
 };
 
 export type QueueSummary = {
@@ -75,7 +76,9 @@ export function queueLine(p: SubmissionProgress): string {
 
 export function stepLabel(step: ProgressStep, p: SubmissionProgress): string {
   let label = step.title;
-  if (step.state === 'running' && p.exclusive === 'waiting') return `${label}：排队中`;
+  if (step.state === 'running' && p.exclusive === 'waiting') {
+    return p.exclusive_ahead ? `${label}：排队中，前方 ${p.exclusive_ahead} 个` : `${label}：排队中`;
+  }
   if (step.total) label += ` ${step.done ?? 0}/${step.total}`;
   if (step.state === 'running' && step.note) label += ` · ${step.note}`;
   return label;

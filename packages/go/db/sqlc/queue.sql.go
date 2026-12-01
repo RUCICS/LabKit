@@ -74,12 +74,14 @@ SELECT
     lab_id,
     problem_id,
     percentile_cont(0.5) WITHIN GROUP (ORDER BY seconds)::float8 AS median_seconds,
+    percentile_cont(0.5) WITHIN GROUP (ORDER BY exclusive_seconds)::float8 AS median_exclusive_seconds,
     count(*) AS samples
 FROM (
     SELECT
         s.lab_id,
         s.problem_id,
         EXTRACT(EPOCH FROM j.finished_at - j.started_at)::float8 AS seconds,
+        COALESCE((j.progress ->> 'exclusive_seconds')::float8, 0) AS exclusive_seconds,
         row_number() OVER (PARTITION BY s.lab_id, s.problem_id ORDER BY j.finished_at DESC) AS recency
     FROM evaluation_jobs j
     JOIN submissions s ON s.id = j.submission_id
@@ -93,15 +95,17 @@ GROUP BY lab_id, problem_id
 `
 
 type ListTypicalEvaluationSecondsRow struct {
-	LabID         string  `json:"lab_id"`
-	ProblemID     string  `json:"problem_id"`
-	MedianSeconds float64 `json:"median_seconds"`
-	Samples       int64   `json:"samples"`
+	LabID                  string  `json:"lab_id"`
+	ProblemID              string  `json:"problem_id"`
+	MedianSeconds          float64 `json:"median_seconds"`
+	MedianExclusiveSeconds float64 `json:"median_exclusive_seconds"`
+	Samples                int64   `json:"samples"`
 }
 
-// The median duration of each problem's last 20 scored evaluations. Other
-// verdicts end early (a build failure takes a second) and would understate
-// how long an evaluation takes.
+// The median duration of each problem's last 20 scored evaluations, and of
+// the time they held the exclusive section. Other verdicts end early (a
+// build failure takes a second) and would understate how long an
+// evaluation takes.
 func (q *Queries) ListTypicalEvaluationSeconds(ctx context.Context) ([]ListTypicalEvaluationSecondsRow, error) {
 	rows, err := q.db.Query(ctx, listTypicalEvaluationSeconds)
 	if err != nil {
@@ -115,6 +119,7 @@ func (q *Queries) ListTypicalEvaluationSeconds(ctx context.Context) ([]ListTypic
 			&i.LabID,
 			&i.ProblemID,
 			&i.MedianSeconds,
+			&i.MedianExclusiveSeconds,
 			&i.Samples,
 		); err != nil {
 			return nil, err

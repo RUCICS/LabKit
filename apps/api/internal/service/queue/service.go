@@ -69,6 +69,9 @@ type Progress struct {
 	// Steps and Exclusive are what the evaluator has reported. Running only.
 	Steps     []evaluator.Step         `json:"steps,omitempty"`
 	Exclusive evaluator.ExclusiveState `json:"exclusive,omitempty"`
+	// ExclusiveAhead counts the evaluations holding or due the exclusive
+	// section before this one, while it waits for it.
+	ExclusiveAhead *int `json:"exclusive_ahead,omitempty"`
 }
 
 // Summary describes the queue as a whole.
@@ -81,10 +84,17 @@ type Summary struct {
 
 // Snapshot is the queue at one moment. Take one per request.
 type Snapshot struct {
-	pending []sqlc.ListPendingEvaluationJobsRow
-	typical map[problemKey]float64
-	slots   int
-	now     time.Time
+	pending  []sqlc.ListPendingEvaluationJobsRow
+	reported []*evaluator.Progress // per pending job; nil when it reported nothing
+	typical  map[problemKey]typicalSeconds
+	slots    int
+	now      time.Time
+}
+
+// typicalSeconds is how long a problem's evaluations usually take, and how
+// much of that they hold the exclusive section.
+type typicalSeconds struct {
+	total, exclusive float64
 }
 
 type problemKey struct{ lab, problem string }
@@ -98,13 +108,24 @@ func (s *Service) Snapshot(ctx context.Context) (*Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	typical := make(map[problemKey]float64, len(stats))
+	typical := make(map[problemKey]typicalSeconds, len(stats))
 	for _, row := range stats {
 		if row.Samples >= minSamples {
-			typical[problemKey{row.LabID, row.ProblemID}] = row.MedianSeconds
+			typical[problemKey{row.LabID, row.ProblemID}] = typicalSeconds{total: row.MedianSeconds, exclusive: row.MedianExclusiveSeconds}
 		}
 	}
-	return &Snapshot{pending: pending, typical: typical, slots: s.slots, now: s.now()}, nil
+	reported := make([]*evaluator.Progress, len(pending))
+	for i, job := range pending {
+		if len(job.Progress) == 0 {
+			continue
+		}
+		var p evaluator.Progress
+		if err := json.Unmarshal(job.Progress, &p); err != nil {
+			return nil, fmt.Errorf("decode progress of submission %s: %w", job.SubmissionID, err)
+		}
+		reported[i] = &p
+	}
+	return &Snapshot{pending: pending, reported: reported, typical: typical, slots: s.slots, now: s.now()}, nil
 }
 
 // Progress returns where submissionID stands, or nil when it is not
@@ -125,11 +146,11 @@ func (sn *Snapshot) Progress(submissionID uuid.UUID) (*Progress, error) {
 	case jobs.StatusQueued:
 		out.Attempt = int(job.Attempts) + 1
 		ahead := 0
-		var before []sqlc.ListPendingEvaluationJobsRow
+		var before []int
 		for i, other := range sn.pending {
 			if other.Status == jobs.StatusRunning || i < index {
 				ahead++
-				before = append(before, other)
+				before = append(before, i)
 			}
 		}
 		out.Ahead = &ahead
@@ -140,13 +161,21 @@ func (sn *Snapshot) Progress(submissionID uuid.UUID) (*Progress, error) {
 			elapsed := int(sn.now.Sub(job.StartedAt.Time).Seconds())
 			out.ElapsedSeconds = &elapsed
 		}
-		if len(job.Progress) > 0 {
-			var reported evaluator.Progress
-			if err := json.Unmarshal(job.Progress, &reported); err != nil {
-				return nil, fmt.Errorf("decode progress of submission %s: %w", submissionID, err)
-			}
+		if reported := sn.reported[index]; reported != nil {
 			out.Steps = reported.Steps
 			out.Exclusive = reported.Exclusive
+			if reported.Exclusive == evaluator.ExclusiveWaiting {
+				ahead := 0
+				for i, other := range sn.reported {
+					if other == nil || i == index {
+						continue
+					}
+					if other.Exclusive == evaluator.ExclusiveHeld || (other.Exclusive == evaluator.ExclusiveWaiting && i < index) {
+						ahead++
+					}
+				}
+				out.ExclusiveAhead = &ahead
+			}
 		}
 	default:
 		return nil, fmt.Errorf("pending job of submission %s has status %q", submissionID, job.Status)
@@ -164,7 +193,11 @@ func (sn *Snapshot) Summary() Summary {
 			out.Queued++
 		}
 	}
-	out.WaitSeconds = sn.wait(sn.pending)
+	all := make([]int, len(sn.pending))
+	for i := range all {
+		all[i] = i
+	}
+	out.WaitSeconds = sn.wait(all)
 	return out
 }
 
@@ -173,30 +206,42 @@ func (sn *Snapshot) typicalSeconds(job sqlc.ListPendingEvaluationJobsRow) *int {
 	if !ok {
 		return nil
 	}
-	rounded := int(math.Round(seconds))
+	rounded := int(math.Round(seconds.total))
 	return &rounded
 }
 
-// wait estimates how long until the evaluations in before have left a slot
-// free: their remaining work spread over the slots. A running evaluation
-// past its typical duration counts as nearly done. Without a typical
-// duration for every one of them there is no estimate.
-func (sn *Snapshot) wait(before []sqlc.ListPendingEvaluationJobsRow) *int {
+// wait roughly estimates how long until the pending jobs at the given
+// indexes are out of the way. Their remaining work is spread over the
+// slots, but the exclusive section serves one evaluation at a time, so its
+// remaining hold time bounds the wait from below; the larger of the two is
+// the estimate. A running evaluation past its typical duration counts as
+// nearly done. Without a typical duration for every job there is none.
+func (sn *Snapshot) wait(before []int) *int {
 	if len(before) < sn.slots {
 		zero := 0
 		return &zero
 	}
-	total := 0.0
-	for _, job := range before {
+	total, exclusive := 0.0, 0.0
+	for _, i := range before {
+		job := sn.pending[i]
 		seconds, ok := sn.typical[problemKey{job.LabID, job.ProblemID}]
 		if !ok {
 			return nil
 		}
+		remaining, held := seconds.total, seconds.exclusive
 		if job.Status == jobs.StatusRunning && job.StartedAt.Valid {
-			seconds = math.Max(seconds-sn.now.Sub(job.StartedAt.Time).Seconds(), 0)
+			remaining = math.Max(remaining-sn.now.Sub(job.StartedAt.Time).Seconds(), 0)
 		}
-		total += seconds
+		if p := sn.reported[i]; p != nil {
+			sofar := p.ExclusiveSeconds
+			if p.Exclusive == evaluator.ExclusiveHeld && p.ExclusiveSince != nil {
+				sofar += sn.now.Sub(*p.ExclusiveSince).Seconds()
+			}
+			held = math.Max(held-sofar, 0)
+		}
+		total += remaining
+		exclusive += held
 	}
-	estimate := int(math.Round(total / float64(sn.slots)))
+	estimate := int(math.Round(math.Max(total/float64(sn.slots), exclusive)))
 	return &estimate
 }

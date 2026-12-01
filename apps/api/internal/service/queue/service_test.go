@@ -157,3 +157,36 @@ func deref(p *int) any {
 	}
 	return *p
 }
+
+func TestTheExclusiveSectionBoundsTheWaitWithSeveralSlots(t *testing.T) {
+	// Three slots, but every p2 evaluation holds the section for 20 of its
+	// 28 seconds: three ahead take at least 60 s, not 28.
+	held := job("p2", "running", 1, 10*time.Second, `{"exclusive":"held","exclusive_since":"`+now.Add(-5*time.Second).Format(time.RFC3339)+`"}`)
+	waiting := job("p2", "running", 1, 8*time.Second, `{"exclusive":"waiting"}`)
+	queued := job("p2", "queued", 0, 0, "")
+	mine := job("p2", "queued", 0, 0, "")
+	sn := snapshot(t, 3, fakeRepo{
+		pending: []sqlc.ListPendingEvaluationJobsRow{held, waiting, queued, mine},
+		typical: []sqlc.ListTypicalEvaluationSecondsRow{{LabID: "perflab", ProblemID: "p2", MedianSeconds: 28, MedianExclusiveSeconds: 20, Samples: 9}},
+	})
+	p, err := sn.Progress(mine.SubmissionID)
+	if err != nil {
+		t.Fatalf("Progress() error = %v", err)
+	}
+	// Section time left: 15 (held 5 of 20) + 20 + 20 = 55; slot work is
+	// (18 + 20 + 28) / 3 = 22. The section bounds it.
+	if p.WaitSeconds == nil || *p.WaitSeconds != 55 {
+		t.Fatalf("wait = %v, want 55", deref(p.WaitSeconds))
+	}
+
+	w, err := sn.Progress(waiting.SubmissionID)
+	if err != nil {
+		t.Fatalf("Progress(waiting) error = %v", err)
+	}
+	if w.Exclusive != evaluator.ExclusiveWaiting || w.ExclusiveAhead == nil || *w.ExclusiveAhead != 1 {
+		t.Fatalf("waiting progress = %+v ahead %v, want one ahead for the section", w, deref(w.ExclusiveAhead))
+	}
+	if h, _ := sn.Progress(held.SubmissionID); h.ExclusiveAhead != nil {
+		t.Fatalf("holder has exclusive_ahead %v", deref(h.ExclusiveAhead))
+	}
+}

@@ -30,6 +30,7 @@ func TestDescribeProgress(t *testing.T) {
 		{"retrying", &submissionProgress{State: "queued", Attempt: 2, MaxAttempts: 3, Ahead: intp(0)}, "Retrying (attempt 2 of 3) · previous run hit a system error"},
 		{"running a step", &submissionProgress{State: "running", Attempt: 1, MaxAttempts: 3, Steps: runningSteps}, "Running · 性能测试 7/15 · 倾斜"},
 		{"waiting for the exclusive section", &submissionProgress{State: "running", Attempt: 1, MaxAttempts: 3, Steps: runningSteps, Exclusive: "waiting"}, "Running · 性能测试: queued"},
+		{"behind others for the section", &submissionProgress{State: "running", Attempt: 1, MaxAttempts: 3, Steps: runningSteps, Exclusive: "waiting", ExclusiveAhead: intp(1)}, "Running · 性能测试: queued, 1 ahead"},
 		{"running without steps", &submissionProgress{State: "running", Attempt: 2, MaxAttempts: 3}, "Running (attempt 2 of 3)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
