@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.0](https://github.com/RUCICS/LabKit/compare/v1.1.0...v1.2.0) (2026-12-01)
+
+
+### Features
+
+* **cli:** show where a pending submission stands while waiting ([ecdcb47](https://github.com/RUCICS/LabKit/commit/ecdcb47ac7a215d2a8b87dac2ca3597f5ea45373))
+* estimate waits with the exclusive section as the bottleneck ([09c29f4](https://github.com/RUCICS/LabKit/commit/09c29f452e7991952b1f4a4ba1c3973e455b4915))
+
 ## [1.1.0](https://github.com/RUCICS/LabKit/compare/v1.0.0...v1.1.0) (2026-12-01)
 
 
