@@ -78,13 +78,13 @@ fi
 [ -n "$version" ] || fail "服务器没有提供可安装的版本"
 
 asset="labkit_${version}_${os}_${arch}.tar.gz"
-say "正在下载 labkit $version（$os/$arch）……"
+say "正在下载 labkit ${version}（$os/${arch}）……"
 fetch "$BASE_URL/api/cli/dist/$version/$asset" "$tmp/$asset"
 fetch "$BASE_URL/api/cli/dist/$version/checksums.txt" "$tmp/checksums.txt"
 want=$(awk -v f="$asset" '$2 == f { print $1 }' "$tmp/checksums.txt")
 [ -n "$want" ] || fail "checksums.txt 中没有 $asset"
 got=$(sha256_of "$tmp/$asset")
-[ "$got" = "$want" ] || fail "$asset 的校验和不匹配（应为 $want，实际为 $got）"
+[ "$got" = "$want" ] || fail "$asset 的校验和不匹配（应为 ${want}，实际为 ${got}）"
 
 tar -xzf "$tmp/$asset" -C "$tmp"
 [ -f "$tmp/labkit-$os-$arch" ] || fail "安装包中没有 labkit-$os-$arch"

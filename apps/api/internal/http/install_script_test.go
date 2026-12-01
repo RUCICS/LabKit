@@ -60,6 +60,10 @@ func runInstaller(t *testing.T, srv *httptest.Server, home string, env ...string
 		"HOME=" + home,
 		"PATH=/usr/bin:/bin:/usr/sbin:/sbin",
 		"LABKIT_BASE_URL=" + srv.URL,
+		// A UTF-8 locale, as students' terminals have: macOS's bash 3.2 then
+		// reads a CJK character right after $name as part of the name.
+		"LANG=zh_CN.UTF-8",
+		"LC_ALL=zh_CN.UTF-8",
 	}, env...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err

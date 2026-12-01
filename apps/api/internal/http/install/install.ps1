@@ -49,7 +49,7 @@
         $asset = "labkit_${version}_windows_$arch.zip"
         $zip = Join-Path $tmp $asset
         $sums = Join-Path $tmp 'checksums.txt'
-        Write-Host "正在下载 labkit $version（windows/$arch）……"
+        Write-Host "正在下载 labkit ${version}（windows/${arch}）……"
         Invoke-WebRequest -UseBasicParsing "$BaseUrl/api/cli/dist/$version/$asset" -OutFile $zip
         Invoke-WebRequest -UseBasicParsing "$BaseUrl/api/cli/dist/$version/checksums.txt" -OutFile $sums
 
@@ -60,7 +60,7 @@
         }
         if (-not $want) { Fail "checksums.txt 中没有 $asset" }
         $got = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLowerInvariant()
-        if ($got -ne $want) { Fail "$asset 的校验和不匹配（应为 $want，实际为 $got）" }
+        if ($got -ne $want) { Fail "$asset 的校验和不匹配（应为 ${want}，实际为 ${got}）" }
 
         $unpacked = Join-Path $tmp 'unpacked'
         Expand-Archive -Path $zip -DestinationPath $unpacked -Force
@@ -71,7 +71,7 @@
         try {
             Copy-Item -LiteralPath $exe -Destination $target -Force
         } catch {
-            Fail "无法写入 $target。如果 labkit 正在运行，请先关闭它再重试。"
+            Fail "无法写入 ${target}。如果 labkit 正在运行，请先关闭它再重试。"
         }
         Write-Host "已安装：$target"
     } finally {
