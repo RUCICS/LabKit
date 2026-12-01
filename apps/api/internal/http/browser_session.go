@@ -58,6 +58,22 @@ func browserSessionFromRequest(r *http.Request) (browserSession, bool) {
 	return session, ok
 }
 
+// webClientHeader must accompany every cookie-authenticated write.
+const webClientHeader = "X-LabKit-Client"
+
+// requireWebClientHeader rejects a cookie-authenticated write that lacks the
+// web client header. Browsers attach the session cookie to requests that
+// other sites trigger, but a cross-site page cannot add a custom header
+// without a CORS preflight, which this API never grants. Unlike an Origin
+// check this does not depend on proxies preserving the Host header.
+func requireWebClientHeader(w http.ResponseWriter, r *http.Request) bool {
+	if strings.TrimSpace(r.Header.Get(webClientHeader)) == "" {
+		middleware.WriteError(w, r, http.StatusForbidden, "missing_client_header", webClientHeader+" header is required for browser-session writes")
+		return false
+	}
+	return true
+}
+
 func setBrowserSessionCookie(w http.ResponseWriter, token string, secure bool) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     browserSessionCookieName,

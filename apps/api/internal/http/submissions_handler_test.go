@@ -94,14 +94,24 @@ func TestSubmissionsHandlerMapsOversizeSubmissionToBadRequest(t *testing.T) {
 }
 
 type capturingSubmissionsService struct {
-	input    submissionsvc.SubmitInput
-	response submissionsvc.Submission
-	precheck submissionsvc.SubmitPrecheck
-	err      error
+	input        submissionsvc.SubmitInput
+	intakeCalls  int
+	sessionInput submissionsvc.SessionSubmitInput
+	sessionCalls int
+	response     submissionsvc.Submission
+	precheck     submissionsvc.SubmitPrecheck
+	err          error
 }
 
 func (s *capturingSubmissionsService) Intake(_ context.Context, input submissionsvc.SubmitInput) (submissionsvc.Submission, error) {
 	s.input = input
+	s.intakeCalls++
+	return s.response, s.err
+}
+
+func (s *capturingSubmissionsService) IntakeFromSession(_ context.Context, input submissionsvc.SessionSubmitInput) (submissionsvc.Submission, error) {
+	s.sessionInput = input
+	s.sessionCalls++
 	return s.response, s.err
 }
 
@@ -295,4 +305,69 @@ func (submitPrecheckPersonalService) ListKeys(context.Context, int64) ([]persona
 
 func (submitPrecheckPersonalService) RevokeKey(context.Context, int64, int64) error {
 	return nil
+}
+
+func newMultipartSubmission(t *testing.T, name, content string) (*bytes.Buffer, string) {
+	t.Helper()
+	body := &bytes.Buffer{}
+	writer := multipart.NewWriter(body)
+	part, err := writer.CreateFormFile("files", name)
+	if err != nil {
+		t.Fatalf("CreateFormFile(%s): %v", name, err)
+	}
+	if _, err := part.Write([]byte(content)); err != nil {
+		t.Fatalf("write part: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close writer: %v", err)
+	}
+	return body, writer.FormDataContentType()
+}
+
+func TestSubmissionsHandlerAcceptsBrowserSessionSubmission(t *testing.T) {
+	service := &capturingSubmissionsService{response: submissionsvc.Submission{Status: "queued"}}
+	handler := &SubmissionsHandler{Service: service}
+
+	body, contentType := newMultipartSubmission(t, "kernel.c", "int main(void){return 0;}")
+	req := httptest.NewRequest(http.MethodPost, "/api/labs/perf/submit", body)
+	req.SetPathValue("labID", "perf")
+	req.Header.Set("Content-Type", contentType)
+	req.Header.Set(webClientHeader, "web")
+	req = withBrowserSession(req, webSession(7, "2026001"))
+	rr := httptest.NewRecorder()
+
+	handler.CreateSubmission(rr, req)
+
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want %d body=%s", rr.Code, http.StatusCreated, rr.Body.String())
+	}
+	if service.sessionCalls != 1 || service.intakeCalls != 0 {
+		t.Fatalf("session calls = %d, signed calls = %d; want 1 and 0", service.sessionCalls, service.intakeCalls)
+	}
+	got := service.sessionInput
+	if got.LabID != "perf" || got.UserID != 7 {
+		t.Fatalf("session input = %+v, want lab perf user 7", got)
+	}
+	if len(got.Files) != 1 || got.Files[0].Name != "kernel.c" || string(got.Files[0].Content) != "int main(void){return 0;}" {
+		t.Fatalf("files = %+v, want kernel.c with its content", got.Files)
+	}
+}
+
+func TestSubmissionsHandlerRejectsBrowserSessionSubmissionWithoutClientHeader(t *testing.T) {
+	service := &capturingSubmissionsService{}
+	handler := &SubmissionsHandler{Service: service}
+
+	body, contentType := newMultipartSubmission(t, "kernel.c", "x")
+	req := httptest.NewRequest(http.MethodPost, "/api/labs/perf/submit", body)
+	req.SetPathValue("labID", "perf")
+	req.Header.Set("Content-Type", contentType)
+	req = withBrowserSession(req, webSession(7, "2026001"))
+	rr := httptest.NewRecorder()
+
+	handler.CreateSubmission(rr, req)
+
+	assertStructuredErrorResponse(t, rr, http.StatusForbidden, "", "missing_client_header", webClientHeader+" header is required for browser-session writes")
+	if service.sessionCalls != 0 || service.intakeCalls != 0 {
+		t.Fatalf("service was called (session %d, signed %d); want no calls", service.sessionCalls, service.intakeCalls)
+	}
 }

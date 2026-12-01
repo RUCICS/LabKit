@@ -85,7 +85,8 @@ type Score struct {
 type SubmissionDetail struct {
 	HistoryItem
 	LabID       string                      `json:"lab_id"`
-	KeyID       int64                       `json:"key_id"`
+	KeyID       *int64                      `json:"key_id"`
+	Source      string                      `json:"source"`
 	ArtifactKey string                      `json:"artifact_key"`
 	ContentHash string                      `json:"content_hash"`
 	QuotaState  string                      `json:"quota_state,omitempty"`
@@ -433,10 +434,14 @@ func submissionDetailFromRow(row sqlc.Submissions, scores []sqlc.Scores) Submiss
 	detail := SubmissionDetail{
 		HistoryItem: historyItemFromSubmission(row),
 		LabID:       row.LabID,
-		KeyID:       row.KeyID,
+		Source:      row.Source,
 		ArtifactKey: row.ArtifactKey,
 		ContentHash: row.ContentHash,
 		QuotaState:  row.QuotaState,
+	}
+	if row.KeyID.Valid {
+		keyID := row.KeyID.Int64
+		detail.KeyID = &keyID
 	}
 	if len(row.Detail) > 0 {
 		detail.Detail = append(json.RawMessage(nil), row.Detail...)

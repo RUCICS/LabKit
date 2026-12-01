@@ -128,10 +128,11 @@ func TestUpdateSubmissionQuotaStateRejectsInvalidValue(t *testing.T) {
 	row, err := store.CreateSubmission(ctx, sqlc.CreateSubmissionParams{
 		UserID:      1,
 		LabID:       "lab-1",
-		KeyID:       1,
+		KeyID:       pgtype.Int8{Int64: 1, Valid: true},
 		ArtifactKey: "lab-1/1/artifact.tar.gz",
 		ContentHash: "hash-1",
 		Status:      "queued",
+		Source:      "cli",
 	})
 	if err != nil {
 		t.Fatalf("CreateSubmission() error = %v", err)
@@ -378,4 +379,39 @@ func (f *fakeTx) Commit(context.Context) error {
 func (f *fakeTx) Rollback(context.Context) error {
 	f.rolledBack = true
 	return nil
+}
+
+func TestCreateSubmissionRecordsWebSubmissionWithoutKey(t *testing.T) {
+	ctx := context.Background()
+	pool := openTestPool(t, ctx)
+	resetTestDatabase(t, ctx, pool)
+
+	store := New(pool)
+	row, err := store.CreateSubmission(ctx, sqlc.CreateSubmissionParams{
+		UserID:      1,
+		LabID:       "lab-1",
+		ArtifactKey: "lab-1/1/web.tar.gz",
+		ContentHash: "hash-web",
+		Status:      "queued",
+		Source:      "web",
+	})
+	if err != nil {
+		t.Fatalf("CreateSubmission(web) error = %v", err)
+	}
+	stored, err := store.GetSubmission(ctx, row.ID)
+	if err != nil {
+		t.Fatalf("GetSubmission() error = %v", err)
+	}
+	if stored.Source != "web" || stored.KeyID.Valid {
+		t.Fatalf("stored source/key = %q/%#v, want web without key", stored.Source, stored.KeyID)
+	}
+
+	for name, params := range map[string]sqlc.CreateSubmissionParams{
+		"cli without key": {UserID: 1, LabID: "lab-1", ArtifactKey: "a", ContentHash: "h1", Status: "queued", Source: "cli"},
+		"web with key":    {UserID: 1, LabID: "lab-1", KeyID: pgtype.Int8{Int64: 1, Valid: true}, ArtifactKey: "b", ContentHash: "h2", Status: "queued", Source: "web"},
+	} {
+		if _, err := store.CreateSubmission(ctx, params); err == nil {
+			t.Fatalf("%s: CreateSubmission() error = nil, want check constraint violation", name)
+		}
+	}
 }

@@ -1,11 +1,13 @@
 -- name: CreateSubmission :one
 INSERT INTO submissions (
     user_id, lab_id, key_id, artifact_key, content_hash, status,
-    verdict, message, detail, image_digest, started_at, finished_at
+    verdict, message, detail, image_digest, started_at, finished_at,
+    source
 )
 VALUES (
     $1, $2, $3, $4, $5, $6,
-    $7, $8, $9, $10, $11, $12
+    $7, $8, $9, $10, $11, $12,
+    $13
 )
 RETURNING *;
 
@@ -13,12 +15,12 @@ RETURNING *;
 INSERT INTO submissions (
     user_id, lab_id, key_id, artifact_key, content_hash, status,
     verdict, message, detail, image_digest, started_at, finished_at,
-    quota_state
+    source, quota_state
 )
 VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, $10, $11, $12,
-    'free'
+    $13, 'free'
 )
 RETURNING *;
 
@@ -26,12 +28,12 @@ RETURNING *;
 INSERT INTO submissions (
     user_id, lab_id, key_id, artifact_key, content_hash, status,
     verdict, message, detail, image_digest, started_at, finished_at,
-    quota_state
+    source, quota_state
 )
 VALUES (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, $10, $11, $12,
-    'bonus'
+    $13, 'bonus'
 )
 RETURNING *;
 

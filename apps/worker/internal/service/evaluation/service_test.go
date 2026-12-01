@@ -535,7 +535,7 @@ func seededSubmission(rawID string, userID int64, labID string) sqlc.Submissions
 		ID:          uuid.MustParse(rawID),
 		UserID:      userID,
 		LabID:       labID,
-		KeyID:       11,
+		KeyID:       pgtype.Int8{Int64: 11, Valid: true},
 		ArtifactKey: "artifact-key",
 		ContentHash: "content-hash",
 		Status:      "running",

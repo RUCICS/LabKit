@@ -117,7 +117,7 @@ func TestGetSubmissionDetailReturnsFinalStatusAndResult(t *testing.T) {
 			ID:          submissionID,
 			UserID:      7,
 			LabID:       "sorting",
-			KeyID:       11,
+			KeyID:       pgtype.Int8{Int64: 11, Valid: true},
 			Status:      "done",
 			QuotaState:  "charged",
 			Verdict:     pgtype.Text{String: "scored", Valid: true},
@@ -171,7 +171,7 @@ func TestGetSubmissionDetailReturnsFinalStatusAndResult(t *testing.T) {
 	if got.LabID != "sorting" {
 		t.Fatalf("LabID = %q, want %q", got.LabID, "sorting")
 	}
-	if got.KeyID != 11 {
+	if got.KeyID == nil || *got.KeyID != 11 {
 		t.Fatalf("KeyID = %d, want %d", got.KeyID, 11)
 	}
 	if got.ArtifactKey != "sorting/7/a.tar.gz" {

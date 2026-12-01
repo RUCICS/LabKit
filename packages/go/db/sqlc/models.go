@@ -90,7 +90,7 @@ type Submissions struct {
 	ID          uuid.UUID          `json:"id"`
 	UserID      int64              `json:"user_id"`
 	LabID       string             `json:"lab_id"`
-	KeyID       int64              `json:"key_id"`
+	KeyID       pgtype.Int8        `json:"key_id"`
 	ArtifactKey string             `json:"artifact_key"`
 	ContentHash string             `json:"content_hash"`
 	Status      string             `json:"status"`
@@ -102,6 +102,7 @@ type Submissions struct {
 	FinishedAt  pgtype.Timestamptz `json:"finished_at"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 	QuotaState  string             `json:"quota_state"`
+	Source      string             `json:"source"`
 }
 
 type UsedNonces struct {

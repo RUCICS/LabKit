@@ -16,6 +16,7 @@ import (
 
 type SubmissionsService interface {
 	Intake(context.Context, submissionsvc.SubmitInput) (submissionsvc.Submission, error)
+	IntakeFromSession(context.Context, submissionsvc.SessionSubmitInput) (submissionsvc.Submission, error)
 	GetSubmitPrecheck(context.Context, int64, string) (submissionsvc.SubmitPrecheck, error)
 }
 
@@ -31,6 +32,27 @@ func (h *SubmissionsHandler) CreateSubmission(w http.ResponseWriter, r *http.Req
 	}
 	if err := r.ParseMultipartForm(8 << 20); err != nil {
 		middleware.WriteError(w, r, http.StatusBadRequest, "invalid_submission", "invalid multipart request")
+		return
+	}
+	files, ok := readUploadedFiles(w, r)
+	if !ok {
+		return
+	}
+
+	if session, ok := browserSessionFromRequest(r); ok {
+		if !requireWebClientHeader(w, r) {
+			return
+		}
+		submission, err := h.Service.IntakeFromSession(r.Context(), submissionsvc.SessionSubmitInput{
+			LabID:  r.PathValue("labID"),
+			UserID: session.UserID,
+			Files:  files,
+		})
+		if err != nil {
+			h.writeError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, submission)
 		return
 	}
 
@@ -50,27 +72,6 @@ func (h *SubmissionsHandler) CreateSubmission(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	files := make([]submissionsvc.UploadFile, 0, len(r.MultipartForm.File))
-	for _, entries := range r.MultipartForm.File {
-		for _, entry := range entries {
-			handle, err := entry.Open()
-			if err != nil {
-				middleware.WriteError(w, r, http.StatusBadRequest, "invalid_submission", "invalid uploaded file")
-				return
-			}
-			content, readErr := io.ReadAll(handle)
-			_ = handle.Close()
-			if readErr != nil {
-				middleware.WriteError(w, r, http.StatusBadRequest, "invalid_submission", "invalid uploaded file")
-				return
-			}
-			files = append(files, submissionsvc.UploadFile{
-				Name:    entry.Filename,
-				Content: content,
-			})
-		}
-	}
-
 	submission, err := h.Service.Intake(r.Context(), submissionsvc.SubmitInput{
 		LabID:          r.PathValue("labID"),
 		KeyFingerprint: keyFingerprint,
@@ -84,6 +85,30 @@ func (h *SubmissionsHandler) CreateSubmission(w http.ResponseWriter, r *http.Req
 		return
 	}
 	writeJSON(w, http.StatusCreated, submission)
+}
+
+func readUploadedFiles(w http.ResponseWriter, r *http.Request) ([]submissionsvc.UploadFile, bool) {
+	files := make([]submissionsvc.UploadFile, 0, len(r.MultipartForm.File))
+	for _, entries := range r.MultipartForm.File {
+		for _, entry := range entries {
+			handle, err := entry.Open()
+			if err != nil {
+				middleware.WriteError(w, r, http.StatusBadRequest, "invalid_submission", "invalid uploaded file")
+				return nil, false
+			}
+			content, readErr := io.ReadAll(handle)
+			_ = handle.Close()
+			if readErr != nil {
+				middleware.WriteError(w, r, http.StatusBadRequest, "invalid_submission", "invalid uploaded file")
+				return nil, false
+			}
+			files = append(files, submissionsvc.UploadFile{
+				Name:    entry.Filename,
+				Content: content,
+			})
+		}
+	}
+	return files, true
 }
 
 func (h *SubmissionsHandler) GetSubmitPrecheck(w http.ResponseWriter, r *http.Request) {

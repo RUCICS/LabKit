@@ -609,7 +609,7 @@ func newPersonalTestRepo(t *testing.T, pick bool) *personalTestRepo {
 				ID:          submissionA,
 				UserID:      7,
 				LabID:       "sorting",
-				KeyID:       11,
+				KeyID:       pgtype.Int8{Int64: 11, Valid: true},
 				Status:      "done",
 				QuotaState:  "charged",
 				Verdict:     pgtype.Text{String: "scored", Valid: true},

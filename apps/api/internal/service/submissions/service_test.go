@@ -229,6 +229,87 @@ func TestIntakeAcceptsValidSubmissionAndPersistsArtifact(t *testing.T) {
 	}
 }
 
+func TestIntakeRecordsSigningKeyAndCLISource(t *testing.T) {
+	repo, signer := newTestRepo(t)
+	svc := newTestService(repo)
+	files := []UploadFile{
+		{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
+		{Name: "README.md", Content: []byte("# sorting\n")},
+	}
+
+	if _, err := svc.Intake(context.Background(), SubmitInput{
+		LabID:          "sorting",
+		KeyFingerprint: signer.fingerprint,
+		Timestamp:      repo.now,
+		Nonce:          "nonce-cli-source",
+		Files:          files,
+		Signature:      signer.mustSign(t, "sorting", repo.now, "nonce-cli-source", files),
+	}); err != nil {
+		t.Fatalf("Intake() error = %v", err)
+	}
+	got := repo.lastCommittedSubmission
+	if got.Source != SourceCLI || !got.KeyID.Valid || got.KeyID.Int64 != 11 {
+		t.Fatalf("submission source/key = %q/%#v, want cli/11", got.Source, got.KeyID)
+	}
+}
+
+func TestIntakeFromSessionQueuesWebSubmissionWithoutKeyOrNonce(t *testing.T) {
+	repo, _ := newTestRepo(t)
+	svc := newTestService(repo)
+
+	result, err := svc.IntakeFromSession(context.Background(), SessionSubmitInput{
+		LabID:  "sorting",
+		UserID: 7,
+		Files: []UploadFile{
+			{Name: "main.c", Content: []byte("int main(void) { return 0; }\n")},
+			{Name: "README.md", Content: []byte("# sorting\n")},
+		},
+	})
+	if err != nil {
+		t.Fatalf("IntakeFromSession() error = %v", err)
+	}
+	got := repo.lastCommittedSubmission
+	if got.UserID != 7 || got.Source != SourceWeb || got.KeyID.Valid {
+		t.Fatalf("submission = user %d source %q key %#v, want user 7, web, no key", got.UserID, got.Source, got.KeyID)
+	}
+	if repo.lastCommittedJob.SubmissionID != result.ID {
+		t.Fatalf("job submission id = %v, want %v", repo.lastCommittedJob.SubmissionID, result.ID)
+	}
+	if repo.lastTx.reserveNonceCalls != 0 {
+		t.Fatalf("reserve nonce calls = %d, want 0", repo.lastTx.reserveNonceCalls)
+	}
+	if result.Quota == nil || result.Quota.Used != 1 {
+		t.Fatalf("quota = %#v, want one submission charged", result.Quota)
+	}
+}
+
+func TestIntakeFromSessionEnforcesManifestAndQuota(t *testing.T) {
+	repo, _ := newTestRepo(t)
+	svc := newTestService(repo)
+
+	_, err := svc.IntakeFromSession(context.Background(), SessionSubmitInput{
+		LabID:  "sorting",
+		UserID: 7,
+		Files:  []UploadFile{{Name: "main.c", Content: []byte("x")}},
+	})
+	if !errors.Is(err, ErrMissingFiles) {
+		t.Fatalf("missing README: error = %v, want ErrMissingFiles", err)
+	}
+
+	repo.quotaUsage = 3
+	_, err = svc.IntakeFromSession(context.Background(), SessionSubmitInput{
+		LabID:  "sorting",
+		UserID: 7,
+		Files: []UploadFile{
+			{Name: "main.c", Content: []byte("x")},
+			{Name: "README.md", Content: []byte("y")},
+		},
+	})
+	if !errors.Is(err, ErrDailyQuotaExceeded) {
+		t.Fatalf("exhausted quota: error = %v, want ErrDailyQuotaExceeded", err)
+	}
+}
+
 func TestGetSubmitPrecheckReturnsQuotaSummaryAndLatestSubmission(t *testing.T) {
 	repo, _ := newTestRepo(t)
 	repo.quotaUsage = 1
@@ -787,6 +868,7 @@ func (tx *fakeTx) CreateSubmission(_ context.Context, arg sqlc.CreateSubmissionP
 		UserID:      arg.UserID,
 		LabID:       arg.LabID,
 		KeyID:       arg.KeyID,
+		Source:      arg.Source,
 		ArtifactKey: arg.ArtifactKey,
 		ContentHash: arg.ContentHash,
 		Status:      arg.Status,

@@ -314,6 +314,7 @@ func (s *Service) Reevaluate(ctx context.Context, labID string) (ReevaluateResul
 			UserID:      submission.UserID,
 			LabID:       submission.LabID,
 			KeyID:       submission.KeyID,
+			Source:      submission.Source,
 			ArtifactKey: submission.ArtifactKey,
 			ContentHash: submission.ContentHash,
 			Status:      "queued",

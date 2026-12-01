@@ -44,6 +44,19 @@ type UploadFile struct {
 	Content []byte
 }
 
+const (
+	// SourceCLI marks a submission signed by a CLI key.
+	SourceCLI = "cli"
+	// SourceWeb marks a submission made from a browser session.
+	SourceWeb = "web"
+)
+
+type SessionSubmitInput struct {
+	LabID  string
+	UserID int64
+	Files  []UploadFile
+}
+
 type SubmitInput struct {
 	LabID          string
 	KeyFingerprint string
@@ -133,22 +146,10 @@ func (s *Service) SetQuotaLocation(location *time.Location) {
 	s.quotaLocation = location
 }
 
-func (s *Service) Intake(ctx context.Context, input SubmitInput) (result Submission, err error) {
-	labRow, err := s.repo.GetLab(ctx, input.LabID)
+// Intake accepts a submission signed by a CLI key.
+func (s *Service) Intake(ctx context.Context, input SubmitInput) (Submission, error) {
+	prepared, err := s.prepare(ctx, input.LabID, input.Files)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return Submission{}, ErrLabNotFound
-		}
-		return Submission{}, err
-	}
-	manifestData, err := parseManifest(labRow.Manifest)
-	if err != nil {
-		return Submission{}, err
-	}
-	if !labOpen(manifestData.Schedule, s.nowUTC()) {
-		return Submission{}, ErrLabClosed
-	}
-	if err := validateFiles(manifestData.Submit.Files, manifestData.Submit.MaxSize, input.Files); err != nil {
 		return Submission{}, err
 	}
 
@@ -160,24 +161,9 @@ func (s *Service) Intake(ctx context.Context, input SubmitInput) (result Submiss
 	if err != nil {
 		return Submission{}, fmt.Errorf("%w: %v", ErrInvalidSignature, err)
 	}
-
-	fileNames := make([]string, 0, len(input.Files))
-	artifactFiles := make([]storage.ArtifactFile, 0, len(input.Files))
-	for _, file := range input.Files {
-		fileNames = append(fileNames, file.Name)
-		artifactFiles = append(artifactFiles, storage.ArtifactFile{
-			Name:    file.Name,
-			Content: append([]byte(nil), file.Content...),
-		})
-	}
-	archive, contentHash, err := storage.Archive(artifactFiles)
-	if err != nil {
-		return Submission{}, fmt.Errorf("archive submission: %w", err)
-	}
-
 	verifier := s.verifier
 	verifier.Now = s.nowUTC
-	payload := auth.NewPayload(input.LabID, input.Timestamp, input.Nonce, fileNames).WithContentHash(contentHash)
+	payload := auth.NewPayload(input.LabID, input.Timestamp, input.Nonce, prepared.fileNames).WithContentHash(prepared.contentHash)
 	if err := verifier.VerifySignature(publicKey, payload, input.Signature); err != nil {
 		if errors.Is(err, auth.ErrInvalidSignature) {
 			return Submission{}, ErrInvalidSignature
@@ -185,7 +171,94 @@ func (s *Service) Intake(ctx context.Context, input SubmitInput) (result Submiss
 		return Submission{}, err
 	}
 
-	artifactKey := buildArtifactKey(input.LabID, key.UserID, fileNames, contentHash)
+	return s.enqueue(ctx, enqueueInput{
+		labID:    input.LabID,
+		userID:   key.UserID,
+		keyID:    pgtype.Int8{Int64: key.ID, Valid: true},
+		source:   SourceCLI,
+		nonce:    input.Nonce,
+		prepared: prepared,
+	})
+}
+
+// IntakeFromSession accepts a submission from an authenticated browser
+// session. The session already proves who the user is, and TLS protects the
+// upload, so there is no signature or replay nonce to check.
+func (s *Service) IntakeFromSession(ctx context.Context, input SessionSubmitInput) (Submission, error) {
+	if input.UserID <= 0 {
+		return Submission{}, fmt.Errorf("session submission without user")
+	}
+	prepared, err := s.prepare(ctx, input.LabID, input.Files)
+	if err != nil {
+		return Submission{}, err
+	}
+	return s.enqueue(ctx, enqueueInput{
+		labID:    input.LabID,
+		userID:   input.UserID,
+		source:   SourceWeb,
+		prepared: prepared,
+	})
+}
+
+type preparedSubmission struct {
+	manifest    *manifest.Manifest
+	fileNames   []string
+	archive     []byte
+	contentHash string
+}
+
+// prepare checks the lab is open, validates the files against the manifest
+// and archives them.
+func (s *Service) prepare(ctx context.Context, labID string, files []UploadFile) (preparedSubmission, error) {
+	labRow, err := s.repo.GetLab(ctx, labID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return preparedSubmission{}, ErrLabNotFound
+		}
+		return preparedSubmission{}, err
+	}
+	manifestData, err := parseManifest(labRow.Manifest)
+	if err != nil {
+		return preparedSubmission{}, err
+	}
+	if !labOpen(manifestData.Schedule, s.nowUTC()) {
+		return preparedSubmission{}, ErrLabClosed
+	}
+	if err := validateFiles(manifestData.Submit.Files, manifestData.Submit.MaxSize, files); err != nil {
+		return preparedSubmission{}, err
+	}
+
+	fileNames := make([]string, 0, len(files))
+	artifactFiles := make([]storage.ArtifactFile, 0, len(files))
+	for _, file := range files {
+		fileNames = append(fileNames, file.Name)
+		artifactFiles = append(artifactFiles, storage.ArtifactFile{Name: file.Name, Content: file.Content})
+	}
+	archive, contentHash, err := storage.Archive(artifactFiles)
+	if err != nil {
+		return preparedSubmission{}, fmt.Errorf("archive submission: %w", err)
+	}
+	return preparedSubmission{
+		manifest:    manifestData,
+		fileNames:   fileNames,
+		archive:     archive,
+		contentHash: contentHash,
+	}, nil
+}
+
+type enqueueInput struct {
+	labID    string
+	userID   int64
+	keyID    pgtype.Int8
+	source   string
+	nonce    string // empty for session submissions, which have no nonce
+	prepared preparedSubmission
+}
+
+// enqueue charges quota, stores the artifact and queues the evaluation job.
+func (s *Service) enqueue(ctx context.Context, in enqueueInput) (result Submission, err error) {
+	manifestData := in.prepared.manifest
+	artifactKey := buildArtifactKey(in.labID, in.userID, in.prepared.fileNames, in.prepared.contentHash)
 	savedArtifact := false
 	committed := false
 	defer func() {
@@ -207,17 +280,17 @@ func (s *Service) Intake(ctx context.Context, input SubmitInput) (result Submiss
 		}
 	}()
 	windowStart, windowEnd := quotaWindowForTime(s.nowUTC(), s.quotaLocationOrDefault())
-	if err := tx.LockSubmissionQuota(ctx, key.UserID, input.LabID, windowStart); err != nil {
+	if err := tx.LockSubmissionQuota(ctx, in.userID, in.labID, windowStart); err != nil {
 		return Submission{}, err
 	}
-	usedBefore, dailyExhausted, err := s.checkDailyQuota(ctx, tx, manifestData, key.UserID, input.LabID, windowStart, windowEnd)
+	usedBefore, dailyExhausted, err := s.checkDailyQuota(ctx, tx, manifestData, in.userID, in.labID, windowStart, windowEnd)
 	if err != nil {
 		return Submission{}, err
 	}
 	bonusUsed := false
 	bonusRemainingAfter := 0
 	if dailyExhausted {
-		remaining, consumed, err := tx.ConsumeBonusQuota(ctx, key.UserID, input.LabID)
+		remaining, consumed, err := tx.ConsumeBonusQuota(ctx, in.userID, in.labID)
 		if err != nil {
 			return Submission{}, err
 		}
@@ -227,23 +300,26 @@ func (s *Service) Intake(ctx context.Context, input SubmitInput) (result Submiss
 		bonusUsed = true
 		bonusRemainingAfter = remaining
 	}
-	if err := s.artifacts.Save(ctx, artifactKey, archive); err != nil {
+	if err := s.artifacts.Save(ctx, artifactKey, in.prepared.archive); err != nil {
 		return Submission{}, fmt.Errorf("persist artifact: %w", err)
 	}
 	savedArtifact = true
-	if reserved, err := tx.ReserveNonce(ctx, input.Nonce); err != nil {
-		return Submission{}, err
-	} else if !reserved {
-		return Submission{}, auth.ErrNonceReplayed
+	if in.nonce != "" {
+		if reserved, err := tx.ReserveNonce(ctx, in.nonce); err != nil {
+			return Submission{}, err
+		} else if !reserved {
+			return Submission{}, auth.ErrNonceReplayed
+		}
 	}
 
 	createParams := sqlc.CreateSubmissionParams{
-		UserID:      key.UserID,
-		LabID:       input.LabID,
-		KeyID:       key.ID,
+		UserID:      in.userID,
+		LabID:       in.labID,
+		KeyID:       in.keyID,
 		ArtifactKey: artifactKey,
-		ContentHash: contentHash,
+		ContentHash: in.prepared.contentHash,
 		Status:      "queued",
+		Source:      in.source,
 	}
 	var submissionRow sqlc.Submissions
 	if bonusUsed {
@@ -639,6 +715,7 @@ func (tx *storeTx) CreateBonusSubmission(ctx context.Context, arg sqlc.CreateSub
 		ImageDigest: arg.ImageDigest,
 		StartedAt:   arg.StartedAt,
 		FinishedAt:  arg.FinishedAt,
+		Source:      arg.Source,
 	})
 }
 
