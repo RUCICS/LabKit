@@ -357,17 +357,18 @@ func TestRouterAdminGetsFullLabManifest(t *testing.T) {
 
 func TestRouterUpdateLabRejectsUnsafeChanges(t *testing.T) {
 	for _, tc := range []struct {
-		name            string
-		path            string
-		doc             string
-		withSubmissions bool
-		wantCode        string
-		wantMessage     string
+		name        string
+		path        string
+		doc         string
+		submitted   string
+		wantCode    string
+		wantMessage string
 	}{
 		{
-			name:        "structural change",
+			name:        "structural change to a submitted problem",
 			path:        "/api/admin/labs/perflab",
 			doc:         perflabStructuralTOML(openSchedule),
+			submitted:   "p1",
 			wantCode:    "structural_update_rejected",
 			wantMessage: `structural lab update rejected: problem "p1": submit.max_size changed`,
 		},
@@ -379,18 +380,20 @@ func TestRouterUpdateLabRejectsUnsafeChanges(t *testing.T) {
 			wantMessage: `structural lab update rejected: lab.id "perflab" does not match "other"`,
 		},
 		{
-			name:            "remove problem with submissions",
-			path:            "/api/admin/labs/perflab",
-			doc:             perflabOnlyP1TOML(openSchedule),
-			withSubmissions: true,
-			wantCode:        "problem_has_submissions",
-			wantMessage:     `problem has submissions: "p2"`,
+			name:        "remove problem with submissions",
+			path:        "/api/admin/labs/perflab",
+			doc:         perflabOnlyP1TOML(openSchedule),
+			submitted:   "p2",
+			wantCode:    "problem_has_submissions",
+			wantMessage: `problem has submissions: "p2"`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := newHTTPFakeLabRepository()
 			repo.seed(t, perflabTOML(false, openSchedule))
-			repo.withSubmissions["perflab/p2"] = tc.withSubmissions
+			if tc.submitted != "" {
+				repo.withSubmissions["perflab/"+tc.submitted] = true
+			}
 			_, before := storedLab(t, perflabTOML(false, openSchedule))
 			router := NewRouter(WithLabsService(labsvc.NewService(repo)), WithAdminToken("secret"))
 
