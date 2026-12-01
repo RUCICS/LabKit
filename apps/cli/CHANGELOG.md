@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.0](https://github.com/RUCICS/LabKit/compare/v1.0.0...v1.1.0) (2026-12-01)
+
+
+### Features
+
+* **cli:** label problems by their id ([0e4e72d](https://github.com/RUCICS/LabKit/commit/0e4e72db5de8c475d6e775eb457157f82e7fddce))
+* **cli:** show pass metrics as passed or not yet ([680bf90](https://github.com/RUCICS/LabKit/commit/680bf904f44525f1e3b7872d9d00e7882f89d6f0))
+
 ## [1.0.0](https://github.com/RUCICS/LabKit/compare/v0.1.6...v1.0.0) (2026-12-01)
 
 
