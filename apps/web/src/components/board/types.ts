@@ -79,7 +79,7 @@ export interface LabManifest {
   };
   Board?: LabManifestBoard;
   Schedule?: LabManifestSchedule;
-  Metrics?: LabManifestMetric[];
+  Metrics?: Array<{ ID: string; Name: string; Sort: LeaderboardMetricSort; Unit?: string }>;
   Submit?: {
     Files?: string[];
     MaxSize?: string;

@@ -1,4 +1,4 @@
-import type { LabManifestMetric, LabManifestSchedule, QuotaSummary } from '../components/board/types';
+import type { LabManifest, LabManifestMetric, LabManifestSchedule, QuotaSummary } from '../components/board/types';
 
 export type LabPhase = 'upcoming' | 'open' | 'closed';
 
@@ -34,8 +34,20 @@ export function getLabCloseISO(schedule?: LabManifestSchedule) {
   return scheduleValue(schedule, 'close');
 }
 
-export function getLabMetrics(manifest: { metrics?: LabManifestMetric[]; Metrics?: LabManifestMetric[] } | undefined) {
-  return manifest?.metrics ?? manifest?.Metrics ?? [];
+export function getLabMetrics(
+  manifest: { metrics?: LabManifestMetric[]; Metrics?: LabManifest['Metrics'] } | undefined
+): LabManifestMetric[] {
+  if (manifest?.metrics) {
+    return manifest.metrics;
+  }
+  // The API serialises manifest metrics with Go field names (ID, Name, ...),
+  // which every caller reads as id, name, sort and unit.
+  return (manifest?.Metrics ?? []).map((metric) => ({
+    id: metric.ID,
+    name: metric.Name,
+    sort: metric.Sort,
+    unit: metric.Unit
+  }));
 }
 
 export function labPhaseLabel(phase: LabPhase) {

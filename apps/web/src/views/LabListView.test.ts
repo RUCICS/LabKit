@@ -113,4 +113,26 @@ describe('LabListView', () => {
 
     view.unmount();
   });
+
+  it('reads metric names from the PascalCase manifest the API sends', async () => {
+    const payload = {
+      labs: [
+        {
+          id: 'perf',
+          name: 'Perf Lab',
+          manifest: {
+            Metrics: [{ ID: 'speedup', Name: 'Speedup', Sort: 'desc', Unit: 'x' }],
+            Schedule: { Open: '2026-01-01T00:00:00Z', Close: '2099-01-01T00:00:00Z' }
+          }
+        }
+      ]
+    };
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => payload }) as Response));
+
+    const view = await mountLabList();
+
+    expect(document.querySelector('.lab-row__metric')?.textContent).toContain('Speedup');
+
+    view.unmount();
+  });
 });
