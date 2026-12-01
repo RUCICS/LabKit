@@ -451,7 +451,7 @@ func TestBoardResolvesProblemFromMappedDir(t *testing.T) {
 		t.Fatalf("requests = %v, want sort board", f.server.requests())
 	}
 	plain := stripANSIForTest(f.out.String())
-	if !strings.Contains(plain, "Leaderboard · Sorting / P1 Quick Sort") {
+	if !strings.Contains(plain, "Leaderboard · Sorting / sort Quick Sort") {
 		t.Fatalf("stdout = %q, want lab / problem heading", plain)
 	}
 }
@@ -468,7 +468,7 @@ func TestBoardPositionalProblemOverridesMappedDir(t *testing.T) {
 	if !f.server.sawRequest("GET /api/labs/sorting/problems/merge/board") {
 		t.Fatalf("requests = %v, want merge board", f.server.requests())
 	}
-	if !strings.Contains(stripANSIForTest(f.out.String()), "Sorting / P2 Merge Sort") {
+	if !strings.Contains(stripANSIForTest(f.out.String()), "Sorting / merge Merge Sort") {
 		t.Fatalf("stdout = %q, want P2 heading", f.out.String())
 	}
 }
@@ -495,7 +495,7 @@ func TestBoardWithoutProblemShowsSignedLabOverview(t *testing.T) {
 		}
 	}
 	plain := stripANSIForTest(f.out.String())
-	for _, want := range []string{"Sorting", "2 problems", "P1 Quick Sort", "P2 Merge Sort", "upcoming", "2/5", "3.5x", "7/10 left", "—/0", "4/4 left"} {
+	for _, want := range []string{"Sorting", "2 problems", "Quick Sort", "Merge Sort", "upcoming", "2/5", "3.5x", "7/10 left", "—/0", "4/4 left"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("stdout = %q, want %q", plain, want)
 		}
@@ -524,7 +524,7 @@ func TestBoardOverviewWithoutKeyShowsPublicColumns(t *testing.T) {
 		t.Fatal("lab request was signed without a key")
 	}
 	plain := stripANSIForTest(out.String())
-	for _, want := range []string{"P1 Quick Sort", "P2 Merge Sort", "auth to see your rank"} {
+	for _, want := range []string{"Quick Sort", "Merge Sort", "auth to see your rank"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("stdout = %q, want %q", plain, want)
 		}
@@ -567,7 +567,7 @@ func TestBoardOverviewFallsBackToPublicLabWhenSignatureRejected(t *testing.T) {
 		t.Fatalf("stderr = %q, want unauthorized warning", errOut.String())
 	}
 	plain := stripANSIForTest(out.String())
-	if !strings.Contains(plain, "P2 Merge Sort") || !strings.Contains(plain, "auth to see your rank") {
+	if !strings.Contains(plain, "Merge Sort") || !strings.Contains(plain, "auth to see your rank") {
 		t.Fatalf("stdout = %q, want public overview", plain)
 	}
 }
@@ -617,8 +617,8 @@ func TestLabViewDecodesServerJSON(t *testing.T) {
 	if st.ProblemID != "p1" || st.Rank != 3 || st.Ranked != 40 || st.Score == nil || st.Score.Value != 2.5 || st.Quota == nil || st.Quota.Left != 8 {
 		t.Fatalf("standing = %+v, want rank, score and quota decoded", st)
 	}
-	if got := lab.problemTitle(*p); got != "Perf Lab / P1 Edge Detection" {
-		t.Fatalf("problemTitle() = %q, want %q", got, "Perf Lab / P1 Edge Detection")
+	if got := lab.problemTitle(*p); got != "Perf Lab / p1 Edge Detection" {
+		t.Fatalf("problemTitle() = %q, want %q", got, "Perf Lab / p1 Edge Detection")
 	}
 
 	var list labListResponse
@@ -654,7 +654,7 @@ func TestHistoryPositionalProblem(t *testing.T) {
 	if !f.server.sawRequest("GET /api/labs/sorting/problems/merge/history") {
 		t.Fatalf("requests = %v, want merge history", f.server.requests())
 	}
-	if !strings.Contains(stripANSIForTest(f.out.String()), "Submission history · Sorting / P2 Merge Sort") {
+	if !strings.Contains(stripANSIForTest(f.out.String()), "Submission history · Sorting / merge Merge Sort") {
 		t.Fatalf("stdout = %q, want lab / problem heading", f.out.String())
 	}
 }
@@ -696,7 +696,7 @@ func TestTrackPositionalProblem(t *testing.T) {
 	if !f.server.sawRequest("PUT /api/labs/sorting/problems/merge/track") {
 		t.Fatalf("requests = %v, want merge track update", f.server.requests())
 	}
-	if !strings.Contains(stripANSIForTest(f.out.String()), "Sorting / P2 Merge Sort") {
+	if !strings.Contains(stripANSIForTest(f.out.String()), "Sorting / merge Merge Sort") {
 		t.Fatalf("stdout = %q, want lab / problem in confirmation", f.out.String())
 	}
 }

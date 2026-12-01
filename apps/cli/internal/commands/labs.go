@@ -135,9 +135,9 @@ func renderLabOverview(out io.Writer, binaryName string, lab labView) error {
 		gap    = "  "
 	)
 	idW, nameW := len("PROBLEM"), len("NAME")
-	for i, problem := range lab.Problems {
+	for _, problem := range lab.Problems {
 		idW = max(idW, len(problem.ID))
-		nameW = max(nameW, runewidth.StringWidth(overviewProblemName(i, problem)))
+		nameW = max(nameW, runewidth.StringWidth(problem.Name))
 	}
 	header := ui.PadRight(theme.MutedStyle.Render("PROBLEM"), idW) + gap +
 		ui.PadRight(theme.MutedStyle.Render("NAME"), nameW) + gap +
@@ -153,7 +153,7 @@ func renderLabOverview(out io.Writer, binaryName string, lab labView) error {
 		return err
 	}
 
-	for i, problem := range lab.Problems {
+	for _, problem := range lab.Problems {
 		rank, score, today := "—", "—", "—"
 		if standing, ok := standings[problem.ID]; ok {
 			if standing.Rank > 0 {
@@ -169,7 +169,7 @@ func renderLabOverview(out io.Writer, binaryName string, lab labView) error {
 			}
 		}
 		row := ui.PadRight(theme.ValueStyle.Render(problem.ID), idW) + gap +
-			ui.PadRight(overviewProblemName(i, problem), nameW) + gap +
+			ui.PadRight(problem.Name, nameW) + gap +
 			ui.PadRight(renderPhase(theme, problem.Phase), phaseW) + gap +
 			ui.PadRight(rank, rankW) + gap +
 			ui.PadRight(score, scoreW) + gap +
@@ -189,8 +189,4 @@ func renderLabOverview(out io.Writer, binaryName string, lab labView) error {
 	}
 	_, err := fmt.Fprintln(out, "  "+theme.MutedStyle.Render(fmt.Sprintf("Run %s board <problem> for a problem's leaderboard.", displayCommandName(binaryName))))
 	return err
-}
-
-func overviewProblemName(index int, problem problemView) string {
-	return strings.TrimSpace(fmt.Sprintf("P%d %s", index+1, problem.Name))
 }

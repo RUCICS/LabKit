@@ -98,20 +98,14 @@ func (l labView) problem(id string) *problemView {
 	return nil
 }
 
-// problemTitle renders "Perf Lab / P1 Edge Detection". The P-number is the
-// problem's position in the lab, matching the web UI.
+// problemTitle renders "PerfLab / p1 边缘检测": problems are labelled by
+// their id, the name commands take and the web UI shows.
 func (l labView) problemTitle(p problemView) string {
 	labName := strings.TrimSpace(l.Name)
 	if labName == "" {
 		labName = l.ID
 	}
 	label := p.ID
-	for i := range l.Problems {
-		if l.Problems[i].ID == p.ID {
-			label = fmt.Sprintf("P%d", i+1)
-			break
-		}
-	}
 	if name := strings.TrimSpace(p.Name); name != "" {
 		label += " " + name
 	}
