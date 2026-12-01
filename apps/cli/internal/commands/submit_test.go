@@ -28,20 +28,6 @@ import (
 	"labkit.local/packages/go/manifest"
 )
 
-func apiV1Path(path string) string {
-	if strings.HasPrefix(path, "/api/v1") {
-		return path
-	}
-	// Auth / infra endpoints are intentionally unversioned.
-	if strings.HasPrefix(path, "/api/web/") || strings.HasPrefix(path, "/api/device/") || strings.HasPrefix(path, "/api/dev/") {
-		return path
-	}
-	if strings.HasPrefix(path, "/api/") {
-		return "/api/v1" + strings.TrimPrefix(path, "/api")
-	}
-	return path
-}
-
 func TestSubmitCommandRejectsFilesNotInManifestBeforePosting(t *testing.T) {
 	configDir := t.TempDir()
 	keyPath := filepath.Join(configDir, "id_ed25519")
@@ -51,21 +37,20 @@ func TestSubmitCommandRejectsFilesNotInManifestBeforePosting(t *testing.T) {
 
 	var postCalls int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			writeLabManifest(t, w, manifest.Manifest{
-				Lab:    manifest.LabSection{ID: "sorting", Name: "Sorting"},
+			writeLabView(t, w, sortingLab(problemView{
+				ID:     "sort",
+				Name:   "Quick Sort",
 				Submit: manifest.SubmitSection{Files: []string{"main.c", "README.md"}, MaxSize: "1MB"},
-				Eval:   manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1"},
 				Quota:  manifest.QuotaSection{Daily: 3},
 				Metrics: []manifest.MetricSection{
 					{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 				},
 				Board:    manifest.BoardSection{RankBy: "throughput"},
-				Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-			})
-		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/submit":
+				Schedule: problemWindow{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+			}))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/problems/sort/submit":
 			postCalls++
 			http.Error(w, "unexpected submit call", http.StatusTeapot)
 		default:
@@ -90,7 +75,7 @@ func TestSubmitCommandRejectsFilesNotInManifestBeforePosting(t *testing.T) {
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"--lab", "sorting", "submit", filePath})
+	cmd.SetArgs([]string{"--lab", "sorting/sort", "submit", filePath})
 	err := cmd.Execute()
 
 	if err == nil {
@@ -129,10 +114,8 @@ func TestRenderSubmissionFinalPassedContainsResultBlock(t *testing.T) {
 		FinishedAt: &finished,
 		Scores:     []submissionScoreItem{{MetricID: "score", Value: 92.6}},
 	}
-	lab := manifest.PublicManifest{
-		Metrics: []manifest.MetricSection{{ID: "score", Name: "score"}},
-	}
-	if err := renderSubmissionFinal(&buf, lab, detail); err != nil {
+	metrics := []manifest.MetricSection{{ID: "score", Name: "score"}}
+	if err := renderSubmissionFinal(&buf, "Sorting / P1 Quick Sort", metrics, detail); err != nil {
 		t.Fatalf("error = %v", err)
 	}
 	got := buf.String()
@@ -155,7 +138,7 @@ func TestRenderSubmissionFinalFailedContainsErrorAccent(t *testing.T) {
 		CreatedAt:  now.Add(-2 * time.Second),
 		FinishedAt: &finished,
 	}
-	if err := renderSubmissionFinal(&buf, manifest.PublicManifest{}, detail); err != nil {
+	if err := renderSubmissionFinal(&buf, "Sorting / P1 Quick Sort", nil, detail); err != nil {
 		t.Fatalf("error = %v", err)
 	}
 	got := buf.String()
@@ -168,7 +151,7 @@ func TestRenderSubmissionFinalFailedContainsErrorAccent(t *testing.T) {
 
 func TestRenderBoardShowsRankBadgesAndBgFill(t *testing.T) {
 	var buf bytes.Buffer
-	lab := manifest.PublicManifest{}
+	problem := problemView{ID: "sort"}
 	board := boardResponse{
 		SelectedMetric: "score",
 		Metrics:        []boardMetricResponse{{ID: "score", Name: "score"}},
@@ -177,7 +160,7 @@ func TestRenderBoardShowsRankBadgesAndBgFill(t *testing.T) {
 			{Rank: 2, Nickname: "bob", Scores: []boardScoreResponse{{MetricID: "score", Value: 80.0}}, UpdatedAt: time.Now().Add(-5 * time.Hour)},
 		},
 	}
-	if err := renderBoard(&buf, "labkit", lab, board); err != nil {
+	if err := renderBoard(&buf, "labkit", "Sorting / P1 Quick Sort", problem, board); err != nil {
 		t.Fatalf("error = %v", err)
 	}
 	plain := stripANSIForTest(buf.String())
@@ -195,7 +178,7 @@ func TestRenderBoardShowsRankBadgesAndBgFill(t *testing.T) {
 
 func TestRenderBoardHighlightsCurrentUserRow(t *testing.T) {
 	var buf bytes.Buffer
-	lab := manifest.PublicManifest{}
+	problem := problemView{ID: "sort"}
 	board := boardResponse{
 		SelectedMetric: "score",
 		Metrics:        []boardMetricResponse{{ID: "score", Name: "score"}},
@@ -204,7 +187,7 @@ func TestRenderBoardHighlightsCurrentUserRow(t *testing.T) {
 			{Rank: 4, Nickname: "huanc", CurrentUser: true, Scores: []boardScoreResponse{{MetricID: "score", Value: 88.3}}, UpdatedAt: time.Now().Add(-1 * time.Hour)},
 		},
 	}
-	if err := renderBoard(&buf, "labkit", lab, board); err != nil {
+	if err := renderBoard(&buf, "labkit", "Sorting / P1 Quick Sort", problem, board); err != nil {
 		t.Fatalf("error = %v", err)
 	}
 	got := buf.String()
@@ -220,7 +203,7 @@ func TestRenderBoardHighlightsCurrentUserRow(t *testing.T) {
 
 func TestRenderBoardKeepsBadgeForCurrentUserTopThree(t *testing.T) {
 	var buf bytes.Buffer
-	lab := manifest.PublicManifest{}
+	problem := problemView{ID: "sort"}
 	board := boardResponse{
 		SelectedMetric: "score",
 		Metrics:        []boardMetricResponse{{ID: "score", Name: "score"}},
@@ -229,7 +212,7 @@ func TestRenderBoardKeepsBadgeForCurrentUserTopThree(t *testing.T) {
 			{Rank: 2, Nickname: "bob", Scores: []boardScoreResponse{{MetricID: "score", Value: 80.0}}, UpdatedAt: time.Now().Add(-1 * time.Hour)},
 		},
 	}
-	if err := renderBoard(&buf, "labkit", lab, board); err != nil {
+	if err := renderBoard(&buf, "labkit", "Sorting / P1 Quick Sort", problem, board); err != nil {
 		t.Fatalf("error = %v", err)
 	}
 
@@ -266,7 +249,8 @@ func TestRenderBoardKeepsBadgeForCurrentUserTopThree(t *testing.T) {
 
 func TestRenderBoardTrackBasedSkipsRankForOtherTrack(t *testing.T) {
 	var buf bytes.Buffer
-	lab := manifest.PublicManifest{
+	problem := problemView{
+		ID: "sort",
 		Metrics: []manifest.MetricSection{
 			{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 			{ID: "latency", Name: "Latency", Sort: manifest.MetricSortAsc},
@@ -283,7 +267,7 @@ func TestRenderBoardTrackBasedSkipsRankForOtherTrack(t *testing.T) {
 			{Rank: 0, Nickname: "ada", Track: "throughput", Scores: []boardScoreResponse{{MetricID: "latency", Value: 50}}, UpdatedAt: time.Now().Add(-1 * time.Hour)},
 		},
 	}
-	if err := renderBoard(&buf, "labkit", lab, board); err != nil {
+	if err := renderBoard(&buf, "labkit", "Sorting / P1 Quick Sort", problem, board); err != nil {
 		t.Fatalf("renderBoard() error = %v", err)
 	}
 	plain := stripANSIForTest(buf.String())
@@ -308,8 +292,7 @@ func TestRenderHistoryShowsColoredStatusAndRelativeTime(t *testing.T) {
 			{ID: "def", Status: "failed", Verdict: "failed", CreatedAt: now.Add(-5 * time.Hour)},
 		},
 	}
-	lab := manifest.PublicManifest{Lab: manifest.LabSection{ID: "sorting", Name: "Sorting"}}
-	if err := renderHistory(&buf, "labkit", lab, history); err != nil {
+	if err := renderHistory(&buf, "labkit", "Sorting / P1 Quick Sort", "sort", history); err != nil {
 		t.Fatalf("error = %v", err)
 	}
 	got := buf.String()
@@ -328,8 +311,7 @@ func TestRenderHistoryShowsFullSubmissionID(t *testing.T) {
 			{ID: submissionID, Status: "completed", Verdict: "scored", CreatedAt: time.Now().Add(-1 * time.Hour)},
 		},
 	}
-	lab := manifest.PublicManifest{Lab: manifest.LabSection{ID: "sorting", Name: "Sorting"}}
-	if err := renderHistory(&buf, "labkit", lab, history); err != nil {
+	if err := renderHistory(&buf, "labkit", "Sorting / P1 Quick Sort", "sort", history); err != nil {
 		t.Fatalf("error = %v", err)
 	}
 	if !strings.Contains(buf.String(), submissionID) {
@@ -350,24 +332,23 @@ func TestSubmitCommandSignsMultipartSubmission(t *testing.T) {
 	var stdout bytes.Buffer
 	var captured submitCapture
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		if maybeServeSubmitPrecheck(t, w, r, pub) {
 			return
 		}
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			writeLabManifest(t, w, manifest.Manifest{
-				Lab:    manifest.LabSection{ID: "sorting", Name: "Sorting"},
+			writeLabView(t, w, sortingLab(problemView{
+				ID:     "sort",
+				Name:   "Quick Sort",
 				Submit: manifest.SubmitSection{Files: []string{"main.c", "README.md"}, MaxSize: "1MB"},
-				Eval:   manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1"},
 				Quota:  manifest.QuotaSection{Daily: 3},
 				Metrics: []manifest.MetricSection{
 					{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 				},
 				Board:    manifest.BoardSection{RankBy: "throughput"},
-				Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-			})
-		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/submit":
+				Schedule: problemWindow{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+			}))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/problems/sort/submit":
 			captured = captureSubmitRequest(t, r, pub)
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -403,7 +384,7 @@ func TestSubmitCommandSignsMultipartSubmission(t *testing.T) {
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"--lab", "sorting", "submit", "--no-wait", mainPath, readmePath})
+	cmd.SetArgs([]string{"--lab", "sorting/sort", "submit", "--no-wait", mainPath, readmePath})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -411,8 +392,8 @@ func TestSubmitCommandSignsMultipartSubmission(t *testing.T) {
 	if captured.method != http.MethodPost {
 		t.Fatalf("method = %q, want POST", captured.method)
 	}
-	if captured.path != "/api/labs/sorting/submit" {
-		t.Fatalf("path = %q, want /api/labs/sorting/submit", captured.path)
+	if captured.path != "/api/labs/sorting/problems/sort/submit" {
+		t.Fatalf("path = %q, want /api/labs/sorting/problems/sort/submit", captured.path)
 	}
 	if captured.keyFingerprint == "" {
 		t.Fatal("keyFingerprint was empty")
@@ -423,13 +404,23 @@ func TestSubmitCommandSignsMultipartSubmission(t *testing.T) {
 	if captured.nonce == "" {
 		t.Fatal("nonce was empty")
 	}
-	expectedPayload := auth.NewPayload("sorting", captured.timestamp, captured.nonce, []string{"main.c", "README.md"}).WithContentHash(captured.contentHash)
-	signingBytes, err := expectedPayload.SigningBytes()
-	if err != nil {
-		t.Fatalf("SigningBytes() error = %v", err)
-	}
-	if !ed25519.Verify(pub, signingBytes, captured.signature) {
-		t.Fatal("signature did not verify")
+	base := auth.NewPayload("sorting", captured.timestamp, captured.nonce, []string{"main.c", "README.md"})
+	for _, tc := range []struct {
+		name    string
+		payload auth.Payload
+		valid   bool
+	}{
+		{"bound to problem", base.WithProblem("sort").WithContentHash(captured.contentHash), true},
+		{"without problem", base.WithContentHash(captured.contentHash), false},
+		{"other problem", base.WithProblem("merge").WithContentHash(captured.contentHash), false},
+	} {
+		signingBytes, err := tc.payload.SigningBytes()
+		if err != nil {
+			t.Fatalf("SigningBytes() error = %v", err)
+		}
+		if got := ed25519.Verify(pub, signingBytes, captured.signature); got != tc.valid {
+			t.Fatalf("signature verifies %s = %v, want %v", tc.name, got, tc.valid)
+		}
 	}
 	if captured.files["main.c"] != "int main(void) { return 0; }\n" {
 		t.Fatalf("main.c = %q, want source contents", captured.files["main.c"])
@@ -469,32 +460,31 @@ func TestSubmitCommandWaitsForFinalStatusAndRendersScores(t *testing.T) {
 	finishedAt := time.Date(2026, 3, 31, 12, 10, 0, 0, time.UTC)
 	createdAt := time.Date(2026, 3, 31, 12, 0, 0, 0, time.UTC)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		if maybeServeSubmitPrecheck(t, w, r, pub) {
 			return
 		}
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			writeLabManifest(t, w, manifest.Manifest{
-				Lab:    manifest.LabSection{ID: "sorting", Name: "Sorting"},
+			writeLabView(t, w, sortingLab(problemView{
+				ID:     "sort",
+				Name:   "Quick Sort",
 				Submit: manifest.SubmitSection{Files: []string{"main.c", "README.md"}, MaxSize: "1MB"},
-				Eval:   manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1"},
 				Quota:  manifest.QuotaSection{Daily: 3},
 				Metrics: []manifest.MetricSection{
 					{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 					{ID: "latency", Name: "Latency", Sort: manifest.MetricSortAsc},
 				},
 				Board:    manifest.BoardSection{RankBy: "throughput"},
-				Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-			})
-		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/submit":
+				Schedule: problemWindow{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+			}))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/problems/sort/submit":
 			captureSubmitRequest(t, r, pub)
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":     submissionID,
 				"status": "queued",
 			})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/submissions/"+submissionID:
+		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/problems/sort/submissions/"+submissionID:
 			detailCalls++
 			payload := map[string]any{
 				"id":          submissionID,
@@ -552,7 +542,7 @@ func TestSubmitCommandWaitsForFinalStatusAndRendersScores(t *testing.T) {
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"--lab", "sorting", "submit", mainPath, readmePath})
+	cmd.SetArgs([]string{"--lab", "sorting/sort", "submit", mainPath, readmePath})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -621,24 +611,23 @@ func TestSubmitCommandShowsInitialFeedbackBeforeServerAcceptsSubmission(t *testi
 	}
 	defer release()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		if maybeServeSubmitPrecheck(t, w, r, pub) {
 			return
 		}
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			writeLabManifest(t, w, manifest.Manifest{
-				Lab:    manifest.LabSection{ID: "sorting", Name: "Sorting"},
+			writeLabView(t, w, sortingLab(problemView{
+				ID:     "sort",
+				Name:   "Quick Sort",
 				Submit: manifest.SubmitSection{Files: []string{"main.c", "README.md"}, MaxSize: "1MB"},
-				Eval:   manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1"},
 				Quota:  manifest.QuotaSection{Daily: 3},
 				Metrics: []manifest.MetricSection{
 					{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 				},
 				Board:    manifest.BoardSection{RankBy: "throughput"},
-				Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-			})
-		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/submit":
+				Schedule: problemWindow{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+			}))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/problems/sort/submit":
 			captureSubmitRequest(t, r, pub)
 			close(postStarted)
 			<-releasePost
@@ -674,7 +663,7 @@ func TestSubmitCommandShowsInitialFeedbackBeforeServerAcceptsSubmission(t *testi
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"--lab", "sorting", "submit", "--no-wait", mainPath, readmePath})
+	cmd.SetArgs([]string{"--lab", "sorting/sort", "submit", "--no-wait", mainPath, readmePath})
 
 	done := make(chan error, 1)
 	go func() {
@@ -734,22 +723,21 @@ func TestSubmitCommandDuplicateTTYEnterContinues(t *testing.T) {
 	var stdout bytes.Buffer
 	var submitCalls int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			writeLabManifest(t, w, manifest.Manifest{
-				Lab:    manifest.LabSection{ID: "sorting", Name: "Sorting"},
+			writeLabView(t, w, sortingLab(problemView{
+				ID:     "sort",
+				Name:   "Quick Sort",
 				Submit: manifest.SubmitSection{Files: []string{"main.c", "README.md"}, MaxSize: "1MB"},
-				Eval:   manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1"},
 				Quota:  manifest.QuotaSection{Daily: 3},
 				Metrics: []manifest.MetricSection{
 					{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 				},
 				Board:    manifest.BoardSection{RankBy: "throughput"},
-				Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-			})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/submit/precheck":
-			if err := verifySignedRequest(t, r, "/api/labs/sorting/submit/precheck", nil, pub); err != nil {
+				Schedule: problemWindow{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+			}))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/problems/sort/submit/precheck":
+			if err := verifySignedRequest(t, r, "/api/labs/sorting/problems/sort/submit/precheck", nil, pub); err != nil {
 				t.Fatalf("verifySignedRequest() error = %v", err)
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -759,7 +747,7 @@ func TestSubmitCommandDuplicateTTYEnterContinues(t *testing.T) {
 					"created_at":   "2026-03-31T11:48:00Z",
 				},
 			})
-		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/submit":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/problems/sort/submit":
 			submitCalls++
 			captureSubmitRequest(t, r, pub)
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -794,7 +782,7 @@ func TestSubmitCommandDuplicateTTYEnterContinues(t *testing.T) {
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"--lab", "sorting", "submit", "--no-wait", mainPath, readmePath})
+	cmd.SetArgs([]string{"--lab", "sorting/sort", "submit", "--no-wait", mainPath, readmePath})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -840,22 +828,21 @@ func TestSubmitCommandDuplicateTTYNoCancels(t *testing.T) {
 	var stdout bytes.Buffer
 	var submitCalls int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			writeLabManifest(t, w, manifest.Manifest{
-				Lab:    manifest.LabSection{ID: "sorting", Name: "Sorting"},
+			writeLabView(t, w, sortingLab(problemView{
+				ID:     "sort",
+				Name:   "Quick Sort",
 				Submit: manifest.SubmitSection{Files: []string{"main.c", "README.md"}, MaxSize: "1MB"},
-				Eval:   manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1"},
 				Quota:  manifest.QuotaSection{Daily: 3},
 				Metrics: []manifest.MetricSection{
 					{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 				},
 				Board:    manifest.BoardSection{RankBy: "throughput"},
-				Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-			})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/submit/precheck":
-			if err := verifySignedRequest(t, r, "/api/labs/sorting/submit/precheck", nil, pub); err != nil {
+				Schedule: problemWindow{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+			}))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/problems/sort/submit/precheck":
+			if err := verifySignedRequest(t, r, "/api/labs/sorting/problems/sort/submit/precheck", nil, pub); err != nil {
 				t.Fatalf("verifySignedRequest() error = %v", err)
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -864,7 +851,7 @@ func TestSubmitCommandDuplicateTTYNoCancels(t *testing.T) {
 					"created_at":   "2026-03-31T11:48:00Z",
 				},
 			})
-		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/submit":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/problems/sort/submit":
 			submitCalls++
 			http.Error(w, "unexpected submit", http.StatusTeapot)
 		default:
@@ -895,7 +882,7 @@ func TestSubmitCommandDuplicateTTYNoCancels(t *testing.T) {
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"--lab", "sorting", "submit", "--no-wait", mainPath, readmePath})
+	cmd.SetArgs([]string{"--lab", "sorting/sort", "submit", "--no-wait", mainPath, readmePath})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -931,22 +918,21 @@ func TestSubmitCommandDuplicateNonTTYWarnsAndContinues(t *testing.T) {
 	var stdout bytes.Buffer
 	var submitCalls int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			writeLabManifest(t, w, manifest.Manifest{
-				Lab:    manifest.LabSection{ID: "sorting", Name: "Sorting"},
+			writeLabView(t, w, sortingLab(problemView{
+				ID:     "sort",
+				Name:   "Quick Sort",
 				Submit: manifest.SubmitSection{Files: []string{"main.c", "README.md"}, MaxSize: "1MB"},
-				Eval:   manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1"},
 				Quota:  manifest.QuotaSection{Daily: 3},
 				Metrics: []manifest.MetricSection{
 					{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 				},
 				Board:    manifest.BoardSection{RankBy: "throughput"},
-				Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-			})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/submit/precheck":
-			if err := verifySignedRequest(t, r, "/api/labs/sorting/submit/precheck", nil, pub); err != nil {
+				Schedule: problemWindow{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+			}))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/problems/sort/submit/precheck":
+			if err := verifySignedRequest(t, r, "/api/labs/sorting/problems/sort/submit/precheck", nil, pub); err != nil {
 				t.Fatalf("verifySignedRequest() error = %v", err)
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -955,7 +941,7 @@ func TestSubmitCommandDuplicateNonTTYWarnsAndContinues(t *testing.T) {
 					"created_at":   "2026-03-31T11:48:00Z",
 				},
 			})
-		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/submit":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/problems/sort/submit":
 			submitCalls++
 			captureSubmitRequest(t, r, pub)
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -989,7 +975,7 @@ func TestSubmitCommandDuplicateNonTTYWarnsAndContinues(t *testing.T) {
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"--lab", "sorting", "submit", "--no-wait", mainPath, readmePath})
+	cmd.SetArgs([]string{"--lab", "sorting/sort", "submit", "--no-wait", mainPath, readmePath})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -1016,26 +1002,25 @@ func TestSubmitCommandContinuesWhenPrecheckFails(t *testing.T) {
 	var stdout bytes.Buffer
 	var submitCalls int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			writeLabManifest(t, w, manifest.Manifest{
-				Lab:    manifest.LabSection{ID: "sorting", Name: "Sorting"},
+			writeLabView(t, w, sortingLab(problemView{
+				ID:     "sort",
+				Name:   "Quick Sort",
 				Submit: manifest.SubmitSection{Files: []string{"main.c", "README.md"}, MaxSize: "1MB"},
-				Eval:   manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1"},
 				Quota:  manifest.QuotaSection{Daily: 3},
 				Metrics: []manifest.MetricSection{
 					{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 				},
 				Board:    manifest.BoardSection{RankBy: "throughput"},
-				Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-			})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/submit/precheck":
-			if err := verifySignedRequest(t, r, "/api/labs/sorting/submit/precheck", nil, pub); err != nil {
+				Schedule: problemWindow{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+			}))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/problems/sort/submit/precheck":
+			if err := verifySignedRequest(t, r, "/api/labs/sorting/problems/sort/submit/precheck", nil, pub); err != nil {
 				t.Fatalf("verifySignedRequest() error = %v", err)
 			}
 			http.Error(w, "temporary precheck failure", http.StatusInternalServerError)
-		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/submit":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/problems/sort/submit":
 			submitCalls++
 			captureSubmitRequest(t, r, pub)
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -1069,7 +1054,7 @@ func TestSubmitCommandContinuesWhenPrecheckFails(t *testing.T) {
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"--lab", "sorting", "submit", "--no-wait", mainPath, readmePath})
+	cmd.SetArgs([]string{"--lab", "sorting/sort", "submit", "--no-wait", mainPath, readmePath})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -1097,30 +1082,29 @@ func TestSubmitCommandDetachAndNoWaitSkipPolling(t *testing.T) {
 			var stdout bytes.Buffer
 			var getCalls int
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				r.URL.Path = legacyAPIPath(r.URL.Path)
 				if maybeServeSubmitPrecheck(t, w, r, pub) {
 					return
 				}
 				switch {
 				case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-					writeLabManifest(t, w, manifest.Manifest{
-						Lab:    manifest.LabSection{ID: "sorting", Name: "Sorting"},
+					writeLabView(t, w, sortingLab(problemView{
+						ID:     "sort",
+						Name:   "Quick Sort",
 						Submit: manifest.SubmitSection{Files: []string{"main.c", "README.md"}, MaxSize: "1MB"},
-						Eval:   manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1"},
 						Quota:  manifest.QuotaSection{Daily: 3},
 						Metrics: []manifest.MetricSection{
 							{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 						},
 						Board:    manifest.BoardSection{RankBy: "throughput"},
-						Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-					})
-				case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/submit":
+						Schedule: problemWindow{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+					}))
+				case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/problems/sort/submit":
 					captureSubmitRequest(t, r, pub)
 					_ = json.NewEncoder(w).Encode(map[string]any{
 						"id":     "11111111-1111-7111-8111-111111111111",
 						"status": "queued",
 					})
-				case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/labs/sorting/submissions/"):
+				case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/labs/sorting/problems/sort/submissions/"):
 					getCalls++
 					http.Error(w, "unexpected polling", http.StatusTeapot)
 				default:
@@ -1150,7 +1134,7 @@ func TestSubmitCommandDetachAndNoWaitSkipPolling(t *testing.T) {
 			}
 
 			cmd := NewRootCommand(deps)
-			cmd.SetArgs([]string{"--lab", "sorting", "submit", flag, mainPath, readmePath})
+			cmd.SetArgs([]string{"--lab", "sorting/sort", "submit", flag, mainPath, readmePath})
 			if err := cmd.Execute(); err != nil {
 				t.Fatalf("Execute() error = %v", err)
 			}
@@ -1188,33 +1172,32 @@ func TestSubmitCommandRendersQuotaSummary(t *testing.T) {
 	var stdout bytes.Buffer
 	submissionID := "11111111-1111-7111-8111-111111111111"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			writeLabManifest(t, w, manifest.Manifest{
-				Lab:    manifest.LabSection{ID: "sorting", Name: "Sorting"},
+			writeLabView(t, w, sortingLab(problemView{
+				ID:     "sort",
+				Name:   "Quick Sort",
 				Submit: manifest.SubmitSection{Files: []string{"main.c", "README.md"}, MaxSize: "1MB"},
-				Eval:   manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1"},
 				Quota:  manifest.QuotaSection{Daily: 3},
 				Metrics: []manifest.MetricSection{
 					{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 				},
 				Board:    manifest.BoardSection{RankBy: "throughput"},
-				Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-			})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/submit/precheck":
-			if err := verifySignedRequest(t, r, "/api/labs/sorting/submit/precheck", nil, pub); err != nil {
+				Schedule: problemWindow{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+			}))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/problems/sort/submit/precheck":
+			if err := verifySignedRequest(t, r, "/api/labs/sorting/problems/sort/submit/precheck", nil, pub); err != nil {
 				t.Fatalf("verifySignedRequest() error = %v", err)
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{})
-		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/submit":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/problems/sort/submit":
 			captureSubmitRequest(t, r, pub)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":     submissionID,
 				"status": "queued",
 				"quota":  map[string]any{"daily": 3, "used": 1, "left": 2, "reset_hint": "00:00 Asia/Shanghai"},
 			})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/submissions/"+submissionID:
+		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/problems/sort/submissions/"+submissionID:
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":          submissionID,
 				"lab_id":      "sorting",
@@ -1253,7 +1236,7 @@ func TestSubmitCommandRendersQuotaSummary(t *testing.T) {
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"--lab", "sorting", "submit", mainPath, readmePath})
+	cmd.SetArgs([]string{"--lab", "sorting/sort", "submit", mainPath, readmePath})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -1276,32 +1259,31 @@ func TestSubmitCommandRendersFreeVerdictQuotaSummary(t *testing.T) {
 	var stdout bytes.Buffer
 	submissionID := "11111111-1111-7111-8111-111111111111"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			writeLabManifest(t, w, manifest.Manifest{
-				Lab:    manifest.LabSection{ID: "sorting", Name: "Sorting"},
+			writeLabView(t, w, sortingLab(problemView{
+				ID:     "sort",
+				Name:   "Quick Sort",
 				Submit: manifest.SubmitSection{Files: []string{"main.c", "README.md"}, MaxSize: "1MB"},
-				Eval:   manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1"},
 				Quota:  manifest.QuotaSection{Daily: 3},
 				Metrics: []manifest.MetricSection{
 					{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 				},
 				Board:    manifest.BoardSection{RankBy: "throughput"},
-				Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-			})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/submit/precheck":
-			if err := verifySignedRequest(t, r, "/api/labs/sorting/submit/precheck", nil, pub); err != nil {
+				Schedule: problemWindow{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+			}))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/problems/sort/submit/precheck":
+			if err := verifySignedRequest(t, r, "/api/labs/sorting/problems/sort/submit/precheck", nil, pub); err != nil {
 				t.Fatalf("verifySignedRequest() error = %v", err)
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{})
-		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/submit":
+		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/problems/sort/submit":
 			captureSubmitRequest(t, r, pub)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":     submissionID,
 				"status": "queued",
 			})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/submissions/"+submissionID:
+		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/problems/sort/submissions/"+submissionID:
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":          submissionID,
 				"lab_id":      "sorting",
@@ -1341,7 +1323,7 @@ func TestSubmitCommandRendersFreeVerdictQuotaSummary(t *testing.T) {
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"--lab", "sorting", "submit", mainPath, readmePath})
+	cmd.SetArgs([]string{"--lab", "sorting/sort", "submit", mainPath, readmePath})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -1367,31 +1349,30 @@ func TestSubmitCommandRendersFailureMessageAndDetailInResult(t *testing.T) {
 	finishedAt := time.Date(2026, 3, 31, 12, 2, 30, 0, time.UTC)
 	createdAt := time.Date(2026, 3, 31, 12, 0, 0, 0, time.UTC)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		if maybeServeSubmitPrecheck(t, w, r, pub) {
 			return
 		}
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			writeLabManifest(t, w, manifest.Manifest{
-				Lab:    manifest.LabSection{ID: "sorting", Name: "Sorting"},
+			writeLabView(t, w, sortingLab(problemView{
+				ID:     "sort",
+				Name:   "Quick Sort",
 				Submit: manifest.SubmitSection{Files: []string{"main.c", "README.md"}, MaxSize: "1MB"},
-				Eval:   manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1"},
 				Quota:  manifest.QuotaSection{Daily: 3},
 				Metrics: []manifest.MetricSection{
 					{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 				},
 				Board:    manifest.BoardSection{RankBy: "throughput"},
-				Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-			})
-		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/submit":
+				Schedule: problemWindow{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+			}))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/problems/sort/submit":
 			captureSubmitRequest(t, r, pub)
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":     submissionID,
 				"status": "queued",
 			})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/submissions/"+submissionID:
+		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/problems/sort/submissions/"+submissionID:
 			detailCalls++
 			payload := map[string]any{
 				"id":          submissionID,
@@ -1443,7 +1424,7 @@ func TestSubmitCommandRendersFailureMessageAndDetailInResult(t *testing.T) {
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"--lab", "sorting", "submit", mainPath, readmePath})
+	cmd.SetArgs([]string{"--lab", "sorting/sort", "submit", mainPath, readmePath})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -1490,30 +1471,29 @@ func TestSubmitCommandInterruptsWaitingWithHint(t *testing.T) {
 		return ctx, cancel
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		if maybeServeSubmitPrecheck(t, w, r, pub) {
 			return
 		}
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			writeLabManifest(t, w, manifest.Manifest{
-				Lab:    manifest.LabSection{ID: "sorting", Name: "Sorting"},
+			writeLabView(t, w, sortingLab(problemView{
+				ID:     "sort",
+				Name:   "Quick Sort",
 				Submit: manifest.SubmitSection{Files: []string{"main.c", "README.md"}, MaxSize: "1MB"},
-				Eval:   manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1"},
 				Quota:  manifest.QuotaSection{Daily: 3},
 				Metrics: []manifest.MetricSection{
 					{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 				},
 				Board:    manifest.BoardSection{RankBy: "throughput"},
-				Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-			})
-		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/submit":
+				Schedule: problemWindow{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+			}))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/labs/sorting/problems/sort/submit":
 			captureSubmitRequest(t, r, pub)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":     "11111111-1111-7111-8111-111111111111",
 				"status": "queued",
 			})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/submissions/11111111-1111-7111-8111-111111111111":
+		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/problems/sort/submissions/11111111-1111-7111-8111-111111111111":
 			detailCalls++
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":         "11111111-1111-7111-8111-111111111111",
@@ -1556,7 +1536,7 @@ func TestSubmitCommandInterruptsWaitingWithHint(t *testing.T) {
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"--lab", "sorting", "submit", mainPath, readmePath})
+	cmd.SetArgs([]string{"--lab", "sorting/sort", "submit", mainPath, readmePath})
 	err := cmd.Execute()
 	if err == nil {
 		t.Fatal("Execute() error = nil, want interrupt error")
@@ -1578,22 +1558,21 @@ func TestSubmitCommandInterruptsWaitingWithHint(t *testing.T) {
 func TestBoardCommandDisplaysRowsByRequestedMetric(t *testing.T) {
 	var stdout bytes.Buffer
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			writeLabManifest(t, w, manifest.Manifest{
-				Lab:    manifest.LabSection{ID: "sorting", Name: "Sorting"},
+			writeLabView(t, w, sortingLab(problemView{
+				ID:     "sort",
+				Name:   "Quick Sort",
 				Submit: manifest.SubmitSection{Files: []string{"main.c"}},
-				Eval:   manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1"},
 				Quota:  manifest.QuotaSection{Daily: 3},
 				Metrics: []manifest.MetricSection{
 					{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 					{ID: "latency", Name: "Latency", Sort: manifest.MetricSortAsc},
 				},
 				Board:    manifest.BoardSection{RankBy: "throughput", Pick: true},
-				Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-			})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/board":
+				Schedule: problemWindow{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+			}))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/problems/sort/board":
 			if got := r.URL.Query().Get("by"); got != "latency" {
 				t.Fatalf("by = %q, want latency", got)
 			}
@@ -1624,7 +1603,7 @@ func TestBoardCommandDisplaysRowsByRequestedMetric(t *testing.T) {
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"--lab", "sorting", "board", "--by", "latency"})
+	cmd.SetArgs([]string{"--lab", "sorting/sort", "board", "--by", "latency"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -1665,23 +1644,22 @@ func TestBoardCommandUsesSignedRequestAndHighlightsCurrentUser(t *testing.T) {
 
 	var stdout bytes.Buffer
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			writeLabManifest(t, w, manifest.Manifest{
-				Lab:    manifest.LabSection{ID: "sorting", Name: "Sorting"},
+			writeLabView(t, w, sortingLab(problemView{
+				ID:     "sort",
+				Name:   "Quick Sort",
 				Submit: manifest.SubmitSection{Files: []string{"main.c"}},
-				Eval:   manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1"},
 				Quota:  manifest.QuotaSection{Daily: 3},
 				Metrics: []manifest.MetricSection{
 					{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 					{ID: "latency", Name: "Latency", Sort: manifest.MetricSortAsc},
 				},
 				Board:    manifest.BoardSection{RankBy: "throughput", Pick: true},
-				Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-			})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/board":
-			if err := verifySignedRequest(t, r, "/api/labs/sorting/board?by=latency", nil, pub); err != nil {
+				Schedule: problemWindow{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+			}))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/problems/sort/board":
+			if err := verifySignedRequest(t, r, "/api/labs/sorting/problems/sort/board?by=latency", nil, pub); err != nil {
 				t.Fatalf("verifySignedRequest() error = %v", err)
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -1712,7 +1690,7 @@ func TestBoardCommandUsesSignedRequestAndHighlightsCurrentUser(t *testing.T) {
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"--lab", "sorting", "board", "--by", "latency"})
+	cmd.SetArgs([]string{"--lab", "sorting/sort", "board", "--by", "latency"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -1738,22 +1716,21 @@ func TestBoardCommandRendersQuotaSummaryForSignedUser(t *testing.T) {
 
 	var stdout bytes.Buffer
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			writeLabManifest(t, w, manifest.Manifest{
-				Lab:    manifest.LabSection{ID: "sorting", Name: "Sorting"},
+			writeLabView(t, w, sortingLab(problemView{
+				ID:     "sort",
+				Name:   "Quick Sort",
 				Submit: manifest.SubmitSection{Files: []string{"main.c"}},
-				Eval:   manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1"},
 				Quota:  manifest.QuotaSection{Daily: 3},
 				Metrics: []manifest.MetricSection{
 					{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 				},
 				Board:    manifest.BoardSection{RankBy: "throughput"},
-				Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-			})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/board":
-			if err := verifySignedRequest(t, r, "/api/labs/sorting/board", nil, pub); err != nil {
+				Schedule: problemWindow{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+			}))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/problems/sort/board":
+			if err := verifySignedRequest(t, r, "/api/labs/sorting/problems/sort/board", nil, pub); err != nil {
 				t.Fatalf("verifySignedRequest() error = %v", err)
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -1779,7 +1756,7 @@ func TestBoardCommandRendersQuotaSummaryForSignedUser(t *testing.T) {
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"--lab", "sorting", "board"})
+	cmd.SetArgs([]string{"--lab", "sorting/sort", "board"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -1792,21 +1769,20 @@ func TestBoardCommandRendersQuotaSummaryForSignedUser(t *testing.T) {
 func TestBoardCommandOmitsQuotaSummaryWhenAnonymous(t *testing.T) {
 	var stdout bytes.Buffer
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			writeLabManifest(t, w, manifest.Manifest{
-				Lab:    manifest.LabSection{ID: "sorting", Name: "Sorting"},
+			writeLabView(t, w, sortingLab(problemView{
+				ID:     "sort",
+				Name:   "Quick Sort",
 				Submit: manifest.SubmitSection{Files: []string{"main.c"}},
-				Eval:   manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1"},
 				Quota:  manifest.QuotaSection{Daily: 3},
 				Metrics: []manifest.MetricSection{
 					{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 				},
 				Board:    manifest.BoardSection{RankBy: "throughput"},
-				Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-			})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/board":
+				Schedule: problemWindow{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+			}))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/problems/sort/board":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"lab_id":          "sorting",
 				"selected_metric": "throughput",
@@ -1828,7 +1804,7 @@ func TestBoardCommandOmitsQuotaSummaryWhenAnonymous(t *testing.T) {
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"--lab", "sorting", "board"})
+	cmd.SetArgs([]string{"--lab", "sorting/sort", "board"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -1841,21 +1817,20 @@ func TestBoardCommandOmitsQuotaSummaryWhenAnonymous(t *testing.T) {
 func TestBoardCommandShowsEmptyState(t *testing.T) {
 	var stdout bytes.Buffer
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			writeLabManifest(t, w, manifest.Manifest{
-				Lab:    manifest.LabSection{ID: "sorting", Name: "Sorting"},
+			writeLabView(t, w, sortingLab(problemView{
+				ID:     "sort",
+				Name:   "Quick Sort",
 				Submit: manifest.SubmitSection{Files: []string{"main.c"}},
-				Eval:   manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1"},
 				Quota:  manifest.QuotaSection{Daily: 3},
 				Metrics: []manifest.MetricSection{
 					{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 				},
 				Board:    manifest.BoardSection{RankBy: "throughput"},
-				Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-			})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/board":
+				Schedule: problemWindow{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+			}))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/problems/sort/board":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"lab_id":          "sorting",
 				"selected_metric": "throughput",
@@ -1877,7 +1852,7 @@ func TestBoardCommandShowsEmptyState(t *testing.T) {
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"--lab", "sorting", "board"})
+	cmd.SetArgs([]string{"--lab", "sorting/sort", "board"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -1900,22 +1875,21 @@ func TestHistoryCommandRendersSubmissionList(t *testing.T) {
 
 	var stdout bytes.Buffer
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			writeLabManifest(t, w, manifest.Manifest{
-				Lab:    manifest.LabSection{ID: "sorting", Name: "Sorting"},
+			writeLabView(t, w, sortingLab(problemView{
+				ID:     "sort",
+				Name:   "Quick Sort",
 				Submit: manifest.SubmitSection{Files: []string{"main.c"}},
-				Eval:   manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1"},
 				Quota:  manifest.QuotaSection{Daily: 3},
 				Metrics: []manifest.MetricSection{
 					{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 				},
 				Board:    manifest.BoardSection{RankBy: "throughput"},
-				Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-			})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/history":
-			if err := verifySignedRequest(t, r, "/api/labs/sorting/history", nil, priv.Public().(ed25519.PublicKey)); err != nil {
+				Schedule: problemWindow{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+			}))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/problems/sort/history":
+			if err := verifySignedRequest(t, r, "/api/labs/sorting/problems/sort/history", nil, priv.Public().(ed25519.PublicKey)); err != nil {
 				t.Fatalf("verifySignedRequest() error = %v", err)
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -1954,7 +1928,7 @@ func TestHistoryCommandRendersSubmissionList(t *testing.T) {
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"--lab", "sorting", "history"})
+	cmd.SetArgs([]string{"--lab", "sorting/sort", "history"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -1983,22 +1957,21 @@ func TestHistoryCommandRendersQuotaSummary(t *testing.T) {
 
 	var stdout bytes.Buffer
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			writeLabManifest(t, w, manifest.Manifest{
-				Lab:    manifest.LabSection{ID: "sorting", Name: "Sorting"},
+			writeLabView(t, w, sortingLab(problemView{
+				ID:     "sort",
+				Name:   "Quick Sort",
 				Submit: manifest.SubmitSection{Files: []string{"main.c"}},
-				Eval:   manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1"},
 				Quota:  manifest.QuotaSection{Daily: 3},
 				Metrics: []manifest.MetricSection{
 					{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 				},
 				Board:    manifest.BoardSection{RankBy: "throughput"},
-				Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-			})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/history":
-			if err := verifySignedRequest(t, r, "/api/labs/sorting/history", nil, priv.Public().(ed25519.PublicKey)); err != nil {
+				Schedule: problemWindow{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+			}))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/problems/sort/history":
+			if err := verifySignedRequest(t, r, "/api/labs/sorting/problems/sort/history", nil, priv.Public().(ed25519.PublicKey)); err != nil {
 				t.Fatalf("verifySignedRequest() error = %v", err)
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -2027,7 +2000,7 @@ func TestHistoryCommandRendersQuotaSummary(t *testing.T) {
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"--lab", "sorting", "history"})
+	cmd.SetArgs([]string{"--lab", "sorting/sort", "history"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -2047,22 +2020,21 @@ func TestHistoryCommandShowsEmptyState(t *testing.T) {
 
 	var stdout bytes.Buffer
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			writeLabManifest(t, w, manifest.Manifest{
-				Lab:    manifest.LabSection{ID: "sorting", Name: "Sorting"},
+			writeLabView(t, w, sortingLab(problemView{
+				ID:     "sort",
+				Name:   "Quick Sort",
 				Submit: manifest.SubmitSection{Files: []string{"main.c"}},
-				Eval:   manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1"},
 				Quota:  manifest.QuotaSection{Daily: 3},
 				Metrics: []manifest.MetricSection{
 					{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 				},
 				Board:    manifest.BoardSection{RankBy: "throughput"},
-				Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-			})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/history":
-			if err := verifySignedRequest(t, r, "/api/labs/sorting/history", nil, priv.Public().(ed25519.PublicKey)); err != nil {
+				Schedule: problemWindow{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+			}))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/problems/sort/history":
+			if err := verifySignedRequest(t, r, "/api/labs/sorting/problems/sort/history", nil, priv.Public().(ed25519.PublicKey)); err != nil {
 				t.Fatalf("verifySignedRequest() error = %v", err)
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -2084,7 +2056,7 @@ func TestHistoryCommandShowsEmptyState(t *testing.T) {
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"--lab", "sorting", "history"})
+	cmd.SetArgs([]string{"--lab", "sorting/sort", "history"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -2110,22 +2082,21 @@ func TestHistoryCommandWithSubmissionIDShowsDetail(t *testing.T) {
 	finishedAt := time.Date(2026, 3, 31, 11, 10, 0, 0, time.UTC)
 	createdAt := time.Date(2026, 3, 31, 11, 0, 0, 0, time.UTC)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			writeLabManifest(t, w, manifest.Manifest{
-				Lab:    manifest.LabSection{ID: "sorting", Name: "Sorting"},
+			writeLabView(t, w, sortingLab(problemView{
+				ID:     "sort",
+				Name:   "Quick Sort",
 				Submit: manifest.SubmitSection{Files: []string{"main.c"}},
-				Eval:   manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1"},
 				Quota:  manifest.QuotaSection{Daily: 3},
 				Metrics: []manifest.MetricSection{
 					{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 				},
 				Board:    manifest.BoardSection{RankBy: "throughput"},
-				Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-			})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/submissions/"+submissionID:
-			if err := verifySignedRequest(t, r, "/api/labs/sorting/submissions/"+submissionID, nil, pub); err != nil {
+				Schedule: problemWindow{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+			}))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/problems/sort/submissions/"+submissionID:
+			if err := verifySignedRequest(t, r, "/api/labs/sorting/problems/sort/submissions/"+submissionID, nil, pub); err != nil {
 				t.Fatalf("verifySignedRequest() error = %v", err)
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -2155,7 +2126,7 @@ func TestHistoryCommandWithSubmissionIDShowsDetail(t *testing.T) {
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"--lab", "sorting", "history", submissionID})
+	cmd.SetArgs([]string{"--lab", "sorting/sort", "history", submissionID})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -2179,7 +2150,6 @@ func TestNickCommandUpdatesNickname(t *testing.T) {
 	var stdout bytes.Buffer
 	var captured updateCapture
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		switch {
 		case r.Method == http.MethodPut && r.URL.Path == "/api/profile":
 			captured = captureJSONUpdateRequest(t, r, "/api/profile", priv.Public().(ed25519.PublicKey))
@@ -2235,23 +2205,22 @@ func TestTrackCommandUpdatesTrack(t *testing.T) {
 	var stdout bytes.Buffer
 	var captured updateCapture
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			writeLabManifest(t, w, manifest.Manifest{
-				Lab:    manifest.LabSection{ID: "sorting", Name: "Sorting"},
+			writeLabView(t, w, sortingLab(problemView{
+				ID:     "sort",
+				Name:   "Quick Sort",
 				Submit: manifest.SubmitSection{Files: []string{"main.c"}},
-				Eval:   manifest.EvalSection{Image: "ghcr.io/labkit/sorting:1"},
 				Quota:  manifest.QuotaSection{Daily: 3},
 				Metrics: []manifest.MetricSection{
 					{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc},
 					{ID: "latency", Name: "Latency", Sort: manifest.MetricSortAsc},
 				},
 				Board:    manifest.BoardSection{RankBy: "throughput", Pick: true},
-				Schedule: manifest.ScheduleSection{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
-			})
-		case r.Method == http.MethodPut && r.URL.Path == "/api/labs/sorting/track":
-			captured = captureJSONUpdateRequest(t, r, "/api/labs/sorting/track", priv.Public().(ed25519.PublicKey))
+				Schedule: problemWindow{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+			}))
+		case r.Method == http.MethodPut && r.URL.Path == "/api/labs/sorting/problems/sort/track":
+			captured = captureJSONUpdateRequest(t, r, "/api/labs/sorting/problems/sort/track", priv.Public().(ed25519.PublicKey))
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"lab_id":   "sorting",
 				"nickname": "Cat",
@@ -2274,7 +2243,7 @@ func TestTrackCommandUpdatesTrack(t *testing.T) {
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"--lab", "sorting", "track", "latency"})
+	cmd.SetArgs([]string{"--lab", "sorting/sort", "track", "latency"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -2282,7 +2251,7 @@ func TestTrackCommandUpdatesTrack(t *testing.T) {
 	if captured.method != http.MethodPut {
 		t.Fatalf("method = %q, want PUT", captured.method)
 	}
-	if captured.path != "/api/labs/sorting/track" {
+	if captured.path != "/api/labs/sorting/problems/sort/track" {
 		t.Fatalf("path = %q, want track path", captured.path)
 	}
 	if captured.body["track"] != "latency" {
@@ -2341,17 +2310,38 @@ func mustWriteFile(t *testing.T, path string, content []byte) {
 	}
 }
 
-func writeLabManifest(t *testing.T, w http.ResponseWriter, m manifest.Manifest) {
-	t.Helper()
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"id":                  m.Lab.ID,
-		"name":                m.Lab.Name,
-		"manifest":            m.Public(),
-		"manifest_updated_at": time.Date(2026, 3, 31, 12, 0, 0, 0, time.UTC),
-	})
+// sortingLab is the "sorting" lab with the given problems in authored order.
+func sortingLab(problems ...problemView) labView {
+	for i := range problems {
+		if problems[i].Phase == "" {
+			problems[i].Phase = "open"
+		}
+	}
+	return labView{
+		ID:       "sorting",
+		Name:     "Sorting",
+		Phase:    "open",
+		Schedule: labSchedule{Open: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Close: time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)},
+		Problems: problems,
+	}
 }
 
+// writeLabView answers a lab request with the server's lab JSON shape.
+func writeLabView(t *testing.T, w http.ResponseWriter, lab labView) {
+	t.Helper()
+	if err := json.NewEncoder(w).Encode(lab); err != nil {
+		t.Fatalf("encode lab: %v", err)
+	}
+}
+
+// captureSubmitRequest decodes a submission and checks its signature the way
+// the server does: over lab, problem, files and archive hash.
 func captureSubmitRequest(t *testing.T, r *http.Request, pub ed25519.PublicKey) submitCapture {
+	t.Helper()
+	return captureProblemSubmitRequest(t, r, pub, "sort")
+}
+
+func captureProblemSubmitRequest(t *testing.T, r *http.Request, pub ed25519.PublicKey, problemID string) submitCapture {
 	t.Helper()
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
@@ -2413,7 +2403,9 @@ func captureSubmitRequest(t *testing.T, r *http.Request, pub ed25519.PublicKey) 
 	if err != nil {
 		t.Fatalf("submissionArchiveHash() error = %v", err)
 	}
-	payload := auth.NewPayload("sorting", timestamp, nonce, submissionFileNames(parsedFiles)).WithContentHash(contentHash)
+	payload := auth.NewPayload("sorting", timestamp, nonce, submissionFileNames(parsedFiles)).
+		WithProblem(problemID).
+		WithContentHash(contentHash)
 	signingBytes, err := payload.SigningBytes()
 	if err != nil {
 		t.Fatalf("SigningBytes() error = %v", err)
@@ -2462,7 +2454,7 @@ func captureJSONUpdateRequest(t *testing.T, r *http.Request, path string, pub ed
 		t.Fatalf("DecodeString(signature): %v", err)
 	}
 	sum := sha256.Sum256(body)
-	payload := auth.NewPayload(strings.ToUpper(r.Method)+" "+apiV1Path(path), timestamp, r.Header.Get("X-LabKit-Nonce"), nil).WithContentHash(hex.EncodeToString(sum[:]))
+	payload := auth.NewPayload(strings.ToUpper(r.Method)+" "+path, timestamp, r.Header.Get("X-LabKit-Nonce"), nil).WithContentHash(hex.EncodeToString(sum[:]))
 	signingBytes, err := payload.SigningBytes()
 	if err != nil {
 		t.Fatalf("SigningBytes() error = %v", err)
@@ -2503,7 +2495,7 @@ func verifySignedRequest(t *testing.T, r *http.Request, path string, body []byte
 		return err
 	}
 	sum := sha256.Sum256(body)
-	payload := auth.NewPayload(strings.ToUpper(r.Method)+" "+apiV1Path(path), timestamp, r.Header.Get("X-LabKit-Nonce"), nil).WithContentHash(hex.EncodeToString(sum[:]))
+	payload := auth.NewPayload(strings.ToUpper(r.Method)+" "+path, timestamp, r.Header.Get("X-LabKit-Nonce"), nil).WithContentHash(hex.EncodeToString(sum[:]))
 	signingBytes, err := payload.SigningBytes()
 	if err != nil {
 		return err
@@ -2516,11 +2508,10 @@ func verifySignedRequest(t *testing.T, r *http.Request, path string, body []byte
 
 func maybeServeSubmitPrecheck(t *testing.T, w http.ResponseWriter, r *http.Request, pub ed25519.PublicKey) bool {
 	t.Helper()
-	r.URL.Path = legacyAPIPath(r.URL.Path)
-	if r.Method != http.MethodGet || r.URL.Path != "/api/labs/sorting/submit/precheck" {
+	if r.Method != http.MethodGet || !strings.HasPrefix(r.URL.Path, "/api/labs/sorting/problems/") || !strings.HasSuffix(r.URL.Path, "/submit/precheck") {
 		return false
 	}
-	if err := verifySignedRequest(t, r, "/api/labs/sorting/submit/precheck", nil, pub); err != nil {
+	if err := verifySignedRequest(t, r, r.URL.Path, nil, pub); err != nil {
 		t.Fatalf("verifySignedRequest() error = %v", err)
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{})

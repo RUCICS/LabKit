@@ -16,7 +16,7 @@ import (
 )
 
 // Manifests as version 14 stored them: json.Marshal of the old
-// manifest.Manifest, which had no json tags and so used Go field names.
+// the old manifest.Manifest struct, which had no json tags and so used Go field names.
 const (
 	// sortingV14 is the common shape: rank_by is the first metric and
 	// rank_all follows pick, so normalization alone would reproduce both.

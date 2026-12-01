@@ -20,35 +20,10 @@ import (
 	"labkit.local/apps/cli/internal/config"
 	keycrypto "labkit.local/apps/cli/internal/crypto"
 	"labkit.local/packages/go/auth"
+	"labkit.local/packages/go/manifest"
 
 	"golang.org/x/crypto/ssh"
 )
-
-func legacyAPIPath(path string) string {
-	// v2 labs are used by the CLI, but tests often implement the legacy v1 paths.
-	if strings.HasPrefix(path, "/api/v2/labs/") {
-		return "/api/labs/" + strings.TrimPrefix(path, "/api/v2/labs/")
-	}
-	if strings.HasPrefix(path, "/api/v1") {
-		return "/api" + strings.TrimPrefix(path, "/api/v1")
-	}
-	return path
-}
-
-func signedAPIPath(path string) string {
-	trimmed := strings.TrimSpace(path)
-	if strings.HasPrefix(trimmed, "/api/v1/") || trimmed == "/api/v1" {
-		return trimmed
-	}
-	// Auth / infra endpoints are intentionally unversioned.
-	if strings.HasPrefix(trimmed, "/api/web/") || strings.HasPrefix(trimmed, "/api/device/") || strings.HasPrefix(trimmed, "/api/dev/") {
-		return trimmed
-	}
-	if strings.HasPrefix(trimmed, "/api/") {
-		return "/api/v1" + strings.TrimPrefix(trimmed, "/api")
-	}
-	return trimmed
-}
 
 func TestRootHelpUsesBinaryNameAndFriendlyConfigDir(t *testing.T) {
 	home := t.TempDir()
@@ -702,20 +677,16 @@ func TestBoardCommandUsesLocalProjectConfigDefaults(t *testing.T) {
 	var stdout bytes.Buffer
 	var calls int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		calls++
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id":   "sorting",
-				"name": "Sorting",
-				"manifest": map[string]any{
-					"lab":    map[string]any{"id": "sorting", "name": "Sorting"},
-					"metric": []map[string]any{{"id": "throughput", "name": "Throughput", "sort": "desc"}},
-					"board":  map[string]any{"rank_by": "throughput"},
-				},
-			})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/board":
+			writeLabView(t, w, sortingLab(problemView{
+				ID:      "sort",
+				Name:    "Quick Sort",
+				Metrics: []manifest.MetricSection{{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc}},
+				Board:   manifest.BoardSection{RankBy: "throughput"},
+			}))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/problems/sort/board":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"lab_id":          "sorting",
 				"selected_metric": "throughput",
@@ -738,7 +709,7 @@ func TestBoardCommandUsesLocalProjectConfigDefaults(t *testing.T) {
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"board"})
+	cmd.SetArgs([]string{"board", "sort"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -767,20 +738,16 @@ func TestBoardCommandPrefersEnvironmentServerURLOverLocalProjectConfig(t *testin
 
 	var envCalls int
 	envSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		envCalls++
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id":   "sorting",
-				"name": "Sorting",
-				"manifest": map[string]any{
-					"lab":    map[string]any{"id": "sorting", "name": "Sorting"},
-					"metric": []map[string]any{{"id": "throughput", "name": "Throughput", "sort": "desc"}},
-					"board":  map[string]any{"rank_by": "throughput"},
-				},
-			})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/board":
+			writeLabView(t, w, sortingLab(problemView{
+				ID:      "sort",
+				Name:    "Quick Sort",
+				Metrics: []manifest.MetricSection{{ID: "throughput", Name: "Throughput", Sort: manifest.MetricSortDesc}},
+				Board:   manifest.BoardSection{RankBy: "throughput"},
+			}))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/labs/sorting/problems/sort/board":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"lab_id":          "sorting",
 				"selected_metric": "throughput",
@@ -806,7 +773,7 @@ func TestBoardCommandPrefersEnvironmentServerURLOverLocalProjectConfig(t *testin
 	}
 
 	cmd := NewRootCommand(deps)
-	cmd.SetArgs([]string{"board"})
+	cmd.SetArgs([]string{"board", "sort"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -843,7 +810,6 @@ func TestKeysCommandsListAndRevokeSignedRequests(t *testing.T) {
 		t.Fatalf("PublicKeyFingerprint() error = %v", err)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		if got := strings.TrimSpace(r.Header.Get("X-LabKit-Key-ID")); got != "" {
 			t.Fatalf("X-LabKit-Key-ID = %q, want empty", got)
 		}
@@ -862,7 +828,7 @@ func TestKeysCommandsListAndRevokeSignedRequests(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read body: %v", err)
 		}
-		payload := auth.NewPayload(strings.ToUpper(r.Method)+" "+signedAPIPath(r.URL.Path), ts, strings.TrimSpace(r.Header.Get("X-LabKit-Nonce")), nil).
+		payload := auth.NewPayload(strings.ToUpper(r.Method)+" "+r.URL.Path, ts, strings.TrimSpace(r.Header.Get("X-LabKit-Nonce")), nil).
 			WithContentHash(sha256Hex(body))
 		verifier := auth.Verifier{
 			Now:     func() time.Time { return fixedNow },
@@ -959,7 +925,6 @@ func TestRevokeCommandShowsStructuredServerErrorMessage(t *testing.T) {
 		t.Fatalf("PublicKeyFingerprint() error = %v", err)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.URL.Path = legacyAPIPath(r.URL.Path)
 		if got := strings.TrimSpace(r.Header.Get("X-LabKit-Key-ID")); got != "" {
 			t.Fatalf("X-LabKit-Key-ID = %q, want empty", got)
 		}
@@ -978,7 +943,7 @@ func TestRevokeCommandShowsStructuredServerErrorMessage(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read body: %v", err)
 		}
-		payload := auth.NewPayload(strings.ToUpper(r.Method)+" "+signedAPIPath(r.URL.Path), ts, strings.TrimSpace(r.Header.Get("X-LabKit-Nonce")), nil).
+		payload := auth.NewPayload(strings.ToUpper(r.Method)+" "+r.URL.Path, ts, strings.TrimSpace(r.Header.Get("X-LabKit-Nonce")), nil).
 			WithContentHash(sha256Hex(body))
 		verifier := auth.Verifier{
 			Now:     func() time.Time { return fixedNow },

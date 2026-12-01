@@ -33,72 +33,94 @@ import (
 	"github.com/spf13/cobra"
 )
 
-type labResponse struct {
-	ID                string                  `json:"id"`
-	Name              string                  `json:"name"`
-	Manifest          manifest.PublicManifest `json:"manifest"`
-	ManifestUpdatedAt time.Time               `json:"manifest_updated_at,omitempty"`
+// labView mirrors the server's lab JSON (GET /api/labs, GET /api/labs/{lab}).
+// Problems are listed in authored order. Viewer is present only on a signed
+// lab detail request.
+type labView struct {
+	ID          string        `json:"id"`
+	Name        string        `json:"name"`
+	Description string        `json:"description"`
+	Schedule    labSchedule   `json:"schedule"`
+	Phase       string        `json:"phase"`
+	Problems    []problemView `json:"problems"`
+	Viewer      *labViewer    `json:"viewer,omitempty"`
 }
 
-// v2 lab payload uses a stable lowercase JSON contract. We convert it back into
-// manifest.PublicManifest so the rest of the CLI can remain unchanged.
-type v2LabResponse struct {
-	ID                string           `json:"id"`
-	Name              string           `json:"name"`
-	Manifest          v2PublicManifest `json:"manifest"`
-	ManifestUpdatedAt time.Time        `json:"manifest_updated_at,omitempty"`
+type labSchedule struct {
+	Visible time.Time `json:"visible"`
+	Open    time.Time `json:"open"`
+	Close   time.Time `json:"close"`
 }
 
-type v2PublicManifest struct {
-	Lab      v2LabSection      `json:"lab"`
-	Submit   v2SubmitSection   `json:"submit"`
-	Eval     v2EvalSection     `json:"eval"`
-	Quota    v2QuotaSection    `json:"quota"`
-	Metrics  []v2MetricSection `json:"metrics"`
-	Board    v2BoardSection    `json:"board"`
-	Schedule v2ScheduleSection `json:"schedule"`
+// problemView mirrors one problem of a lab view. Schedule is the effective
+// window, already merged with the lab's.
+type problemView struct {
+	ID          string                   `json:"id"`
+	Name        string                   `json:"name"`
+	Description string                   `json:"description"`
+	Submit      manifest.SubmitSection   `json:"submit"`
+	Quota       manifest.QuotaSection    `json:"quota"`
+	Metrics     []manifest.MetricSection `json:"metrics"`
+	Board       manifest.BoardSection    `json:"board"`
+	Schedule    problemWindow            `json:"schedule"`
+	Phase       string                   `json:"phase"`
 }
 
-type v2LabSection struct {
-	ID   string            `json:"id"`
-	Name string            `json:"name"`
-	Tags map[string]string `json:"tags,omitempty"`
+type problemWindow struct {
+	Open  time.Time `json:"open"`
+	Close time.Time `json:"close"`
 }
 
-type v2SubmitSection struct {
-	Files   []string `json:"files"`
-	MaxSize string   `json:"max_size"`
+type labViewer struct {
+	Problems []problemStanding `json:"problems"`
 }
 
-type v2EvalSection struct {
-	Timeout int `json:"timeout"`
+// problemStanding is the signed-in viewer's position on one problem.
+type problemStanding struct {
+	ProblemID string                `json:"problem_id"`
+	Rank      int                   `json:"rank,omitempty"`
+	Ranked    int                   `json:"ranked"`
+	Score     *boardScoreResponse   `json:"score,omitempty"`
+	Quota     *quotaSummaryResponse `json:"quota,omitempty"`
 }
 
-type v2QuotaSection struct {
-	Daily int      `json:"daily"`
-	Free  []string `json:"free"`
+type labListResponse struct {
+	Labs []labView `json:"labs"`
 }
 
-type v2MetricSection struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Sort string `json:"sort"`
-	Unit string `json:"unit,omitempty"`
+// problem returns the lab's problem with the given id, or nil.
+func (l labView) problem(id string) *problemView {
+	for i := range l.Problems {
+		if l.Problems[i].ID == id {
+			return &l.Problems[i]
+		}
+	}
+	return nil
 }
 
-type v2BoardSection struct {
-	RankBy string `json:"rank_by"`
-	Pick   bool   `json:"pick"`
-}
-
-type v2ScheduleSection struct {
-	Visible time.Time `json:"visible,omitempty"`
-	Open    time.Time `json:"open,omitempty"`
-	Close   time.Time `json:"close,omitempty"`
+// problemTitle renders "Perf Lab / P1 Edge Detection". The P-number is the
+// problem's position in the lab, matching the web UI.
+func (l labView) problemTitle(p problemView) string {
+	labName := strings.TrimSpace(l.Name)
+	if labName == "" {
+		labName = l.ID
+	}
+	label := p.ID
+	for i := range l.Problems {
+		if l.Problems[i].ID == p.ID {
+			label = fmt.Sprintf("P%d", i+1)
+			break
+		}
+	}
+	if name := strings.TrimSpace(p.Name); name != "" {
+		label += " " + name
+	}
+	return labName + " / " + label
 }
 
 type boardResponse struct {
 	LabID          string                `json:"lab_id"`
+	ProblemID      string                `json:"problem_id"`
 	SelectedMetric string                `json:"selected_metric"`
 	RankAll        bool                  `json:"rank_all"`
 	Metrics        []boardMetricResponse `json:"metrics"`
@@ -141,11 +163,17 @@ type historyItemResponse struct {
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 }
 
+// profileResponse is the part of the account profile the CLI shows.
 type profileResponse struct {
-	LabID    string `json:"lab_id,omitempty"`
 	Nickname string `json:"nickname"`
-	Track    string `json:"track,omitempty"`
-	Pick     bool   `json:"pick,omitempty"`
+}
+
+// trackResponse is the user's chosen track on one problem.
+type trackResponse struct {
+	LabID     string `json:"lab_id"`
+	ProblemID string `json:"problem_id"`
+	Track     string `json:"track,omitempty"`
+	Pick      bool   `json:"pick"`
 }
 
 type submissionResponse struct {
@@ -211,9 +239,10 @@ func NewSubmitCommand(deps *Dependencies) *cobra.Command {
 	var detach bool
 	var noWait bool
 	cmd := &cobra.Command{
-		Use:   "submit <files...>",
-		Short: "Submit lab files",
-		Args:  cobra.MinimumNArgs(1),
+		Use:   "submit [problem] [files...]",
+		Short: "Submit files for a problem",
+		Long: "Submit files for a problem. Without files, the problem's submission files are\n" +
+			"collected from its directory as mapped in .labkit/config.toml.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runSubmit(cmd.Context(), deps, args, detach, noWait)
 		},
@@ -227,11 +256,11 @@ func NewBoardCommand(deps *Dependencies) *cobra.Command {
 	deps = normalizeDependencies(deps)
 	var by string
 	cmd := &cobra.Command{
-		Use:   "board",
-		Short: "Show the leaderboard",
-		Args:  cobra.NoArgs,
+		Use:   "board [problem]",
+		Short: "Show a problem's leaderboard, or the lab overview",
+		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runBoard(cmd.Context(), deps, by)
+			return runBoard(cmd.Context(), deps, args, by)
 		},
 	}
 	cmd.Flags().StringVar(&by, "by", "", "Select a metric to rank by")
@@ -241,15 +270,11 @@ func NewBoardCommand(deps *Dependencies) *cobra.Command {
 func NewHistoryCommand(deps *Dependencies) *cobra.Command {
 	deps = normalizeDependencies(deps)
 	return &cobra.Command{
-		Use:   "history [submission-id]",
+		Use:   "history [problem] [submission-id]",
 		Short: "Show submission history",
-		Args:  cobra.MaximumNArgs(1),
+		Args:  cobra.MaximumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			submissionID := ""
-			if len(args) > 0 {
-				submissionID = args[0]
-			}
-			return runHistory(cmd.Context(), deps, submissionID)
+			return runHistory(cmd.Context(), deps, args)
 		},
 	}
 }
@@ -269,21 +294,21 @@ func NewNickCommand(deps *Dependencies) *cobra.Command {
 func NewTrackCommand(deps *Dependencies) *cobra.Command {
 	deps = normalizeDependencies(deps)
 	return &cobra.Command{
-		Use:   "track <metric_id>",
+		Use:   "track [problem] <metric_id>",
 		Short: "Update your track",
-		Args:  cobra.ExactArgs(1),
+		Args:  cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runTrack(cmd.Context(), deps, args[0])
+			return runTrack(cmd.Context(), deps, args)
 		},
 	}
 }
 
 func runSubmit(ctx context.Context, deps *Dependencies, args []string, detach, noWait bool) error {
-	labID, err := activeLabID(deps)
+	cfg, err := resolveConfig(deps)
 	if err != nil {
 		return err
 	}
-	cfg, err := resolveConfig(deps)
+	target, err := resolveLabTarget(deps, cfg)
 	if err != nil {
 		return err
 	}
@@ -296,7 +321,29 @@ func runSubmit(ctx context.Context, deps *Dependencies, args []string, detach, n
 	if err != nil {
 		return err
 	}
-	if err := renderSubmissionTaskStart(deps.Out, labID); err != nil {
+	lab, err := client.getLab(ctx, target.LabID)
+	if err != nil {
+		return err
+	}
+	argProblem, paths := "", args
+	if len(args) > 0 && lab.problem(args[0]) != nil {
+		argProblem, paths = args[0], args[1:]
+	}
+	problem, err := target.requireProblem(lab, argProblem, deps.BinaryName, "submit")
+	if err != nil {
+		return err
+	}
+	if len(paths) == 0 {
+		paths, err = target.collectProblemFiles(*problem, deps.BinaryName)
+		if err != nil {
+			return err
+		}
+	}
+	files, err := validateSubmissionFiles(problem.Submit.Files, paths)
+	if err != nil {
+		return err
+	}
+	if err := renderSubmissionTaskStart(deps.Out, lab.ID+"/"+problem.ID); err != nil {
 		return err
 	}
 	var live *submitLiveRenderer
@@ -305,20 +352,6 @@ func runSubmit(ctx context.Context, deps *Dependencies, args []string, detach, n
 		if err := live.Start(); err != nil {
 			return err
 		}
-	}
-	lab, err := client.getLab(ctx, labID)
-	if err != nil {
-		if live != nil {
-			_ = live.Stop()
-		}
-		return err
-	}
-	files, err := validateSubmissionFiles(lab.Manifest.Submit.Files, args)
-	if err != nil {
-		if live != nil {
-			_ = live.Stop()
-		}
-		return err
 	}
 	archiveHash, err := submissionArchiveHash(files)
 	if err != nil {
@@ -340,7 +373,7 @@ func runSubmit(ctx context.Context, deps *Dependencies, args []string, detach, n
 		}
 		return err
 	}
-	precheck, err := client.getSubmitPrecheck(ctx, labID, cfg, privateKey)
+	precheck, err := client.getSubmitPrecheck(ctx, lab.ID, problem.ID, cfg, privateKey)
 	if err != nil {
 		if warningErr := renderSubmitPrecheckUnavailable(deps.Out); warningErr != nil {
 			if live != nil {
@@ -382,9 +415,10 @@ func runSubmit(ctx context.Context, deps *Dependencies, args []string, detach, n
 		}
 		return err
 	}
-	payload := auth.NewPayload(labID, client.now().UTC(), nonce, submissionFileNames(files)).
+	payload := auth.NewPayload(lab.ID, client.now().UTC(), nonce, submissionFileNames(files)).
+		WithProblem(problem.ID).
 		WithContentHash(archiveHash)
-	req, err := client.signedRequestWithPayload(ctx, http.MethodPost, client.apiPath("/labs/")+labID+"/submit", body, contentType, cfg, privateKey, payload)
+	req, err := client.signedRequestWithPayload(ctx, http.MethodPost, problemPath(lab.ID, problem.ID, "/submit"), body, contentType, cfg, privateKey, payload)
 	if err != nil {
 		if live != nil {
 			_ = live.Stop()
@@ -435,7 +469,7 @@ func runSubmit(ctx context.Context, deps *Dependencies, args []string, detach, n
 			if detail.ID != "" && detail.ID == current.ID && strings.EqualFold(detail.Status, current.Status) {
 				break
 			}
-			fetched, err := client.getSubmissionDetail(waitCtx, labID, current.ID, cfg, privateKey)
+			fetched, err := client.getSubmissionDetail(waitCtx, lab.ID, problem.ID, current.ID, cfg, privateKey)
 			if err != nil {
 				if live != nil {
 					if stopErr := live.Stop(); stopErr != nil {
@@ -463,7 +497,7 @@ func runSubmit(ctx context.Context, deps *Dependencies, args []string, detach, n
 		case <-time.After(deps.PollInterval):
 		}
 
-		fetched, err := client.getSubmissionDetail(waitCtx, labID, current.ID, cfg, privateKey)
+		fetched, err := client.getSubmissionDetail(waitCtx, lab.ID, problem.ID, current.ID, cfg, privateKey)
 		if err != nil {
 			if live != nil {
 				if stopErr := live.Stop(); stopErr != nil {
@@ -486,15 +520,15 @@ func runSubmit(ctx context.Context, deps *Dependencies, args []string, detach, n
 		return err
 	}
 
-	return renderSubmissionFinal(deps.Out, lab.Manifest, detail)
+	return renderSubmissionFinal(deps.Out, lab.problemTitle(*problem), problem.Metrics, detail)
 }
 
-func runBoard(ctx context.Context, deps *Dependencies, by string) error {
-	labID, err := activeLabID(deps)
+func runBoard(ctx context.Context, deps *Dependencies, args []string, by string) error {
+	cfg, err := resolveConfig(deps)
 	if err != nil {
 		return err
 	}
-	cfg, err := resolveConfig(deps)
+	target, err := resolveLabTarget(deps, cfg)
 	if err != nil {
 		return err
 	}
@@ -506,46 +540,85 @@ func runBoard(ctx context.Context, deps *Dependencies, by string) error {
 	if err != nil {
 		return err
 	}
-	var board boardResponse
-	var lab labResponse
+	argProblem := ""
+	if len(args) > 0 {
+		argProblem = args[0]
+	}
+	var (
+		lab     labView
+		problem *problemView
+		board   boardResponse
+	)
 	if err := withLineSpinner(deps, "Loading leaderboard…", func() error {
-		var fetchErr error
-		lab, fetchErr = client.getLab(ctx, labID)
-		if fetchErr != nil {
-			return fetchErr
-		}
+		var privateKey ed25519.PrivateKey
 		if cfg.KeyID != 0 {
-			privateKey, readErr := readPrivateKeyWithDeps(deps, cfg.KeyPath)
+			var readErr error
+			privateKey, readErr = readPrivateKeyWithDeps(deps, cfg.KeyPath)
 			if readErr != nil {
 				return readErr
 			}
-			board, fetchErr = client.getSignedBoard(ctx, labID, by, cfg, privateKey)
-			if fetchErr != nil {
-				var apiErr *apiError
-				if errors.As(fetchErr, &apiErr) && apiErr.Status == http.StatusUnauthorized {
-					if deps.Err != nil {
-						theme := ui.DefaultTheme()
-						_, _ = fmt.Fprintln(deps.Err, theme.MutedStyle.Render("Signed leaderboard request was unauthorized; showing public leaderboard. (Check --server-url or rerun auth)"))
-					}
-					board, fetchErr = client.getBoard(ctx, labID, by)
-				}
+		}
+		var fetchErr error
+		if privateKey != nil {
+			lab, fetchErr = client.getSignedLab(ctx, target.LabID, cfg, privateKey)
+			if isUnauthorized(fetchErr) {
+				warnSignedBoardUnauthorized(deps)
+				privateKey = nil
 			}
+		}
+		if privateKey == nil {
+			lab, fetchErr = client.getLab(ctx, target.LabID)
+		}
+		if fetchErr != nil {
 			return fetchErr
 		}
-		board, fetchErr = client.getBoard(ctx, labID, by)
+		problem, fetchErr = target.resolveProblem(lab, argProblem)
+		if fetchErr != nil {
+			return fetchErr
+		}
+		if problem == nil {
+			if strings.TrimSpace(by) != "" {
+				return target.missingProblemError(lab, deps.BinaryName, "board")
+			}
+			return nil
+		}
+		if privateKey != nil {
+			board, fetchErr = client.getSignedBoard(ctx, lab.ID, problem.ID, by, cfg, privateKey)
+			if !isUnauthorized(fetchErr) {
+				return fetchErr
+			}
+			warnSignedBoardUnauthorized(deps)
+		}
+		board, fetchErr = client.getBoard(ctx, lab.ID, problem.ID, by)
 		return fetchErr
 	}); err != nil {
 		return err
 	}
-	return renderBoard(deps.Out, deps.BinaryName, lab.Manifest, board)
+	if problem == nil {
+		return renderLabOverview(deps.Out, deps.BinaryName, lab)
+	}
+	return renderBoard(deps.Out, deps.BinaryName, lab.problemTitle(*problem), *problem, board)
 }
 
-func runHistory(ctx context.Context, deps *Dependencies, submissionID string) error {
-	labID, err := activeLabID(deps)
+func isUnauthorized(err error) bool {
+	var apiErr *apiError
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized
+}
+
+func warnSignedBoardUnauthorized(deps *Dependencies) {
+	if deps.Err == nil {
+		return
+	}
+	theme := ui.DefaultTheme()
+	_, _ = fmt.Fprintln(deps.Err, theme.MutedStyle.Render("Signed leaderboard request was unauthorized; showing public leaderboard. (Check --server-url or rerun auth)"))
+}
+
+func runHistory(ctx context.Context, deps *Dependencies, args []string) error {
+	cfg, err := resolveConfig(deps)
 	if err != nil {
 		return err
 	}
-	cfg, err := resolveConfig(deps)
+	target, err := resolveLabTarget(deps, cfg)
 	if err != nil {
 		return err
 	}
@@ -564,40 +637,45 @@ func runHistory(ctx context.Context, deps *Dependencies, submissionID string) er
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(submissionID) != "" {
-		var (
-			lab    labResponse
-			detail submissionDetailResponse
-		)
+	lab, err := client.getLab(ctx, target.LabID)
+	if err != nil {
+		return err
+	}
+	// With two arguments the first names the problem; with one it names the
+	// problem only when it is one of the lab's problem ids.
+	argProblem, submissionID := "", ""
+	switch {
+	case len(args) == 2:
+		argProblem, submissionID = args[0], strings.TrimSpace(args[1])
+	case len(args) == 1 && lab.problem(args[0]) != nil:
+		argProblem = args[0]
+	case len(args) == 1:
+		submissionID = strings.TrimSpace(args[0])
+	}
+	problem, err := target.requireProblem(lab, argProblem, deps.BinaryName, "history")
+	if err != nil {
+		return err
+	}
+	if submissionID != "" {
+		var detail submissionDetailResponse
 		if err := withLineSpinner(deps, "Loading submission…", func() error {
 			var fetchErr error
-			lab, fetchErr = client.getLab(ctx, labID)
-			if fetchErr != nil {
-				return fetchErr
-			}
-			detail, fetchErr = client.getSubmissionDetail(ctx, labID, strings.TrimSpace(submissionID), cfg, privateKey)
+			detail, fetchErr = client.getSubmissionDetail(ctx, lab.ID, problem.ID, submissionID, cfg, privateKey)
 			return fetchErr
 		}); err != nil {
 			return err
 		}
-		return renderSubmissionDetailView(deps.Out, lab.Manifest, detail)
+		return renderSubmissionDetailView(deps.Out, lab.problemTitle(*problem), problem.Metrics, detail)
 	}
-	var (
-		lab     labResponse
-		history historyResponse
-	)
+	var history historyResponse
 	if err := withLineSpinner(deps, "Loading history…", func() error {
 		var fetchErr error
-		lab, fetchErr = client.getLab(ctx, labID)
-		if fetchErr != nil {
-			return fetchErr
-		}
-		history, fetchErr = client.getHistory(ctx, labID, cfg, privateKey)
+		history, fetchErr = client.getHistory(ctx, lab.ID, problem.ID, cfg, privateKey)
 		return fetchErr
 	}); err != nil {
 		return err
 	}
-	return renderHistory(deps.Out, deps.BinaryName, lab.Manifest, history)
+	return renderHistory(deps.Out, deps.BinaryName, lab.problemTitle(*problem), problem.ID, history)
 }
 
 func runNick(ctx context.Context, deps *Dependencies, nickname string) error {
@@ -634,12 +712,16 @@ func runNick(ctx context.Context, deps *Dependencies, nickname string) error {
 	return nil
 }
 
-func runTrack(ctx context.Context, deps *Dependencies, track string) error {
-	labID, err := activeLabID(deps)
+func runTrack(ctx context.Context, deps *Dependencies, args []string) error {
+	argProblem, track := "", args[len(args)-1]
+	if len(args) == 2 {
+		argProblem = args[0]
+	}
+	cfg, err := resolveConfig(deps)
 	if err != nil {
 		return err
 	}
-	cfg, err := resolveConfig(deps)
+	target, err := resolveLabTarget(deps, cfg)
 	if err != nil {
 		return err
 	}
@@ -659,45 +741,35 @@ func runTrack(ctx context.Context, deps *Dependencies, track string) error {
 		return err
 	}
 	var (
-		lab     labResponse
-		profile profileResponse
+		lab     labView
+		problem *problemView
+		choice  trackResponse
 	)
 	if err := withLineSpinner(deps, "Updating track…", func() error {
 		var fetchErr error
-		lab, fetchErr = client.getLab(ctx, labID)
+		lab, fetchErr = client.getLab(ctx, target.LabID)
 		if fetchErr != nil {
 			return fetchErr
 		}
-		if !lab.Manifest.Board.Pick {
+		problem, fetchErr = target.requireProblem(lab, argProblem, deps.BinaryName, "track")
+		if fetchErr != nil {
+			return fetchErr
+		}
+		if !problem.Board.Pick {
 			return fmt.Errorf("track selection is disabled")
 		}
-		if !manifestHasMetric(lab.Manifest.Metrics, track) {
+		if !manifestHasMetric(problem.Metrics, track) {
 			return fmt.Errorf("invalid track")
 		}
-		profile, fetchErr = client.updateTrack(ctx, labID, track, cfg, privateKey)
+		choice, fetchErr = client.updateTrack(ctx, lab.ID, problem.ID, track, cfg, privateKey)
 		return fetchErr
 	}); err != nil {
 		return err
 	}
 	theme := ui.DefaultTheme()
 	fmt.Fprintln(deps.Out, theme.SuccessStyle.Render("✓")+" "+theme.TitleStyle.Render("Track set")+"  "+
-		theme.MutedStyle.Render(labTitleSuffix(lab.Manifest, labID))+"  "+theme.ValueStyle.Render(profile.Track))
+		theme.MutedStyle.Render(lab.problemTitle(*problem))+"  "+theme.ValueStyle.Render(choice.Track))
 	return nil
-}
-
-func activeLabID(deps *Dependencies) (string, error) {
-	if deps == nil {
-		return "", fmt.Errorf("lab id is required; pass --lab or set lab in .labkit/config.toml")
-	}
-	cfg, err := resolveConfig(deps)
-	if err != nil {
-		return "", err
-	}
-	labID := strings.TrimSpace(cfg.Lab)
-	if labID == "" {
-		return "", fmt.Errorf("lab id is required; pass --lab or set lab in .labkit/config.toml")
-	}
-	return labID, nil
 }
 
 func resolveServerURL(deps *Dependencies) (string, error) {
@@ -712,72 +784,62 @@ func resolveServerURL(deps *Dependencies) (string, error) {
 	return serverURL, nil
 }
 
-func (c *apiClient) getLab(ctx context.Context, labID string) (labResponse, error) {
-	// New CLI uses the latest stable contract where available.
-	req, err := c.base.NewRequest(ctx, http.MethodGet, "/api/v2/labs/"+labID, nil)
+func labPath(labID string) string {
+	return "/api/labs/" + labID
+}
+
+func problemPath(labID, problemID, suffix string) string {
+	return "/api/labs/" + labID + "/problems/" + problemID + suffix
+}
+
+func (c *apiClient) listLabs(ctx context.Context) ([]labView, error) {
+	req, err := c.base.NewRequest(ctx, http.MethodGet, "/api/labs", nil)
 	if err != nil {
-		return labResponse{}, err
+		return nil, err
 	}
-	var v2Result v2LabResponse
-	if err := c.doJSON(req, &v2Result); err != nil {
-		return labResponse{}, err
+	var result labListResponse
+	if err := c.doJSON(req, &result); err != nil {
+		return nil, err
 	}
-	return v2LabResponseToV1(v2Result), nil
+	return result.Labs, nil
 }
 
-func v2LabResponseToV1(v2 v2LabResponse) labResponse {
-	out := labResponse{
-		ID:                v2.ID,
-		Name:              v2.Name,
-		ManifestUpdatedAt: v2.ManifestUpdatedAt,
+func (c *apiClient) getLab(ctx context.Context, labID string) (labView, error) {
+	req, err := c.base.NewRequest(ctx, http.MethodGet, labPath(labID), nil)
+	if err != nil {
+		return labView{}, err
 	}
-
-	pub := manifest.PublicManifest{}
-	pub.Lab.ID = v2.Manifest.Lab.ID
-	pub.Lab.Name = v2.Manifest.Lab.Name
-	if len(v2.Manifest.Lab.Tags) > 0 {
-		pub.Lab.Tags = map[string]string{}
-		for k, v := range v2.Manifest.Lab.Tags {
-			pub.Lab.Tags[k] = v
-		}
+	var result labView
+	if err := c.doJSON(req, &result); err != nil {
+		return labView{}, err
 	}
-
-	pub.Submit.Files = append([]string(nil), v2.Manifest.Submit.Files...)
-	pub.Submit.MaxSize = v2.Manifest.Submit.MaxSize
-
-	// v2 eval hides image; keep it empty.
-	pub.Eval.Timeout = v2.Manifest.Eval.Timeout
-
-	pub.Quota.Daily = v2.Manifest.Quota.Daily
-	pub.Quota.Free = append([]string(nil), v2.Manifest.Quota.Free...)
-
-	pub.Board.RankBy = v2.Manifest.Board.RankBy
-	pub.Board.Pick = v2.Manifest.Board.Pick
-
-	pub.Schedule.Visible = v2.Manifest.Schedule.Visible
-	pub.Schedule.Open = v2.Manifest.Schedule.Open
-	pub.Schedule.Close = v2.Manifest.Schedule.Close
-
-	pub.Metrics = make([]manifest.MetricSection, 0, len(v2.Manifest.Metrics))
-	for _, metric := range v2.Manifest.Metrics {
-		pub.Metrics = append(pub.Metrics, manifest.MetricSection{
-			ID:   metric.ID,
-			Name: metric.Name,
-			Sort: manifest.MetricSort(metric.Sort),
-			Unit: metric.Unit,
-		})
-	}
-
-	out.Manifest = pub
-	return out
+	return result, nil
 }
 
-func (c *apiClient) getBoard(ctx context.Context, labID, by string) (boardResponse, error) {
-	path := c.apiPath("/labs/") + labID + "/board"
+// getSignedLab fetches the lab detail as the signed-in user, so the response
+// carries the viewer's standing on each problem.
+func (c *apiClient) getSignedLab(ctx context.Context, labID string, cfg config.Config, private ed25519.PrivateKey) (labView, error) {
+	req, err := c.signedRequest(ctx, http.MethodGet, labPath(labID), nil, cfg, private)
+	if err != nil {
+		return labView{}, err
+	}
+	var result labView
+	if err := c.doJSON(req, &result); err != nil {
+		return labView{}, err
+	}
+	return result, nil
+}
+
+func boardPath(labID, problemID, by string) string {
+	path := problemPath(labID, problemID, "/board")
 	if strings.TrimSpace(by) != "" {
 		path += "?by=" + url.QueryEscape(by)
 	}
-	req, err := c.base.NewRequest(ctx, http.MethodGet, path, nil)
+	return path
+}
+
+func (c *apiClient) getBoard(ctx context.Context, labID, problemID, by string) (boardResponse, error) {
+	req, err := c.base.NewRequest(ctx, http.MethodGet, boardPath(labID, problemID, by), nil)
 	if err != nil {
 		return boardResponse{}, err
 	}
@@ -788,12 +850,8 @@ func (c *apiClient) getBoard(ctx context.Context, labID, by string) (boardRespon
 	return result, nil
 }
 
-func (c *apiClient) getSignedBoard(ctx context.Context, labID, by string, cfg config.Config, private ed25519.PrivateKey) (boardResponse, error) {
-	path := c.apiPath("/labs/") + labID + "/board"
-	if strings.TrimSpace(by) != "" {
-		path += "?by=" + url.QueryEscape(by)
-	}
-	req, err := c.signedRequest(ctx, http.MethodGet, path, nil, cfg, private)
+func (c *apiClient) getSignedBoard(ctx context.Context, labID, problemID, by string, cfg config.Config, private ed25519.PrivateKey) (boardResponse, error) {
+	req, err := c.signedRequest(ctx, http.MethodGet, boardPath(labID, problemID, by), nil, cfg, private)
 	if err != nil {
 		return boardResponse{}, err
 	}
@@ -804,8 +862,8 @@ func (c *apiClient) getSignedBoard(ctx context.Context, labID, by string, cfg co
 	return result, nil
 }
 
-func (c *apiClient) getSubmitPrecheck(ctx context.Context, labID string, cfg config.Config, private ed25519.PrivateKey) (submitPrecheckResponse, error) {
-	req, err := c.signedRequest(ctx, http.MethodGet, c.apiPath("/labs/")+labID+"/submit/precheck", nil, cfg, private)
+func (c *apiClient) getSubmitPrecheck(ctx context.Context, labID, problemID string, cfg config.Config, private ed25519.PrivateKey) (submitPrecheckResponse, error) {
+	req, err := c.signedRequest(ctx, http.MethodGet, problemPath(labID, problemID, "/submit/precheck"), nil, cfg, private)
 	if err != nil {
 		return submitPrecheckResponse{}, err
 	}
@@ -816,9 +874,8 @@ func (c *apiClient) getSubmitPrecheck(ctx context.Context, labID string, cfg con
 	return result, nil
 }
 
-func (c *apiClient) getSubmissionDetail(ctx context.Context, labID, submissionID string, cfg config.Config, private ed25519.PrivateKey) (submissionDetailResponse, error) {
-	path := c.apiPath("/labs/") + labID + "/submissions/" + submissionID
-	req, err := c.signedRequest(ctx, http.MethodGet, path, nil, cfg, private)
+func (c *apiClient) getSubmissionDetail(ctx context.Context, labID, problemID, submissionID string, cfg config.Config, private ed25519.PrivateKey) (submissionDetailResponse, error) {
+	req, err := c.signedRequest(ctx, http.MethodGet, problemPath(labID, problemID, "/submissions/"+submissionID), nil, cfg, private)
 	if err != nil {
 		return submissionDetailResponse{}, err
 	}
@@ -829,8 +886,8 @@ func (c *apiClient) getSubmissionDetail(ctx context.Context, labID, submissionID
 	return result, nil
 }
 
-func (c *apiClient) getHistory(ctx context.Context, labID string, cfg config.Config, private ed25519.PrivateKey) (historyResponse, error) {
-	req, err := c.signedRequest(ctx, http.MethodGet, c.apiPath("/labs/")+labID+"/history", nil, cfg, private)
+func (c *apiClient) getHistory(ctx context.Context, labID, problemID string, cfg config.Config, private ed25519.PrivateKey) (historyResponse, error) {
+	req, err := c.signedRequest(ctx, http.MethodGet, problemPath(labID, problemID, "/history"), nil, cfg, private)
 	if err != nil {
 		return historyResponse{}, err
 	}
@@ -842,7 +899,7 @@ func (c *apiClient) getHistory(ctx context.Context, labID string, cfg config.Con
 }
 
 func (c *apiClient) updateProfileNickname(ctx context.Context, nickname string, cfg config.Config, private ed25519.PrivateKey) (profileResponse, error) {
-	req, err := c.signedRequest(ctx, http.MethodPut, c.apiPath("/profile"), map[string]string{"nickname": nickname}, cfg, private)
+	req, err := c.signedRequest(ctx, http.MethodPut, "/api/profile", map[string]string{"nickname": nickname}, cfg, private)
 	if err != nil {
 		return profileResponse{}, err
 	}
@@ -853,26 +910,14 @@ func (c *apiClient) updateProfileNickname(ctx context.Context, nickname string, 
 	return result, nil
 }
 
-func (c *apiClient) updateTrack(ctx context.Context, labID, track string, cfg config.Config, private ed25519.PrivateKey) (profileResponse, error) {
-	req, err := c.signedRequest(ctx, http.MethodPut, c.apiPath("/labs/")+labID+"/track", map[string]string{"track": track}, cfg, private)
+func (c *apiClient) updateTrack(ctx context.Context, labID, problemID, track string, cfg config.Config, private ed25519.PrivateKey) (trackResponse, error) {
+	req, err := c.signedRequest(ctx, http.MethodPut, problemPath(labID, problemID, "/track"), map[string]string{"track": track}, cfg, private)
 	if err != nil {
-		return profileResponse{}, err
+		return trackResponse{}, err
 	}
-	var result profileResponse
+	var result trackResponse
 	if err := c.doJSON(req, &result); err != nil {
-		return profileResponse{}, err
-	}
-	return result, nil
-}
-
-func (c *apiClient) createSubmission(ctx context.Context, labID string, body []byte, contentType string, cfg config.Config, private ed25519.PrivateKey) (submissionResponse, error) {
-	req, err := c.signedRawRequest(ctx, http.MethodPost, c.apiPath("/labs/")+labID+"/submit", body, contentType, cfg, private)
-	if err != nil {
-		return submissionResponse{}, err
-	}
-	var result submissionResponse
-	if err := c.doJSON(req, &result); err != nil {
-		return submissionResponse{}, err
+		return trackResponse{}, err
 	}
 	return result, nil
 }
@@ -897,37 +942,6 @@ func (c *apiClient) signedRequestWithPayload(ctx context.Context, method, path s
 	req.Header.Set("X-LabKit-Key-Fingerprint", fingerprint)
 	req.Header.Set("X-LabKit-Timestamp", payload.Timestamp.UTC().Format(time.RFC3339Nano))
 	req.Header.Set("X-LabKit-Nonce", payload.Nonce)
-	req.Header.Set("X-LabKit-Signature", base64.StdEncoding.EncodeToString(sig))
-	return req, nil
-}
-
-func (c *apiClient) signedRawRequest(ctx context.Context, method, path string, body []byte, contentType string, cfg config.Config, private ed25519.PrivateKey) (*http.Request, error) {
-	if cfg.KeyID == 0 {
-		return nil, fmt.Errorf("key id is required")
-	}
-	req, err := c.base.NewRequestWithBytes(ctx, method, path, body, contentType)
-	if err != nil {
-		return nil, err
-	}
-	nonce, err := newNonce()
-	if err != nil {
-		return nil, err
-	}
-	now := c.now().UTC()
-	payload := auth.NewPayload(strings.ToUpper(strings.TrimSpace(method))+" "+path, now, nonce, nil).
-		WithContentHash(sha256Hex(body))
-	signingBytes, err := payload.SigningBytes()
-	if err != nil {
-		return nil, err
-	}
-	sig := ed25519.Sign(private, signingBytes)
-	fingerprint, err := keyFingerprintFromPrivateKey(private)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("X-LabKit-Key-Fingerprint", fingerprint)
-	req.Header.Set("X-LabKit-Timestamp", now.Format(time.RFC3339Nano))
-	req.Header.Set("X-LabKit-Nonce", nonce)
 	req.Header.Set("X-LabKit-Signature", base64.StdEncoding.EncodeToString(sig))
 	return req, nil
 }
@@ -1086,20 +1100,19 @@ func confirmDuplicateSubmission(deps *Dependencies, live *submitLiveRenderer, la
 	return answer != "n" && answer != "no", nil
 }
 
-func renderBoard(out io.Writer, binaryName string, lab manifest.PublicManifest, board boardResponse) error {
+func renderBoard(out io.Writer, binaryName, title string, problem problemView, board boardResponse) error {
 	if out == nil {
 		out = io.Discard
 	}
 	theme := ui.DefaultTheme()
-	labName := labDisplayName(lab, board.LabID)
 
 	metricSuffix := ""
 	if strings.TrimSpace(board.SelectedMetric) != "" {
 		metricSuffix = " · sorted by " + board.SelectedMetric
 	}
 	count := fmt.Sprintf(" · %d participants", len(board.Rows))
-	title := theme.TitleStyle.Render("Leaderboard") +
-		theme.MutedStyle.Render(" · "+labName+metricSuffix+count)
+	heading := theme.TitleStyle.Render("Leaderboard") +
+		theme.MutedStyle.Render(" · "+title+metricSuffix+count)
 
 	if len(board.Metrics) > 1 {
 		tabs := make([]string, len(board.Metrics))
@@ -1110,11 +1123,11 @@ func renderBoard(out io.Writer, binaryName string, lab manifest.PublicManifest, 
 				tabs[i] = theme.MutedStyle.Render(m.Name)
 			}
 		}
-		if _, err := fmt.Fprintln(out, title+"\n  "+strings.Join(tabs, " · ")); err != nil {
+		if _, err := fmt.Fprintln(out, heading+"\n  "+strings.Join(tabs, " · ")); err != nil {
 			return err
 		}
 	} else {
-		if _, err := fmt.Fprintln(out, title); err != nil {
+		if _, err := fmt.Fprintln(out, heading); err != nil {
 			return err
 		}
 	}
@@ -1125,7 +1138,7 @@ func renderBoard(out io.Writer, binaryName string, lab manifest.PublicManifest, 
 		if _, err := fmt.Fprintln(out, "  "+theme.MutedStyle.Render("No ranked submissions yet.")); err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintln(out, "  "+theme.MutedStyle.Render(fmt.Sprintf("Run %s submit to put a score on the board.", displayCommandName(binaryName)))); err != nil {
+		if _, err := fmt.Fprintln(out, "  "+theme.MutedStyle.Render(fmt.Sprintf("Run %s submit %s to put a score on the board.", displayCommandName(binaryName), problem.ID))); err != nil {
 			return err
 		}
 		return renderQuotaSummary(out, board.Quota, "")
@@ -1152,8 +1165,8 @@ func renderBoard(out io.Writer, binaryName string, lab manifest.PublicManifest, 
 		return err
 	}
 
-	unitByID := make(map[string]string, len(lab.Metrics))
-	for _, metric := range lab.Metrics {
+	unitByID := make(map[string]string, len(problem.Metrics))
+	for _, metric := range problem.Metrics {
 		unitByID[metric.ID] = metric.Unit
 	}
 	trackBased := false
@@ -1242,7 +1255,7 @@ func boardRowParticipatesInSelectedTrack(trackBased bool, selectedMetric, rowTra
 	return strings.TrimSpace(rowTrack) != "" && strings.EqualFold(rowTrack, selectedMetric)
 }
 
-func renderHistory(out io.Writer, binaryName string, lab manifest.PublicManifest, history historyResponse) error {
+func renderHistory(out io.Writer, binaryName, title, problemID string, history historyResponse) error {
 	if out == nil {
 		out = io.Discard
 	}
@@ -1250,15 +1263,15 @@ func renderHistory(out io.Writer, binaryName string, lab manifest.PublicManifest
 	now := time.Now()
 
 	count := fmt.Sprintf("  %s", theme.MutedStyle.Render(fmt.Sprintf("%d submissions", len(history.Submissions))))
-	title := theme.TitleStyle.Render("Submission history") + theme.MutedStyle.Render(labTitleSuffix(lab, ""))
-	if _, err := fmt.Fprintln(out, title+"\n"); err != nil {
+	heading := theme.TitleStyle.Render("Submission history") + theme.MutedStyle.Render(" · "+title)
+	if _, err := fmt.Fprintln(out, heading+"\n"); err != nil {
 		return err
 	}
 	if len(history.Submissions) == 0 {
 		if _, err := fmt.Fprintln(out, "  "+theme.MutedStyle.Render("No submissions yet.")); err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintln(out, "  "+theme.MutedStyle.Render(fmt.Sprintf("Run %s submit to create your first submission.", displayCommandName(binaryName)))); err != nil {
+		if _, err := fmt.Fprintln(out, "  "+theme.MutedStyle.Render(fmt.Sprintf("Run %s submit %s to create your first submission.", displayCommandName(binaryName), problemID))); err != nil {
 			return err
 		}
 		if _, err := fmt.Fprintln(out); err != nil {
@@ -1380,23 +1393,6 @@ func formatScore(value float32, unit string) string {
 		return fmt.Sprintf("%g", value)
 	}
 	return fmt.Sprintf("%g%s", value, unit)
-}
-
-func labDisplayName(lab manifest.PublicManifest, fallback string) string {
-	if name := strings.TrimSpace(lab.Lab.Name); name != "" {
-		return name
-	}
-	if id := strings.TrimSpace(lab.Lab.ID); id != "" {
-		return id
-	}
-	if fallback = strings.TrimSpace(fallback); fallback != "" {
-		return fallback
-	}
-	return "Lab"
-}
-
-func labTitleSuffix(lab manifest.PublicManifest, fallback string) string {
-	return " · " + labDisplayName(lab, fallback)
 }
 
 func displayCommandName(name string) string {
@@ -1524,7 +1520,7 @@ func quotaSummaryFreeVerdict(detail submissionDetailResponse) string {
 	return strings.TrimSpace(detail.Verdict)
 }
 
-func renderSubmissionFinal(out io.Writer, lab manifest.PublicManifest, detail submissionDetailResponse) error {
+func renderSubmissionFinal(out io.Writer, title string, metrics []manifest.MetricSection, detail submissionDetailResponse) error {
 	if out == nil {
 		out = io.Discard
 	}
@@ -1538,7 +1534,7 @@ func renderSubmissionFinal(out io.Writer, lab manifest.PublicManifest, detail su
 	} else {
 		prefix = theme.SuccessStyle.Render("✓")
 	}
-	titleLine := prefix + " " + theme.TitleStyle.Render("Submitted") + theme.MutedStyle.Render(labTitleSuffix(lab, ""))
+	titleLine := prefix + " " + theme.TitleStyle.Render("Submitted") + theme.MutedStyle.Render(" · "+title)
 
 	if _, err := fmt.Fprintln(out, titleLine); err != nil {
 		return err
@@ -1554,21 +1550,21 @@ func renderSubmissionFinal(out io.Writer, lab manifest.PublicManifest, detail su
 		if _, err := fmt.Fprintln(out); err != nil {
 			return err
 		}
-		if err := renderSubmissionScores(out, lab, detail.Scores); err != nil {
+		if err := renderSubmissionScores(out, metrics, detail.Scores); err != nil {
 			return err
 		}
 	}
 	return renderQuotaSummary(out, detail.Quota, quotaSummaryFreeVerdict(detail))
 }
 
-func renderSubmissionDetailView(out io.Writer, lab manifest.PublicManifest, detail submissionDetailResponse) error {
+func renderSubmissionDetailView(out io.Writer, title string, metrics []manifest.MetricSection, detail submissionDetailResponse) error {
 	if out == nil {
 		out = io.Discard
 	}
 	theme := ui.DefaultTheme()
 	block, _ := submissionResultBlock(theme, detail, false)
 
-	if _, err := fmt.Fprintln(out, theme.TitleStyle.Render("Submission details")+theme.MutedStyle.Render(labTitleSuffix(lab, ""))); err != nil {
+	if _, err := fmt.Fprintln(out, theme.TitleStyle.Render("Submission details")+theme.MutedStyle.Render(" · "+title)); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintln(out); err != nil {
@@ -1581,7 +1577,7 @@ func renderSubmissionDetailView(out io.Writer, lab manifest.PublicManifest, deta
 		if _, err := fmt.Fprintln(out); err != nil {
 			return err
 		}
-		if err := renderSubmissionScores(out, lab, detail.Scores); err != nil {
+		if err := renderSubmissionScores(out, metrics, detail.Scores); err != nil {
 			return err
 		}
 	}
@@ -1603,12 +1599,12 @@ func renderSubmissionDetailView(out io.Writer, lab manifest.PublicManifest, deta
 	return renderQuotaSummary(out, detail.Quota, quotaSummaryFreeVerdict(detail))
 }
 
-func renderSubmissionScores(out io.Writer, lab manifest.PublicManifest, scores []submissionScoreItem) error {
+func renderSubmissionScores(out io.Writer, metrics []manifest.MetricSection, scores []submissionScoreItem) error {
 	if len(scores) == 0 {
 		return nil
 	}
 	theme := ui.DefaultTheme()
-	ordered := orderedSubmissionScores(lab, scores)
+	ordered := orderedSubmissionScores(metrics, scores)
 	if _, err := fmt.Fprintln(out, theme.LabelStyle.Render("  Scores")); err != nil {
 		return err
 	}
@@ -1692,14 +1688,14 @@ type renderedSubmissionScore struct {
 	Value        string
 }
 
-func orderedSubmissionScores(lab manifest.PublicManifest, scores []submissionScoreItem) []renderedSubmissionScore {
+func orderedSubmissionScores(metrics []manifest.MetricSection, scores []submissionScoreItem) []renderedSubmissionScore {
 	scoreByID := make(map[string]submissionScoreItem, len(scores))
 	for _, score := range scores {
 		scoreByID[score.MetricID] = score
 	}
 	ordered := make([]renderedSubmissionScore, 0, len(scores))
 	seen := make(map[string]struct{}, len(scores))
-	for _, metric := range lab.Metrics {
+	for _, metric := range metrics {
 		score, ok := scoreByID[metric.ID]
 		if !ok {
 			continue
@@ -1732,21 +1728,6 @@ func orderedSubmissionScores(lab manifest.PublicManifest, scores []submissionSco
 		})
 	}
 	return ordered
-}
-
-func submissionScoreSummary(lab manifest.PublicManifest, scores []submissionScoreItem) (string, string) {
-	ordered := orderedSubmissionScores(lab, scores)
-	if len(ordered) == 0 {
-		return "", ""
-	}
-	if len(ordered) == 1 {
-		return "score", ordered[0].Value
-	}
-	pairs := make([]string, 0, len(ordered))
-	for _, score := range ordered {
-		pairs = append(pairs, score.SummaryKey+"="+score.Value)
-	}
-	return "metrics", strings.Join(pairs, ", ")
 }
 
 func compactSubmissionOutcome(status, verdict string) string {

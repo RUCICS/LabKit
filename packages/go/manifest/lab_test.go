@@ -301,3 +301,24 @@ func TestDecodeStoredRejectsUnknownKeys(t *testing.T) {
 		t.Fatalf("header round trip: %+v", h)
 	}
 }
+
+func TestBoardRankAllDefaults(t *testing.T) {
+	m, err := parsePerfLab(t, func(s string) string {
+		return strings.Replace(s, `rank_by = "speedup"`, "rank_by = \"speedup\"\npick = true", 1)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.Problem("p1").Board.IsRankAll() {
+		t.Fatal("pick without rank_all should rank everyone")
+	}
+	m, err = parsePerfLab(t, func(s string) string {
+		return strings.Replace(s, `rank_by = "speedup"`, "rank_by = \"speedup\"\npick = true\nrank_all = false", 1)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Problem("p1").Board.IsRankAll() {
+		t.Fatal("explicit rank_all = false must be kept")
+	}
+}

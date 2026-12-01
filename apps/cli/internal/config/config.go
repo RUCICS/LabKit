@@ -28,9 +28,18 @@ type Config struct {
 	KeyID     int64  `toml:"key_id"`
 }
 
+// ProjectConfig is a lab's material-pack config, .labkit/config.toml. It
+// names the lab and maps each problem to its directory, relative to the
+// project root (the directory that contains .labkit/).
 type ProjectConfig struct {
-	ServerURL string `toml:"server_url"`
-	Lab       string `toml:"lab"`
+	ServerURL string                    `toml:"server_url"`
+	Lab       string                    `toml:"lab"`
+	Problems  map[string]ProblemMapping `toml:"problems"`
+}
+
+// ProblemMapping locates one problem's files inside the project.
+type ProblemMapping struct {
+	Dir string `toml:"dir"`
 }
 
 type ServerEntry struct {
@@ -101,6 +110,9 @@ func ReadGlobal(dir string) (GlobalConfig, error) {
 	return readGlobalFile(path)
 }
 
+// FindLocalConfig walks up from startDir (or the working directory) to the
+// nearest .labkit/config.toml. It returns the config and the project root, the
+// directory containing .labkit/; both are zero when no config is found.
 func FindLocalConfig(startDir string) (ProjectConfig, string, error) {
 	current := strings.TrimSpace(startDir)
 	if current == "" {
@@ -116,7 +128,10 @@ func FindLocalConfig(startDir string) (ProjectConfig, string, error) {
 		path := ProjectConfigPath(current)
 		if _, err := os.Stat(path); err == nil {
 			cfg, readErr := readProjectFile(path)
-			return cfg, path, readErr
+			if readErr != nil {
+				return ProjectConfig{}, "", readErr
+			}
+			return cfg, current, nil
 		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return ProjectConfig{}, "", err
 		}
@@ -260,9 +275,55 @@ func readProjectFile(path string) (ProjectConfig, error) {
 		return ProjectConfig{}, err
 	}
 	if undecoded := md.Undecoded(); len(undecoded) > 0 {
-		return ProjectConfig{}, fmt.Errorf("unexpected config key %q", undecoded[0].String())
+		return ProjectConfig{}, fmt.Errorf("%s: unexpected config key %q", path, undecoded[0].String())
+	}
+	if len(cfg.Problems) > 0 && strings.TrimSpace(cfg.Lab) == "" {
+		return ProjectConfig{}, fmt.Errorf("%s: [problems] requires lab to be set", path)
+	}
+	dirOwner := make(map[string]string, len(cfg.Problems))
+	for id, mapping := range cfg.Problems {
+		if strings.TrimSpace(id) == "" || strings.Contains(id, "/") {
+			return ProjectConfig{}, fmt.Errorf("%s: invalid problem id %q", path, id)
+		}
+		dir := filepath.FromSlash(mapping.Dir)
+		if !filepath.IsLocal(dir) {
+			return ProjectConfig{}, fmt.Errorf("%s: problems.%s.dir %q must be a relative path inside the project", path, id, mapping.Dir)
+		}
+		dir = filepath.Clean(dir)
+		if other, ok := dirOwner[dir]; ok {
+			return ProjectConfig{}, fmt.Errorf("%s: problems %q and %q map to the same dir %q", path, min(id, other), max(id, other), mapping.Dir)
+		}
+		dirOwner[dir] = id
 	}
 	return cfg, nil
+}
+
+// ProblemDir returns the absolute directory mapped to problemID under root.
+func (c ProjectConfig) ProblemDir(root, problemID string) (string, bool) {
+	mapping, ok := c.Problems[problemID]
+	if !ok {
+		return "", false
+	}
+	return filepath.Join(root, filepath.FromSlash(mapping.Dir)), true
+}
+
+// ProblemContaining returns the problem whose mapped directory contains dir.
+// When mappings nest, the deepest one wins. It returns "" when dir is outside
+// every mapped directory.
+func (c ProjectConfig) ProblemContaining(root, dir string) string {
+	best, bestDepth := "", -1
+	for id := range c.Problems {
+		problemDir, _ := c.ProblemDir(root, id)
+		rel, err := filepath.Rel(problemDir, dir)
+		if err != nil || !filepath.IsLocal(rel) {
+			continue
+		}
+		depth := strings.Count(filepath.Clean(problemDir), string(filepath.Separator))
+		if depth > bestDepth {
+			best, bestDepth = id, depth
+		}
+	}
+	return best
 }
 
 func readGlobalFile(path string) (GlobalConfig, error) {

@@ -77,10 +77,11 @@ func NewRootCommand(deps *Dependencies) *cobra.Command {
 		flag.DefValue = friendlyPathForHelp(deps.ConfigDir)
 	}
 	cmd.PersistentFlags().StringVar(&deps.ServerURLOverride, "server-url", deps.ServerURLOverride, "LabKit server URL")
-	cmd.PersistentFlags().StringVar(&deps.Lab, "lab", deps.Lab, "Active lab id")
+	cmd.PersistentFlags().StringVar(&deps.Lab, "lab", deps.Lab, "Lab to use, optionally with a problem: <lab> or <lab>/<problem>")
 	cmd.AddCommand(NewAuthCommand(deps))
 	cmd.AddCommand(NewKeysCommand(deps))
 	cmd.AddCommand(NewRevokeCommand(deps))
+	cmd.AddCommand(NewLabsCommand(deps))
 	cmd.AddCommand(NewSubmitCommand(deps))
 	cmd.AddCommand(NewWebCommand(deps))
 	cmd.AddCommand(NewBoardCommand(deps))
@@ -250,9 +251,8 @@ func NewAuthCommand(deps *Dependencies) *cobra.Command {
 }
 
 type apiClient struct {
-	base      *httpclient.Client
-	now       func() time.Time
-	apiPrefix string
+	base *httpclient.Client
+	now  func() time.Time
 }
 
 type deviceAuthorizeResponse struct {
@@ -291,18 +291,7 @@ func newAPIClient(baseURL string, httpClient *http.Client, now func() time.Time)
 	if now == nil {
 		now = time.Now
 	}
-	return &apiClient{base: base, now: now, apiPrefix: "/api/v1"}, nil
-}
-
-func (c *apiClient) apiPath(path string) string {
-	p := strings.TrimSpace(path)
-	if p == "" {
-		return c.apiPrefix
-	}
-	if !strings.HasPrefix(p, "/") {
-		p = "/" + p
-	}
-	return c.apiPrefix + p
+	return &apiClient{base: base, now: now}, nil
 }
 
 func (c *apiClient) deviceAuthorize(ctx context.Context, publicKey, deviceName string) (deviceAuthorizeResponse, error) {
@@ -333,7 +322,7 @@ func (c *apiClient) devicePoll(ctx context.Context, deviceCode string) (devicePo
 }
 
 func (c *apiClient) listKeys(ctx context.Context, cfg config.Config, private ed25519.PrivateKey) ([]keyListEntry, error) {
-	req, err := c.signedRequest(ctx, http.MethodGet, c.apiPath("/keys"), nil, cfg, private)
+	req, err := c.signedRequest(ctx, http.MethodGet, "/api/keys", nil, cfg, private)
 	if err != nil {
 		return nil, err
 	}
@@ -345,7 +334,7 @@ func (c *apiClient) listKeys(ctx context.Context, cfg config.Config, private ed2
 }
 
 func (c *apiClient) revokeKey(ctx context.Context, cfg config.Config, private ed25519.PrivateKey, keyID int64) error {
-	path := c.apiPath("/keys/") + strconv.FormatInt(keyID, 10)
+	path := "/api/keys/" + strconv.FormatInt(keyID, 10)
 	req, err := c.signedRequest(ctx, http.MethodDelete, path, nil, cfg, private)
 	if err != nil {
 		return err
@@ -431,10 +420,17 @@ type apiError struct {
 	Message string
 }
 
+// codeClientOutdated is returned for API prefixes this CLI version no longer
+// matches; its message already tells the user what to do.
+const codeClientOutdated = "client_outdated"
+
 func (e *apiError) Error() string {
 	msg := strings.TrimSpace(e.Message)
 	if msg == "" {
 		msg = "unknown error"
+	}
+	if e.Code == codeClientOutdated {
+		return msg
 	}
 	return fmt.Sprintf("request failed: %s", msg)
 }
@@ -618,9 +614,6 @@ func resolveConfig(deps *Dependencies) (config.Config, error) {
 	}
 	if cfg.KeyPath == "" {
 		cfg.KeyPath = config.ResolveKeyPath(deps.ConfigDir)
-	}
-	if strings.TrimSpace(deps.Lab) != "" {
-		cfg.Lab = strings.TrimSpace(deps.Lab)
 	}
 	return cfg, nil
 }

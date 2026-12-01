@@ -190,12 +190,12 @@ func TestFindLocalConfigReadsProjectConfigWithoutIdentityFields(t *testing.T) {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
 
-	got, path, err := FindLocalConfig(nested)
+	got, gotRoot, err := FindLocalConfig(nested)
 	if err != nil {
 		t.Fatalf("FindLocalConfig() error = %v", err)
 	}
-	if path != localPath {
-		t.Fatalf("FindLocalConfig() path = %q, want %q", path, localPath)
+	if gotRoot != root {
+		t.Fatalf("FindLocalConfig() root = %q, want %q", gotRoot, root)
 	}
 	if got.ServerURL != "https://labkit.example.edu" {
 		t.Fatalf("FindLocalConfig().ServerURL = %q, want %q", got.ServerURL, "https://labkit.example.edu")
@@ -266,12 +266,12 @@ func TestFindLocalConfigClimbsParents(t *testing.T) {
 		t.Fatalf("WriteFile(%q) error = %v", localPath, err)
 	}
 
-	got, path, err := FindLocalConfig(nested)
+	got, gotRoot, err := FindLocalConfig(nested)
 	if err != nil {
 		t.Fatalf("FindLocalConfig() error = %v", err)
 	}
-	if path != localPath {
-		t.Fatalf("FindLocalConfig() path = %q, want %q", path, localPath)
+	if gotRoot != root {
+		t.Fatalf("FindLocalConfig() root = %q, want %q", gotRoot, root)
 	}
 	if got.ServerURL != "http://localhost:8083" {
 		t.Fatalf("FindLocalConfig().ServerURL = %q, want %q", got.ServerURL, "http://localhost:8083")
@@ -287,14 +287,14 @@ func TestFindLocalConfigReturnsEmptyWhenMissing(t *testing.T) {
 		t.Fatalf("MkdirAll() error = %v", err)
 	}
 
-	got, path, err := FindLocalConfig(start)
+	got, root, err := FindLocalConfig(start)
 	if err != nil {
 		t.Fatalf("FindLocalConfig() error = %v", err)
 	}
-	if path != "" {
-		t.Fatalf("FindLocalConfig() path = %q, want empty", path)
+	if root != "" {
+		t.Fatalf("FindLocalConfig() root = %q, want empty", root)
 	}
-	if got != (ProjectConfig{}) {
+	if got.ServerURL != "" || got.Lab != "" || got.Problems != nil {
 		t.Fatalf("FindLocalConfig() config = %#v, want zero value", got)
 	}
 }
@@ -314,14 +314,108 @@ func TestFindLocalConfigUsesWorkingDirectoryWhenStartIsEmpty(t *testing.T) {
 	}
 	t.Chdir(workDir)
 
-	got, path, err := FindLocalConfig("")
+	got, gotRoot, err := FindLocalConfig("")
 	if err != nil {
 		t.Fatalf("FindLocalConfig(\"\") error = %v", err)
 	}
-	if path != localPath {
-		t.Fatalf("FindLocalConfig(\"\") path = %q, want %q", path, localPath)
+	if gotRoot != root {
+		t.Fatalf("FindLocalConfig(\"\") root = %q, want %q", gotRoot, root)
 	}
 	if got.Lab != "local-smoke" {
 		t.Fatalf("FindLocalConfig(\"\").Lab = %q, want %q", got.Lab, "local-smoke")
+	}
+}
+
+func writeProjectConfigFile(t *testing.T, root, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(root, ".labkit"), 0o755); err != nil {
+		t.Fatalf("MkdirAll(.labkit) error = %v", err)
+	}
+	if err := os.WriteFile(ProjectConfigPath(root), []byte(content), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+}
+
+func TestFindLocalConfigReadsProblemMappings(t *testing.T) {
+	root := t.TempDir()
+	writeProjectConfigFile(t, root, `server_url = "https://lab.example"
+lab = "perflab"
+
+[problems.p1]
+dir = "levels/L1_locality"
+
+[problems.p2]
+dir = "levels/L2_redundancy"
+`)
+
+	got, gotRoot, err := FindLocalConfig(root)
+	if err != nil {
+		t.Fatalf("FindLocalConfig() error = %v", err)
+	}
+	if gotRoot != root {
+		t.Fatalf("root = %q, want %q", gotRoot, root)
+	}
+	if got.Lab != "perflab" {
+		t.Fatalf("Lab = %q, want perflab", got.Lab)
+	}
+	if len(got.Problems) != 2 || got.Problems["p1"].Dir != "levels/L1_locality" || got.Problems["p2"].Dir != "levels/L2_redundancy" {
+		t.Fatalf("Problems = %#v, want p1 and p2 mappings", got.Problems)
+	}
+	dir, ok := got.ProblemDir(root, "p2")
+	if !ok || dir != filepath.Join(root, "levels", "L2_redundancy") {
+		t.Fatalf("ProblemDir(p2) = %q, %v; want %q", dir, ok, filepath.Join(root, "levels", "L2_redundancy"))
+	}
+	if _, ok := got.ProblemDir(root, "p3"); ok {
+		t.Fatal("ProblemDir(p3) ok = true, want false for unmapped problem")
+	}
+}
+
+func TestFindLocalConfigRejectsInvalidProblemMappings(t *testing.T) {
+	cases := map[string]string{
+		"unknown problem key":  "lab = \"perflab\"\n[problems.p1]\ndir = \"a\"\nfiles = [\"kernel.c\"]\n",
+		"unknown top-level":    "lab = \"perflab\"\nproblem = \"p1\"\n",
+		"absolute dir":         "lab = \"perflab\"\n[problems.p1]\ndir = \"/abs/p1\"\n",
+		"empty dir":            "lab = \"perflab\"\n[problems.p1]\n",
+		"dir escapes project":  "lab = \"perflab\"\n[problems.p1]\ndir = \"../p1\"\n",
+		"problems without lab": "[problems.p1]\ndir = \"p1\"\n",
+		"shared dir":           "lab = \"perflab\"\n[problems.p1]\ndir = \"x\"\n[problems.p2]\ndir = \"x/\"\n",
+	}
+	for name, content := range cases {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			writeProjectConfigFile(t, root, content)
+			if _, _, err := FindLocalConfig(root); err == nil {
+				t.Fatalf("FindLocalConfig() error = nil, want rejection of %s", name)
+			}
+		})
+	}
+}
+
+func TestProblemContainingResolvesMappedAndNestedDirs(t *testing.T) {
+	root := filepath.Join(string(filepath.Separator), "work", "perflab")
+	cfg := ProjectConfig{
+		Lab: "perflab",
+		Problems: map[string]ProblemMapping{
+			"p1":    {Dir: "levels/L1"},
+			"p10":   {Dir: "levels/L10"},
+			"inner": {Dir: "levels/L1/bonus"},
+		},
+	}
+	cases := []struct {
+		dir  string
+		want string
+	}{
+		{filepath.Join(root, "levels", "L1"), "p1"},
+		{filepath.Join(root, "levels", "L1", "src", "deep"), "p1"},
+		{filepath.Join(root, "levels", "L10"), "p10"},
+		{filepath.Join(root, "levels", "L1", "bonus", "x"), "inner"},
+		{filepath.Join(root, "levels"), ""},
+		{root, ""},
+		{filepath.Join(string(filepath.Separator), "elsewhere"), ""},
+	}
+	for _, tc := range cases {
+		if got := cfg.ProblemContaining(root, tc.dir); got != tc.want {
+			t.Errorf("ProblemContaining(%q) = %q, want %q", tc.dir, got, tc.want)
+		}
 	}
 }

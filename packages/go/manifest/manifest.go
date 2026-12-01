@@ -1,32 +1,5 @@
 package manifest
 
-import (
-	"bytes"
-	"encoding/json"
-	"fmt"
-	"time"
-
-	"github.com/BurntSushi/toml"
-)
-
-// Manifest is the full lab manifest contract.
-type Manifest struct {
-	Lab      LabSection      `toml:"lab"`
-	Submit   SubmitSection   `toml:"submit"`
-	Eval     EvalSection     `toml:"eval"`
-	Quota    QuotaSection    `toml:"quota"`
-	Metrics  []MetricSection `toml:"metric"`
-	Board    BoardSection    `toml:"board"`
-	Schedule ScheduleSection `toml:"schedule"`
-}
-
-// LabSection describes the lab identity.
-type LabSection struct {
-	ID   string            `toml:"id"`
-	Name string            `toml:"name"`
-	Tags map[string]string `toml:"tags"`
-}
-
 // SubmitSection describes expected submission files.
 type SubmitSection struct {
 	Files   []string `toml:"files" json:"files"`
@@ -72,75 +45,4 @@ type BoardSection struct {
 // When not explicitly set and pick is enabled, defaults to true.
 func (b BoardSection) IsRankAll() bool {
 	return b.RankAll == nil || *b.RankAll
-}
-
-// ScheduleSection configures the time window.
-type ScheduleSection struct {
-	Visible time.Time `toml:"visible"`
-	Open    time.Time `toml:"open"`
-	Close   time.Time `toml:"close"`
-}
-
-// Parse decodes, normalizes, and validates a manifest.
-// Accepts both TOML and JSON (detected by leading '{').
-func Parse(data []byte) (*Manifest, error) {
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) > 0 && trimmed[0] == '{' {
-		return parseJSON(data)
-	}
-	return parseTOML(data)
-}
-
-func parseTOML(data []byte) (*Manifest, error) {
-	var m Manifest
-	if _, err := toml.NewDecoder(bytes.NewReader(data)).Decode(&m); err != nil {
-		return nil, fmt.Errorf("parse manifest: %w", err)
-	}
-	m.normalize()
-	if err := m.Validate(); err != nil {
-		return nil, err
-	}
-	return &m, nil
-}
-
-func parseJSON(data []byte) (*Manifest, error) {
-	var m Manifest
-	if err := json.Unmarshal(data, &m); err != nil {
-		return nil, fmt.Errorf("parse manifest: %w", err)
-	}
-	m.normalize()
-	if err := m.Validate(); err != nil {
-		return nil, err
-	}
-	return &m, nil
-}
-
-func (m *Manifest) normalize() {
-	if m.Lab.Tags == nil {
-		m.Lab.Tags = map[string]string{}
-	}
-	if m.Submit.MaxSize == "" {
-		m.Submit.MaxSize = "1MB"
-	}
-	if m.Eval.Timeout == 0 {
-		m.Eval.Timeout = 300
-	}
-	if m.Quota.Free == nil {
-		m.Quota.Free = []string{}
-	}
-	for i := range m.Metrics {
-		if m.Metrics[i].Name == "" {
-			m.Metrics[i].Name = m.Metrics[i].ID
-		}
-	}
-	if m.Board.RankBy == "" && len(m.Metrics) > 0 {
-		m.Board.RankBy = m.Metrics[0].ID
-	}
-	if m.Board.Pick && m.Board.RankAll == nil {
-		t := true
-		m.Board.RankAll = &t
-	}
-	if m.Schedule.Visible.IsZero() {
-		m.Schedule.Visible = m.Schedule.Open
-	}
 }
