@@ -127,8 +127,8 @@ describe('LabOverviewView', () => {
     view.unmount();
 
     const plain = await mountOverview(makeLab({ id: 'plain', problems: [makeProblem({ id: 'a' }), makeProblem({ id: 'b' })] }));
-    expect(document.querySelectorAll('[data-testid="lab-timeline"] .timeline__label')).toHaveLength(0);
-    expect(document.querySelector('[data-testid="lab-timeline"]')?.textContent).toContain('–');
+    const plainLines = [...document.querySelectorAll('[data-testid="lab-timeline"] .timeline__label')].map((el) => el.textContent);
+    expect(plainLines).toEqual(['开放', '截止']);
     plain.unmount();
   });
 

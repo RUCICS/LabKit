@@ -167,7 +167,16 @@ function scheduleEntry(problem: Problem) {
       <div>
         <div class="panel__label">时间安排</div>
         <div class="timeline" data-testid="lab-timeline">
-          <div v-if="overrides.length === 0" class="timeline__only">{{ formatDate(labOpen) }} – {{ formatDateTime(labClose) }}</div>
+          <template v-if="overrides.length === 0">
+            <div>
+              <span class="timeline__label">开放</span>
+              <span>{{ formatDateTime(labOpen) }}</span>
+            </div>
+            <div>
+              <span class="timeline__label">截止</span>
+              <span>{{ formatDateTime(labClose) }}</span>
+            </div>
+          </template>
           <template v-else>
             <div>
               <span class="mono timeline__label">其余</span>
