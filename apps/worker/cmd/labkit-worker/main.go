@@ -59,6 +59,7 @@ type realWorkerOptions struct {
 	workspaceRoot string
 	memoryLimit   string
 	cpuLimit      string
+	cpuSet        string
 }
 
 var newLoop = func(cfg loopConfig) loopRunner {
@@ -112,6 +113,7 @@ func run(ctx context.Context, workerID string) error {
 		workspaceRoot: strings.TrimSpace(os.Getenv("LABKIT_WORKER_WORKSPACE_ROOT")),
 		memoryLimit:   strings.TrimSpace(os.Getenv("LABKIT_WORKER_MEMORY_LIMIT")),
 		cpuLimit:      strings.TrimSpace(os.Getenv("LABKIT_WORKER_CPU_LIMIT")),
+		cpuSet:        strings.TrimSpace(os.Getenv("LABKIT_WORKER_CPUSET")),
 	})
 }
 
@@ -200,6 +202,7 @@ func defaultRunRealWorker(ctx context.Context, opts realWorkerOptions) error {
 		runner: runtime.DockerRunner{
 			Memory: opts.memoryLimit,
 			CPUs:   opts.cpuLimit,
+			CPUSet: opts.cpuSet,
 			Workspaces: runtime.TempDirManager{
 				Root: opts.workspaceRoot,
 			},

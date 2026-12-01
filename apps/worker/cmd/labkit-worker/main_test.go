@@ -125,6 +125,7 @@ func TestRunDelegatesToRealWorkerByDefault(t *testing.T) {
 	t.Setenv("LABKIT_WORKER_WORKSPACE_ROOT", "/tmp/labkit-worker")
 	t.Setenv("LABKIT_WORKER_MEMORY_LIMIT", "768m")
 	t.Setenv("LABKIT_WORKER_CPU_LIMIT", "1.5")
+	t.Setenv("LABKIT_WORKER_CPUSET", "1,3,5,7")
 
 	previousRunRealWorker := runRealWorker
 	t.Cleanup(func() {
@@ -148,6 +149,9 @@ func TestRunDelegatesToRealWorkerByDefault(t *testing.T) {
 		}
 		if opts.cpuLimit != "1.5" {
 			t.Fatalf("cpuLimit = %q", opts.cpuLimit)
+		}
+		if opts.cpuSet != "1,3,5,7" {
+			t.Fatalf("cpuSet = %q", opts.cpuSet)
 		}
 		return nil
 	}

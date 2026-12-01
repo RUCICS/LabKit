@@ -64,6 +64,46 @@ func TestDockerRunnerFollowsDocumentedLifecycle(t *testing.T) {
 		assertCall(t, exec.calls[3], "docker", []string{"rm", "-f", "container-123"})
 }
 
+func TestDockerRunnerPinsContainerToCPUSetWhenConfigured(t *testing.T) {
+	t.Parallel()
+
+	submissionDir := t.TempDir()
+	writeSubmissionFile(t, submissionDir, "kernel.c", "int x;")
+	exec := &recordingExecutor{
+		steps: []execStep{
+			{stdout: []byte("container-123\n")},
+			{},
+			{stdout: []byte("{\"verdict\":\"build_failed\"}\n")},
+			{},
+		},
+	}
+	runner := DockerRunner{
+		exec:       exec,
+		Memory:     "1g",
+		CPUs:       "4",
+		CPUSet:     "1,3,5,7",
+		Workspaces: TempDirManager{Root: t.TempDir()},
+	}
+
+	if _, err := runner.Evaluate(context.Background(), RunRequest{
+		Image:         "labkit-perf:latest",
+		SubmissionDir: submissionDir,
+		Timeout:       5 * time.Second,
+		Manifest:      manifestWithFiles("kernel.c"),
+	}); err != nil {
+		t.Fatalf("Evaluate() error = %v", err)
+	}
+
+	assertCall(t, exec.calls[0], "docker", []string{
+		"create",
+		"--network=none",
+		"--memory", "1g",
+		"--cpus", "4",
+		"--cpuset-cpus", "1,3,5,7",
+		"labkit-perf:latest",
+	})
+}
+
 func TestDockerRunnerMapsTimeoutToEvaluatorError(t *testing.T) {
 	t.Parallel()
 

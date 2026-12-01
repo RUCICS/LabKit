@@ -48,9 +48,14 @@ type RunResult struct {
 }
 
 type DockerRunner struct {
-	exec       commandExecutor
-	Memory     string
-	CPUs       string
+	exec   commandExecutor
+	Memory string
+	CPUs   string
+	// CPUSet pins evaluator containers to fixed cores (docker --cpuset-cpus).
+	// Empty leaves scheduling to the host. Benchmark labs need it: a CPU
+	// quota alone lets the timed process migrate between cores and throttles
+	// multi-threaded submissions mid-measurement.
+	CPUSet     string
 	Workspaces TempDirManager
 }
 
@@ -83,7 +88,7 @@ func (r DockerRunner) Evaluate(ctx context.Context, req RunRequest) (RunResult, 
 		_ = cleanup()
 	}()
 
-	containerID, err := createContainer(ctx, execRunner, req.Image, r.Memory, r.CPUs)
+	containerID, err := createContainer(ctx, execRunner, req.Image, r.Memory, r.CPUs, r.CPUSet)
 	if err != nil {
 		return RunResult{}, labkit.WrapSystemError("create evaluator container", err)
 	}
@@ -124,9 +129,9 @@ func (r DockerRunner) workspaces() TempDirManager {
 	return r.Workspaces
 }
 
-func createContainer(ctx context.Context, execRunner commandExecutor, image, memory, cpus string) (string, error) {
+func createContainer(ctx context.Context, execRunner commandExecutor, image, memory, cpus, cpuset string) (string, error) {
 	var stdout bytes.Buffer
-	if err := execRunner.Run(ctx, &stdout, io.Discard, "docker", createArgs(image, memory, cpus)...); err != nil {
+	if err := execRunner.Run(ctx, &stdout, io.Discard, "docker", createArgs(image, memory, cpus, cpuset)...); err != nil {
 		return "", err
 	}
 
@@ -155,14 +160,17 @@ func removeContainer(execRunner commandExecutor, containerID string) {
 	_ = execRunner.Run(cleanupCtx, io.Discard, io.Discard, "docker", "rm", "-f", containerID)
 }
 
-func createArgs(image, memory, cpus string) []string {
-	return []string{
+func createArgs(image, memory, cpus, cpuset string) []string {
+	args := []string{
 		"create",
 		"--network=none",
 		"--memory", valueOrDefault(memory, defaultMemoryLimit),
 		"--cpus", valueOrDefault(cpus, defaultCPULimit),
-		image,
 	}
+	if cpuset != "" {
+		args = append(args, "--cpuset-cpus", cpuset)
+	}
+	return append(args, image)
 }
 
 func valueOrDefault(value, fallback string) string {
