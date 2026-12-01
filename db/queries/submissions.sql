@@ -82,6 +82,12 @@ SET status = $2,
     started_at = $3
 WHERE id = $1;
 
+-- name: UpdateSubmissionQueued :exec
+UPDATE submissions
+SET status = 'queued',
+    started_at = NULL
+WHERE id = $1;
+
 -- name: UpdateSubmissionQuotaState :exec
 UPDATE submissions
 SET quota_state = $2

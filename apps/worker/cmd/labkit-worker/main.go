@@ -152,6 +152,9 @@ func defaultRunDevWorker(ctx context.Context, opts devWorkerOptions) error {
 		artifactRoot: artifactRoot,
 		now:          time.Now,
 	}
+	if err := reclaim(ctx, queue, opts.workerID); err != nil {
+		return err
+	}
 
 	if opts.runOnce {
 		log.Printf("labkit worker dev fake evaluation processing one job for worker %q", opts.workerID)
@@ -202,6 +205,7 @@ func defaultRunRealWorker(ctx context.Context, opts realWorkerOptions) error {
 		artifactRoot: artifactRoot,
 		now:          time.Now,
 		runner: runtime.DockerRunner{
+			WorkerID:     opts.workerID,
 			Memory:       opts.memoryLimit,
 			CPUs:         opts.cpuLimit,
 			CPUSet:       opts.cpuSet,
@@ -211,6 +215,12 @@ func defaultRunRealWorker(ctx context.Context, opts realWorkerOptions) error {
 			},
 		},
 		imageInspector: dockerImageInspector{},
+	}
+	if err := runtime.RemoveWorkerContainers(ctx, opts.workerID); err != nil {
+		return err
+	}
+	if err := reclaim(ctx, queue, opts.workerID); err != nil {
+		return err
 	}
 
 	if opts.runOnce {
@@ -227,6 +237,19 @@ func defaultRunRealWorker(ctx context.Context, opts realWorkerOptions) error {
 		handler:      handler,
 	})
 	return loop.Run(ctx)
+}
+
+// reclaim requeues the jobs a previous run of this worker was evaluating
+// when it stopped; without it they would stay running forever.
+func reclaim(ctx context.Context, queue *jobs.Queue, workerID string) error {
+	n, err := queue.Reclaim(ctx, workerID)
+	if err != nil {
+		return fmt.Errorf("reclaim jobs of worker %q: %w", workerID, err)
+	}
+	if n > 0 {
+		log.Printf("labkit worker %q requeued %d interrupted job(s)", workerID, n)
+	}
+	return nil
 }
 
 func runOneShot(ctx context.Context, queue runtime.JobClaimer, workerID string, handler runtime.JobHandler) error {

@@ -41,7 +41,7 @@ const getNextQueuedEvaluationJob = `-- name: GetNextQueuedEvaluationJob :one
 SELECT id, submission_id, status, attempts, available_at, worker_id, last_error, started_at, finished_at, created_at, updated_at
 FROM evaluation_jobs
 WHERE status = 'queued' AND available_at <= NOW()
-ORDER BY available_at, created_at
+ORDER BY created_at
 LIMIT 1
 FOR UPDATE SKIP LOCKED
 `
@@ -195,6 +195,47 @@ type MarkEvaluationJobRunningParams struct {
 func (q *Queries) MarkEvaluationJobRunning(ctx context.Context, arg MarkEvaluationJobRunningParams) error {
 	_, err := q.db.Exec(ctx, markEvaluationJobRunning, arg.ID, arg.WorkerID)
 	return err
+}
+
+const reclaimWorkerEvaluationJobs = `-- name: ReclaimWorkerEvaluationJobs :many
+WITH reclaimed AS (
+    UPDATE evaluation_jobs
+    SET status = 'queued',
+        attempts = attempts - 1,
+        worker_id = NULL,
+        started_at = NULL,
+        updated_at = NOW()
+    WHERE status = 'running' AND worker_id = $1
+    RETURNING submission_id
+)
+UPDATE submissions
+SET status = 'queued',
+    started_at = NULL
+FROM reclaimed
+WHERE submissions.id = reclaimed.submission_id
+RETURNING submissions.id
+`
+
+// Requeue the jobs a worker held when it stopped. The interruption was not
+// the job's doing, so the claim does not count as an attempt.
+func (q *Queries) ReclaimWorkerEvaluationJobs(ctx context.Context, workerID pgtype.Text) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, reclaimWorkerEvaluationJobs, workerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const requeueEvaluationJob = `-- name: RequeueEvaluationJob :execrows

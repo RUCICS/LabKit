@@ -30,6 +30,10 @@ func (r *repo) UpdateSubmissionRunning(ctx context.Context, arg sqlc.UpdateSubmi
 	return sqlc.New(r.pool).UpdateSubmissionRunning(ctx, arg)
 }
 
+func (r *repo) UpdateSubmissionQueued(ctx context.Context, id uuid.UUID) error {
+	return sqlc.New(r.pool).UpdateSubmissionQueued(ctx, id)
+}
+
 type storeTx struct {
 	tx      pgx.Tx
 	queries *sqlc.Queries

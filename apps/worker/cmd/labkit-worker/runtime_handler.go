@@ -34,10 +34,12 @@ type queryStore interface {
 
 type jobAcknowledger interface {
 	Acknowledge(context.Context, uuid.UUID, string, string, string) error
+	Retry(context.Context, uuid.UUID, string, time.Time, string) error
 }
 
 type resultPersister interface {
 	MarkRunning(context.Context, uuid.UUID, time.Time) error
+	MarkQueued(context.Context, uuid.UUID) error
 	Persist(context.Context, evaluation.PersistInput) error
 }
 
@@ -48,6 +50,16 @@ type evaluationRunner interface {
 type imageInspector interface {
 	Resolve(context.Context, string) (string, error)
 }
+
+const (
+	// maxAttempts bounds how often a job runs when it keeps hitting system
+	// errors; after that the error is final and shows in the admin queue.
+	maxAttempts = 3
+	// retryDelay leaves a transient fault (a busy host, a restarting
+	// container runtime) time to clear. Jobs are taken in submission order,
+	// so a retried job keeps its place in the queue.
+	retryDelay = 10 * time.Second
+)
 
 type runtimeHandler struct {
 	workerID       string
@@ -80,11 +92,24 @@ func (h *runtimeHandler) Handle(ctx context.Context, job *sqlc.EvaluationJobs) e
 
 	imageDigest, _ := h.resolveImageDigest(ctx, parsed.Eval.Image)
 	result, err := h.evaluate(ctx, submission, parsed)
+	// A system fault, or an evaluator reporting one of its own (verdict
+	// "error"), says nothing about the submission and may not recur, so the
+	// job runs again. Evaluator faults the runner detects (timeout, crash,
+	// malformed output) are not retried: a submission can provoke them
+	// every time, and each retry would hold a slot for up to the timeout.
+	retryable := result.Verdict == evaluator.VerdictError
 	if err != nil {
+		retryable = labkit.ClassifyError(err) == labkit.ErrorClassSystem
 		result = evaluator.Result{
 			Verdict: evaluator.VerdictError,
 			Message: err.Error(),
 		}
+	}
+	if retryable && job.Attempts < maxAttempts {
+		if err := h.persister.MarkQueued(ctx, submission.ID); err != nil {
+			return err
+		}
+		return h.queue.Retry(ctx, job.ID, h.workerID, h.timestamp().Add(retryDelay), result.Message)
 	}
 
 	if err := h.persister.Persist(ctx, evaluation.PersistInput{

@@ -24,6 +24,7 @@ const (
 type Repository interface {
 	BeginTx(context.Context) (Tx, error)
 	UpdateSubmissionRunning(context.Context, sqlc.UpdateSubmissionRunningParams) error
+	UpdateSubmissionQueued(context.Context, uuid.UUID) error
 }
 
 type Tx interface {
@@ -67,6 +68,14 @@ func (s *Service) MarkRunning(ctx context.Context, submissionID uuid.UUID, start
 		Status:    submissionStatusRunning,
 		StartedAt: timestamptzValue(startedAt),
 	})
+}
+
+// MarkQueued puts a submission back in the queue for another attempt.
+func (s *Service) MarkQueued(ctx context.Context, submissionID uuid.UUID) error {
+	if s == nil || s.repo == nil {
+		return fmt.Errorf("evaluation service: repository is required")
+	}
+	return s.repo.UpdateSubmissionQueued(ctx, submissionID)
 }
 
 func (s *Service) Persist(ctx context.Context, in PersistInput) (err error) {

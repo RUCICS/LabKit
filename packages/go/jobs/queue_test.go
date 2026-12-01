@@ -557,3 +557,87 @@ func freePort() (int, error) {
 	}
 	return addr.Port, nil
 }
+
+func TestQueueReclaimRequeuesOnlyThatWorkersJobsWithoutAnAttempt(t *testing.T) {
+	tctx := context.Background()
+	pool := openTestPool(t, tctx)
+	resetTestDatabase(t, tctx, pool)
+
+	queue := jobs.New(pool)
+	mineSub, otherSub := seedSubmission(t, tctx, pool), seedSubmission(t, tctx, pool)
+	for _, id := range []uuid.UUID{mineSub, otherSub} {
+		if _, err := queue.Enqueue(tctx, id); err != nil {
+			t.Fatalf("Enqueue() error = %v", err)
+		}
+	}
+	mine, err := queue.Claim(tctx, "worker-a")
+	if err != nil {
+		t.Fatalf("Claim() error = %v", err)
+	}
+	if _, err := queue.Claim(tctx, "worker-b"); err != nil {
+		t.Fatalf("Claim() error = %v", err)
+	}
+	if _, err := pool.Exec(tctx, `UPDATE submissions SET status = 'running', started_at = NOW()`); err != nil {
+		t.Fatalf("mark submissions running: %v", err)
+	}
+
+	n, err := queue.Reclaim(tctx, "worker-a")
+	if err != nil {
+		t.Fatalf("Reclaim() error = %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("Reclaim() = %d, want 1", n)
+	}
+
+	var status string
+	var attempts int32
+	var workerID *string
+	if err := pool.QueryRow(tctx, `SELECT status, attempts, worker_id FROM evaluation_jobs WHERE id = $1`, mine.ID).Scan(&status, &attempts, &workerID); err != nil {
+		t.Fatalf("read reclaimed job: %v", err)
+	}
+	if status != jobs.StatusQueued || attempts != 0 || workerID != nil {
+		t.Fatalf("reclaimed job = %s/%d/%v, want queued/0/nil", status, attempts, workerID)
+	}
+	var subStatus, otherStatus string
+	var startedSet bool
+	if err := pool.QueryRow(tctx, `SELECT status, started_at IS NOT NULL FROM submissions WHERE id = $1`, mineSub).Scan(&subStatus, &startedSet); err != nil {
+		t.Fatalf("read submission: %v", err)
+	}
+	if subStatus != "queued" || startedSet {
+		t.Fatalf("reclaimed submission = %s started=%v, want queued and no start time", subStatus, startedSet)
+	}
+	if err := pool.QueryRow(tctx, `SELECT status FROM submissions WHERE id = $1`, otherSub).Scan(&otherStatus); err != nil {
+		t.Fatalf("read other submission: %v", err)
+	}
+	if otherStatus != "running" {
+		t.Fatalf("other worker's submission = %s, want running", otherStatus)
+	}
+}
+
+func TestQueueClaimsInSubmissionOrderSoARetriedJobKeepsItsPlace(t *testing.T) {
+	tctx := context.Background()
+	pool := openTestPool(t, tctx)
+	resetTestDatabase(t, tctx, pool)
+
+	queue := jobs.New(pool)
+	first, second := seedSubmission(t, tctx, pool), seedSubmission(t, tctx, pool)
+	if _, err := queue.Enqueue(tctx, first); err != nil {
+		t.Fatalf("Enqueue() error = %v", err)
+	}
+	if _, err := queue.Enqueue(tctx, second); err != nil {
+		t.Fatalf("Enqueue() error = %v", err)
+	}
+	job, err := queue.Claim(tctx, "worker-a")
+	if err != nil || job == nil || job.SubmissionID != first {
+		t.Fatalf("Claim() = %v, %v; want the first submission", job, err)
+	}
+	// Retry with a delay that has already passed: available_at is now later
+	// than the second job's, but the first job was submitted first.
+	if err := queue.Retry(tctx, job.ID, "worker-a", time.Now().UTC(), "transient"); err != nil {
+		t.Fatalf("Retry() error = %v", err)
+	}
+	next, err := queue.Claim(tctx, "worker-a")
+	if err != nil || next == nil || next.SubmissionID != first {
+		t.Fatalf("Claim() after retry = %v, %v; want the first submission again", next, err)
+	}
+}

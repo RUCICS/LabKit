@@ -692,6 +692,14 @@ func (r *fakeRepository) UpdateSubmissionRunning(_ context.Context, arg sqlc.Upd
 	return nil
 }
 
+func (r *fakeRepository) UpdateSubmissionQueued(_ context.Context, id uuid.UUID) error {
+	row := r.submissions[id]
+	row.Status = "queued"
+	row.StartedAt = pgtype.Timestamptz{}
+	r.submissions[id] = row
+	return nil
+}
+
 type fakeTx struct {
 	repo             *fakeRepository
 	updateCalls      int

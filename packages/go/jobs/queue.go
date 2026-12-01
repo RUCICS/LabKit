@@ -65,6 +65,20 @@ func (q *Queue) Acknowledge(ctx context.Context, jobID uuid.UUID, workerID, stat
 	return nil
 }
 
+// Reclaim requeues the jobs workerID held when it stopped, without counting
+// that claim as an attempt, and returns how many it requeued. A worker calls
+// it on startup: nothing else ever moves a job out of running.
+func (q *Queue) Reclaim(ctx context.Context, workerID string) (int, error) {
+	if err := validateWorkerID(workerID); err != nil {
+		return 0, err
+	}
+	ids, err := sqlc.New(q.pool).ReclaimWorkerEvaluationJobs(ctx, textValue(workerID))
+	if err != nil {
+		return 0, err
+	}
+	return len(ids), nil
+}
+
 // Retry requeues a claimed job for later processing.
 func (q *Queue) Retry(ctx context.Context, jobID uuid.UUID, workerID string, availableAt time.Time, lastError string) error {
 	if err := validateWorkerID(workerID); err != nil {

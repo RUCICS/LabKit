@@ -47,10 +47,16 @@ type RunResult struct {
 	Stdout []byte
 }
 
+// workerLabel marks the evaluator containers a worker created, so that a
+// restarted worker can remove the ones its previous run left behind.
+const workerLabel = "labkit.worker"
+
 type DockerRunner struct {
-	exec   commandExecutor
-	Memory string
-	CPUs   string
+	exec commandExecutor
+	// WorkerID labels every container this runner creates.
+	WorkerID string
+	Memory   string
+	CPUs     string
 	// CPUSet pins evaluator containers to fixed cores (docker --cpuset-cpus).
 	// Empty leaves scheduling to the host. Benchmark labs need it: a CPU
 	// quota alone lets the timed process migrate between cores and throttles
@@ -73,6 +79,9 @@ func (r DockerRunner) Evaluate(ctx context.Context, req RunRequest) (RunResult, 
 	if req.Manifest == nil {
 		return RunResult{}, fmt.Errorf("runtime: manifest is required")
 	}
+	if r.WorkerID == "" {
+		return RunResult{}, fmt.Errorf("runtime: worker id is required")
+	}
 
 	timeout := req.Timeout
 	if timeout <= 0 {
@@ -92,7 +101,7 @@ func (r DockerRunner) Evaluate(ctx context.Context, req RunRequest) (RunResult, 
 		_ = cleanup()
 	}()
 
-	containerID, err := createContainer(ctx, execRunner, req.Image, r.Memory, r.CPUs, r.CPUSet, r.SecurityOpts)
+	containerID, err := createContainer(ctx, execRunner, r.WorkerID, req.Image, r.Memory, r.CPUs, r.CPUSet, r.SecurityOpts)
 	if err != nil {
 		return RunResult{}, labkit.WrapSystemError("create evaluator container", err)
 	}
@@ -133,9 +142,9 @@ func (r DockerRunner) workspaces() TempDirManager {
 	return r.Workspaces
 }
 
-func createContainer(ctx context.Context, execRunner commandExecutor, image, memory, cpus, cpuset string, securityOpts []string) (string, error) {
+func createContainer(ctx context.Context, execRunner commandExecutor, workerID, image, memory, cpus, cpuset string, securityOpts []string) (string, error) {
 	var stdout bytes.Buffer
-	if err := execRunner.Run(ctx, &stdout, io.Discard, "docker", createArgs(image, memory, cpus, cpuset, securityOpts)...); err != nil {
+	if err := execRunner.Run(ctx, &stdout, io.Discard, "docker", createArgs(workerID, image, memory, cpus, cpuset, securityOpts)...); err != nil {
 		return "", err
 	}
 
@@ -158,16 +167,42 @@ func startContainer(ctx context.Context, execRunner commandExecutor, containerID
 	return stdout.Bytes(), err
 }
 
+// RemoveWorkerContainers removes every evaluator container labelled with
+// workerID. A worker calls it on startup, before it claims any job, so the
+// containers it finds belong to evaluations its previous run abandoned.
+func RemoveWorkerContainers(ctx context.Context, workerID string) error {
+	return removeWorkerContainers(ctx, osCommandExecutor{}, workerID)
+}
+
+func removeWorkerContainers(ctx context.Context, execRunner commandExecutor, workerID string) error {
+	if strings.TrimSpace(workerID) == "" {
+		return fmt.Errorf("runtime: worker id is required")
+	}
+	var stdout bytes.Buffer
+	if err := execRunner.Run(ctx, &stdout, io.Discard, "docker", "ps", "-aq", "--filter", "label="+workerLabel+"="+workerID); err != nil {
+		return fmt.Errorf("list containers of worker %q: %w", workerID, err)
+	}
+	ids := strings.Fields(stdout.String())
+	if len(ids) == 0 {
+		return nil
+	}
+	if err := execRunner.Run(ctx, io.Discard, io.Discard, "docker", append([]string{"rm", "-f"}, ids...)...); err != nil {
+		return fmt.Errorf("remove containers of worker %q: %w", workerID, err)
+	}
+	return nil
+}
+
 func removeContainer(execRunner commandExecutor, containerID string) {
 	cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = execRunner.Run(cleanupCtx, io.Discard, io.Discard, "docker", "rm", "-f", containerID)
 }
 
-func createArgs(image, memory, cpus, cpuset string, securityOpts []string) []string {
+func createArgs(workerID, image, memory, cpus, cpuset string, securityOpts []string) []string {
 	args := []string{
 		"create",
 		"--network=none",
+		"--label", workerLabel + "=" + workerID,
 		"--memory", valueOrDefault(memory, defaultMemoryLimit),
 		"--cpus", valueOrDefault(cpus, defaultCPULimit),
 	}

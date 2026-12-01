@@ -7,7 +7,7 @@ RETURNING *;
 SELECT *
 FROM evaluation_jobs
 WHERE status = 'queued' AND available_at <= NOW()
-ORDER BY available_at, created_at
+ORDER BY created_at
 LIMIT 1
 FOR UPDATE SKIP LOCKED;
 
@@ -42,6 +42,26 @@ SET status = 'queued',
 WHERE id = $1
   AND status = 'running'
   AND worker_id = $2;
+
+-- name: ReclaimWorkerEvaluationJobs :many
+-- Requeue the jobs a worker held when it stopped. The interruption was not
+-- the job's doing, so the claim does not count as an attempt.
+WITH reclaimed AS (
+    UPDATE evaluation_jobs
+    SET status = 'queued',
+        attempts = attempts - 1,
+        worker_id = NULL,
+        started_at = NULL,
+        updated_at = NOW()
+    WHERE status = 'running' AND worker_id = $1
+    RETURNING submission_id
+)
+UPDATE submissions
+SET status = 'queued',
+    started_at = NULL
+FROM reclaimed
+WHERE submissions.id = reclaimed.submission_id
+RETURNING submissions.id;
 
 -- name: ListRecentEvaluationJobsByProblem :many
 SELECT

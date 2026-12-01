@@ -410,6 +410,8 @@ JSON 对象的结构：
 
 超时由 Platform 外部处理：超过 `[eval].timeout` 秒后 Platform 直接 kill 容器，标记为 `error`。
 
+**自动重评：** evaluator 自己报告的 `error`，以及 Platform 一侧的系统故障（容器无法创建、提交文件无法读取等），与提交无关，也可能只是暂时的，Platform 会把这次提交放回队列重新评测，最多评测 3 次，重新评测时保持原来的排队位置。evaluator 异常退出、输出无法解析和超时不重评：提交可以每次都触发它们，重评只会再占用一次评测资源。3 次都失败后才记为最终的 `error`。
+
 ### 3.4 Platform 端执行流程
 
 ```bash

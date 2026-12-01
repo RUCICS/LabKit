@@ -18,6 +18,7 @@ import (
 	"labkit.local/packages/go/db/sqlc"
 	"labkit.local/packages/go/evaluator"
 	"labkit.local/packages/go/jobs"
+	"labkit.local/packages/go/labkit"
 	"labkit.local/packages/go/manifest"
 
 	"github.com/google/uuid"
@@ -158,10 +159,14 @@ func TestRuntimeHandlerMapsRunnerErrorToSubmissionErrorAndAcknowledgesError(t *t
 	queue := handler.queue.(*fakeRuntimeQueue)
 	persister := handler.persister.(*fakeRuntimePersister)
 
-	if err := handler.Handle(tctx, &sqlc.EvaluationJobs{ID: jobID, SubmissionID: submissionID}); err != nil {
+	// The last attempt: the error is final.
+	if err := handler.Handle(tctx, &sqlc.EvaluationJobs{ID: jobID, SubmissionID: submissionID, Attempts: maxAttempts}); err != nil {
 		t.Fatalf("Handle() error = %v", err)
 	}
 
+	if queue.retried {
+		t.Fatal("job retried after its last attempt")
+	}
 	if queue.status != jobs.StatusError {
 		t.Fatalf("ack status = %q, want %q", queue.status, jobs.StatusError)
 	}
@@ -170,6 +175,68 @@ func TestRuntimeHandlerMapsRunnerErrorToSubmissionErrorAndAcknowledgesError(t *t
 	}
 	if persister.input.Result.Message == "" {
 		t.Fatal("error verdict message is empty")
+	}
+}
+
+func TestRuntimeHandlerRetriesSystemErrorsButNotEvaluatorFaults(t *testing.T) {
+	submissionID := uuid.MustParse("33333333-3333-7333-8333-333333333333")
+	jobID := uuid.MustParse("44444444-4444-7444-8444-444444444444")
+	now := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+
+	for _, tc := range []struct {
+		name      string
+		runner    *fakeRuntimeRunner
+		wantRetry bool
+	}{
+		{"system error", &fakeRuntimeRunner{err: labkit.WrapSystemError("create evaluator container", errors.New("daemon down"))}, true},
+		{"evaluator reports an error", &fakeRuntimeRunner{result: runtime.RunResult{Result: evaluator.Result{Verdict: evaluator.VerdictError, Message: "baseline outside calibrated range"}}}, true},
+		{"evaluator timed out", &fakeRuntimeRunner{err: labkit.WrapEvaluatorError("evaluator timed out", context.DeadlineExceeded)}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			artifactRoot := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(artifactRoot, "lab/1"), 0o755); err != nil {
+				t.Fatalf("mkdir artifact dir: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(artifactRoot, "lab/1/artifact.tar.gz"), mustArchive(t, map[string]string{
+				"answer.txt": "42\n",
+			}), 0o644); err != nil {
+				t.Fatalf("write artifact: %v", err)
+			}
+			queue := &fakeRuntimeQueue{}
+			persister := &fakeRuntimePersister{}
+			handler := &runtimeHandler{
+				workerID: "worker-test",
+				queue:    queue,
+				queries: newFakeRuntimeQueries(t, sqlc.Submissions{
+					ID: submissionID, UserID: 1, LabID: "runtime-lab", ProblemID: "answer", ArtifactKey: "lab/1/artifact.tar.gz",
+				}),
+				persister:      persister,
+				artifactRoot:   artifactRoot,
+				now:            func() time.Time { return now },
+				runner:         tc.runner,
+				imageInspector: fakeImageInspector{},
+			}
+
+			if err := handler.Handle(context.Background(), &sqlc.EvaluationJobs{ID: jobID, SubmissionID: submissionID, Attempts: 1}); err != nil {
+				t.Fatalf("Handle() error = %v", err)
+			}
+			if queue.retried != tc.wantRetry {
+				t.Fatalf("retried = %v, want %v", queue.retried, tc.wantRetry)
+			}
+			if tc.wantRetry {
+				if persister.persisted {
+					t.Fatal("a retried job persisted a result")
+				}
+				if persister.queuedSubmissionID != submissionID {
+					t.Fatalf("queued submission = %v, want %v", persister.queuedSubmissionID, submissionID)
+				}
+				if !queue.retryAt.Equal(now.Add(retryDelay)) || queue.retryMessage == "" {
+					t.Fatalf("retry at %v with %q, want %v and the error", queue.retryAt, queue.retryMessage, now.Add(retryDelay))
+				}
+			} else if queue.status != jobs.StatusError || persister.input.Result.Verdict != evaluator.VerdictError {
+				t.Fatalf("ack %q verdict %q, want a final error", queue.status, persister.input.Result.Verdict)
+			}
+		})
 	}
 }
 
@@ -350,8 +417,18 @@ func (q *fakeRuntimeQueries) ListProblemsByLab(_ context.Context, labID string) 
 }
 
 type fakeRuntimeQueue struct {
-	status    string
-	lastError string
+	status       string
+	lastError    string
+	retried      bool
+	retryAt      time.Time
+	retryMessage string
+}
+
+func (q *fakeRuntimeQueue) Retry(_ context.Context, _ uuid.UUID, _ string, availableAt time.Time, lastError string) error {
+	q.retried = true
+	q.retryAt = availableAt
+	q.retryMessage = lastError
+	return nil
 }
 
 func (q *fakeRuntimeQueue) Acknowledge(_ context.Context, _ uuid.UUID, _ string, status, lastError string) error {
@@ -362,6 +439,8 @@ func (q *fakeRuntimeQueue) Acknowledge(_ context.Context, _ uuid.UUID, _ string,
 
 type fakeRuntimePersister struct {
 	input               evaluation.PersistInput
+	persisted           bool
+	queuedSubmissionID  uuid.UUID
 	markRunningCalls    int
 	runningSubmissionID uuid.UUID
 	runningStartedAt    time.Time
@@ -376,6 +455,12 @@ func (p *fakeRuntimePersister) MarkRunning(_ context.Context, submissionID uuid.
 
 func (p *fakeRuntimePersister) Persist(_ context.Context, input evaluation.PersistInput) error {
 	p.input = input
+	p.persisted = true
+	return nil
+}
+
+func (p *fakeRuntimePersister) MarkQueued(_ context.Context, submissionID uuid.UUID) error {
+	p.queuedSubmissionID = submissionID
 	return nil
 }
 

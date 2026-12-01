@@ -32,6 +32,7 @@ func TestDockerRunnerFollowsDocumentedLifecycle(t *testing.T) {
 	}
 	runner := DockerRunner{
 		exec:       exec,
+		WorkerID:   "worker-1",
 		Memory:     "512m",
 		CPUs:       "2",
 		Workspaces: TempDirManager{Root: workspaceRoot},
@@ -54,6 +55,7 @@ func TestDockerRunnerFollowsDocumentedLifecycle(t *testing.T) {
 	assertCall(t, exec.calls[0], "docker", []string{
 		"create",
 		"--network=none",
+		"--label", "labkit.worker=worker-1",
 		"--memory", "512m",
 		"--cpus", "2",
 		"registry.example.edu/lab-eval:2026sp",
@@ -79,6 +81,7 @@ func TestDockerRunnerPinsCoresAndPassesSecurityOptsWhenConfigured(t *testing.T) 
 	}
 	runner := DockerRunner{
 		exec:         exec,
+		WorkerID:     "worker-1",
 		Memory:       "1g",
 		CPUs:         "4",
 		CPUSet:       "1,3,5,7",
@@ -98,6 +101,7 @@ func TestDockerRunnerPinsCoresAndPassesSecurityOptsWhenConfigured(t *testing.T) 
 	assertCall(t, exec.calls[0], "docker", []string{
 		"create",
 		"--network=none",
+		"--label", "labkit.worker=worker-1",
 		"--memory", "1g",
 		"--cpus", "4",
 		"--cpuset-cpus", "1,3,5,7",
@@ -122,6 +126,7 @@ func TestDockerRunnerMapsTimeoutToEvaluatorError(t *testing.T) {
 	}
 	runner := DockerRunner{
 		exec:       exec,
+		WorkerID:   "worker-1",
 		Workspaces: TempDirManager{Root: t.TempDir()},
 	}
 
@@ -163,6 +168,7 @@ func TestDockerRunnerClassifiesStartCancellationAsSystemInterruption(t *testing.
 	}
 	runner := DockerRunner{
 		exec:       exec,
+		WorkerID:   "worker-1",
 		Workspaces: TempDirManager{Root: t.TempDir()},
 	}
 
@@ -209,6 +215,7 @@ func TestDockerRunnerDoesNotClassifyPreStartTimeoutAsEvaluatorTimeout(t *testing
 	}
 	runner := DockerRunner{
 		exec:       exec,
+		WorkerID:   "worker-1",
 		Workspaces: TempDirManager{Root: t.TempDir()},
 	}
 
@@ -245,6 +252,7 @@ func TestDockerRunnerMapsNonZeroExitToEvaluatorError(t *testing.T) {
 	}
 	runner := DockerRunner{
 		exec:       exec,
+		WorkerID:   "worker-1",
 		Workspaces: TempDirManager{Root: t.TempDir()},
 	}
 
@@ -285,6 +293,7 @@ func TestDockerRunnerParsesLastStdoutLineOnly(t *testing.T) {
 	}
 	runner := DockerRunner{
 		exec:       exec,
+		WorkerID:   "worker-1",
 		Workspaces: TempDirManager{Root: t.TempDir()},
 	}
 
@@ -318,6 +327,7 @@ func TestDockerRunnerRejectsUnexpectedExtraSubmissionFile(t *testing.T) {
 
 	runner := DockerRunner{
 		exec:       &recordingExecutor{},
+		WorkerID:   "worker-1",
 		Workspaces: TempDirManager{Root: t.TempDir()},
 	}
 
@@ -353,6 +363,7 @@ func TestDockerRunnerRejectsSymlinkSubmissionFile(t *testing.T) {
 
 	runner := DockerRunner{
 		exec:       &recordingExecutor{},
+		WorkerID:   "worker-1",
 		Workspaces: TempDirManager{Root: t.TempDir()},
 	}
 
@@ -485,5 +496,24 @@ func writeSubmissionFile(t *testing.T, dir, name, content string) {
 	path := filepath.Join(dir, name)
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatalf("WriteFile(%q) error = %v", path, err)
+	}
+}
+
+func TestRemoveWorkerContainersRemovesOnlyLabelledContainers(t *testing.T) {
+	t.Parallel()
+
+	exec := &recordingExecutor{steps: []execStep{{stdout: []byte("aaa\nbbb\n")}, {}}}
+	if err := removeWorkerContainers(context.Background(), exec, "worker-1"); err != nil {
+		t.Fatalf("removeWorkerContainers() error = %v", err)
+	}
+	assertCall(t, exec.calls[0], "docker", []string{"ps", "-aq", "--filter", "label=labkit.worker=worker-1"})
+	assertCall(t, exec.calls[1], "docker", []string{"rm", "-f", "aaa", "bbb"})
+
+	none := &recordingExecutor{steps: []execStep{{}}}
+	if err := removeWorkerContainers(context.Background(), none, "worker-1"); err != nil {
+		t.Fatalf("removeWorkerContainers() error = %v", err)
+	}
+	if len(none.calls) != 1 {
+		t.Fatalf("calls = %d, want only the listing", len(none.calls))
 	}
 }

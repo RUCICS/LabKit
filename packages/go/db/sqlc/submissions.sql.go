@@ -534,6 +534,18 @@ func (q *Queries) ListSubmissionsByUserProblem(ctx context.Context, arg ListSubm
 	return items, nil
 }
 
+const updateSubmissionQueued = `-- name: UpdateSubmissionQueued :exec
+UPDATE submissions
+SET status = 'queued',
+    started_at = NULL
+WHERE id = $1
+`
+
+func (q *Queries) UpdateSubmissionQueued(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, updateSubmissionQueued, id)
+	return err
+}
+
 const updateSubmissionQuotaState = `-- name: UpdateSubmissionQuotaState :exec
 UPDATE submissions
 SET quota_state = $2
