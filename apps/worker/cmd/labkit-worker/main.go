@@ -61,6 +61,7 @@ type realWorkerOptions struct {
 	cpuLimit      string
 	cpuSet        string
 	mems          string
+	cpuShares     string
 	securityOpts  []string
 	// slots is how many evaluations run at once.
 	slots int
@@ -127,6 +128,7 @@ func run(ctx context.Context, workerID string) error {
 		cpuLimit:      strings.TrimSpace(os.Getenv("LABKIT_WORKER_CPU_LIMIT")),
 		cpuSet:        strings.TrimSpace(os.Getenv("LABKIT_WORKER_CPUSET")),
 		mems:          strings.TrimSpace(os.Getenv("LABKIT_WORKER_MEMS")),
+		cpuShares:     strings.TrimSpace(os.Getenv("LABKIT_WORKER_CPU_SHARES")),
 		securityOpts:  splitList(os.Getenv("LABKIT_WORKER_SECURITY_OPTS")),
 		slots:         slots,
 		exclusiveCPUs: strings.TrimSpace(os.Getenv("LABKIT_WORKER_EXCLUSIVE_CPUSET")),
@@ -227,6 +229,7 @@ func defaultRunRealWorker(ctx context.Context, opts realWorkerOptions) error {
 		CPUs:         opts.cpuLimit,
 		CPUSet:       opts.cpuSet,
 		Mems:         opts.mems,
+		CPUShares:    opts.cpuShares,
 		SecurityOpts: opts.securityOpts,
 		Workspaces: runtime.TempDirManager{
 			Root: opts.workspaceRoot,

@@ -130,6 +130,7 @@ func TestRunDelegatesToRealWorkerByDefault(t *testing.T) {
 	t.Setenv("LABKIT_WORKER_SECURITY_OPTS", "seccomp=unconfined, no-new-privileges ,")
 	t.Setenv("LABKIT_WORKER_SLOTS", "3")
 	t.Setenv("LABKIT_WORKER_MEMS", "0")
+	t.Setenv("LABKIT_WORKER_CPU_SHARES", "256")
 	t.Setenv("LABKIT_WORKER_EXCLUSIVE_CPUSET", "9,11")
 	t.Setenv("LABKIT_WORKER_EXCLUSIVE_MEMS", "1")
 
@@ -162,7 +163,7 @@ func TestRunDelegatesToRealWorkerByDefault(t *testing.T) {
 		if len(opts.securityOpts) != 2 || opts.securityOpts[0] != "seccomp=unconfined" || opts.securityOpts[1] != "no-new-privileges" {
 			t.Fatalf("securityOpts = %q", opts.securityOpts)
 		}
-		if opts.slots != 3 || opts.mems != "0" || opts.exclusiveCPUs != "9,11" || opts.exclusiveMems != "1" {
+		if opts.slots != 3 || opts.mems != "0" || opts.cpuShares != "256" || opts.exclusiveCPUs != "9,11" || opts.exclusiveMems != "1" {
 			t.Fatalf("slots %d mems %q exclusive %q/%q", opts.slots, opts.mems, opts.exclusiveCPUs, opts.exclusiveMems)
 		}
 		return nil

@@ -73,6 +73,11 @@ type DockerRunner struct {
 	CPUSet string
 	// Mems pins their memory to these NUMA nodes (docker --cpuset-mems).
 	Mems string
+	// CPUShares weights evaluator containers against other work on the
+	// same cores (docker --cpu-shares; 1024 is docker's default). A low
+	// value keeps concurrent evaluations from crowding out services that
+	// share the cores. Empty leaves docker's default.
+	CPUShares string
 	// Exclusive, when set, is the section evaluators ask for over the
 	// control channel; containers move onto it from CPUSet and back.
 	Exclusive *Exclusive
@@ -119,7 +124,7 @@ func (r DockerRunner) Evaluate(ctx context.Context, req RunRequest) (RunResult, 
 	if err != nil {
 		return RunResult{}, labkit.WrapSystemError("create control token", err)
 	}
-	containerID, err := createContainer(ctx, execRunner, r.WorkerID, token, req.Image, r.Memory, r.CPUs, r.CPUSet, r.Mems, r.SecurityOpts)
+	containerID, err := createContainer(ctx, execRunner, r.WorkerID, token, req.Image, r.Memory, r.CPUs, r.CPUSet, r.Mems, r.CPUShares, r.SecurityOpts)
 	if err != nil {
 		return RunResult{}, labkit.WrapSystemError("create evaluator container", err)
 	}
@@ -183,9 +188,9 @@ func (r DockerRunner) workspaces() TempDirManager {
 	return r.Workspaces
 }
 
-func createContainer(ctx context.Context, execRunner commandExecutor, workerID, token, image, memory, cpus, cpuset, mems string, securityOpts []string) (string, error) {
+func createContainer(ctx context.Context, execRunner commandExecutor, workerID, token, image, memory, cpus, cpuset, mems, shares string, securityOpts []string) (string, error) {
 	var stdout bytes.Buffer
-	if err := execRunner.Run(ctx, nil, &stdout, io.Discard, "docker", createArgs(workerID, token, image, memory, cpus, cpuset, mems, securityOpts)...); err != nil {
+	if err := execRunner.Run(ctx, nil, &stdout, io.Discard, "docker", createArgs(workerID, token, image, memory, cpus, cpuset, mems, shares, securityOpts)...); err != nil {
 		return "", err
 	}
 
@@ -254,7 +259,7 @@ func removeContainer(execRunner commandExecutor, containerID string) {
 	_ = execRunner.Run(cleanupCtx, nil, io.Discard, io.Discard, "docker", "rm", "-f", containerID)
 }
 
-func createArgs(workerID, token, image, memory, cpus, cpuset, mems string, securityOpts []string) []string {
+func createArgs(workerID, token, image, memory, cpus, cpuset, mems, shares string, securityOpts []string) []string {
 	args := []string{
 		"create",
 		"--network=none",
@@ -270,6 +275,9 @@ func createArgs(workerID, token, image, memory, cpus, cpuset, mems string, secur
 	}
 	if mems != "" {
 		args = append(args, "--cpuset-mems", mems)
+	}
+	if shares != "" {
+		args = append(args, "--cpu-shares", shares)
 	}
 	for _, opt := range securityOpts {
 		args = append(args, "--security-opt", opt)

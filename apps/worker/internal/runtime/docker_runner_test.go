@@ -90,6 +90,8 @@ func TestDockerRunnerPinsCoresAndPassesSecurityOptsWhenConfigured(t *testing.T) 
 		Memory:       "1g",
 		CPUs:         "4",
 		CPUSet:       "1,3,5,7",
+		Mems:         "1",
+		CPUShares:    "256",
 		SecurityOpts: []string{"seccomp=unconfined"},
 		Workspaces:   TempDirManager{Root: t.TempDir()},
 	}
@@ -112,6 +114,8 @@ func TestDockerRunnerPinsCoresAndPassesSecurityOptsWhenConfigured(t *testing.T) 
 		"--memory", "1g",
 		"--cpus", "4",
 		"--cpuset-cpus", "1,3,5,7",
+		"--cpuset-mems", "1",
+		"--cpu-shares", "256",
 		"--security-opt", "seccomp=unconfined",
 		"labkit-perf:latest",
 	})
