@@ -79,8 +79,9 @@ describe('LabOverviewView', () => {
     const rows = problemRows();
     expect(rows.map((row) => row.getAttribute('href'))).toEqual(['/labs/perflab/p1', '/labs/perflab/p2', '/labs/perflab/p3']);
     expect(rows[0].textContent).toContain('p1');
-    expect(rows[0].textContent).toContain('Speedup · 提交 kernel.c');
-    expect(rows[0].textContent).toContain('进行中');
+    // One line per problem: an open problem shows its deadline, no badge.
+    expect(rows[0].textContent).toContain('12月14日截止');
+    expect(rows[0].textContent).not.toContain('进行中');
     expect(rows[0].querySelector('[data-testid="overview-rank"]')?.textContent).toContain('#5 / 38');
     expect(rows[0].querySelector('[data-testid="overview-left"]')?.textContent).toContain('3 / 10');
     // Not open yet: no rank and no quota to speak of.
@@ -98,25 +99,58 @@ describe('LabOverviewView', () => {
     const view = await mountOverview(perfLab());
 
     for (const row of problemRows()) {
-      expect(row.querySelector('[data-testid="overview-rank"] b')?.textContent).toBe('—');
-      expect(row.querySelector('[data-testid="overview-left"] b')?.textContent).toBe('—');
+      expect(row.querySelector('[data-testid="overview-rank"]')?.textContent?.trim()).toBe('—');
+      expect(row.querySelector('[data-testid="overview-left"]')?.textContent?.trim()).toBe('—');
     }
 
     view.unmount();
   });
 
-  it('renders the lab description as Markdown and marks per-problem schedule overrides', async () => {
+  it('renders the lab description as Markdown above the problems', async () => {
     const view = await mountOverview(perfLab());
 
     const description = document.querySelector('[data-testid="lab-description"]')!;
     expect(description.querySelector('h2')?.textContent).toBe('评分');
     expect(description.querySelector('table td')?.textContent).toBe('P1');
-    const text = document.body.textContent ?? '';
-    expect(text).toContain('单独设置了截止时间');
-    expect(text).toContain('单独设置了开放时间');
-    expect(text).toContain('沿用实验默认');
+    const firstRow = problemRows()[0];
+    expect(description.compareDocumentPosition(firstRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(document.querySelector('.overview__link')?.getAttribute('href')).toBe('/labs/perflab/grade');
 
+    view.unmount();
+  });
+
+  it('lists only the problems that set their own window in the timeline', async () => {
+    const view = await mountOverview(perfLab());
+    const lines = [...document.querySelectorAll('[data-testid="lab-timeline"] .timeline__label')].map((el) => el.textContent);
+    // p1 overrides close, p2 overrides open; p3 inherits and is not listed.
+    expect(lines).toEqual(['其余', 'p1', 'p2']);
+    view.unmount();
+
+    const plain = await mountOverview(makeLab({ id: 'plain', problems: [makeProblem({ id: 'a' }), makeProblem({ id: 'b' })] }));
+    expect(document.querySelectorAll('[data-testid="lab-timeline"] .timeline__label')).toHaveLength(0);
+    expect(document.querySelector('[data-testid="lab-timeline"]')?.textContent).toContain('–');
+    plain.unmount();
+  });
+
+  it('shows whether the viewer passed a pass-ranked problem instead of a rank', async () => {
+    const pass = { id: 'passed', name: '通过', sort: 'desc' as const, unit: '', kind: 'pass' as const };
+    const lab = makeLab({
+      id: 'warmup',
+      problems: [
+        makeProblem({ id: 'w0', metrics: [pass], board: { rank_by: 'passed', pick: false, rank_all: null } }),
+        makeProblem({ id: 'w1', metrics: [pass], board: { rank_by: 'passed', pick: false, rank_all: null } })
+      ],
+      viewer: {
+        problems: [
+          { problem_id: 'w0', rank: 3, ranked: 9, score: { metric_id: 'passed', value: 1 } },
+          { problem_id: 'w1', ranked: 9 }
+        ]
+      }
+    });
+    const view = await mountOverview(lab);
+    const rows = problemRows();
+    expect(rows[0].querySelector('[data-testid="overview-rank"]')?.textContent?.trim()).toBe('已通过');
+    expect(rows[1].querySelector('[data-testid="overview-rank"]')?.textContent?.trim()).toBe('未通过');
     view.unmount();
   });
 });

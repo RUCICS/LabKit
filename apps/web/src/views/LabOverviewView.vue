@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import MaterialLinks from '../components/labs/MaterialLinks.vue';
-import { computed } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 import StatusBadge from '../components/chrome/StatusBadge.vue';
 import {
@@ -9,6 +9,7 @@ import {
   labPath,
   problemPath,
   problemWindow,
+  rankingMetric,
   type Lab,
   type Problem,
   type Standing
@@ -20,6 +21,18 @@ const props = defineProps<{
 }>();
 
 const description = computed(() => (props.lab.description.trim() ? renderMarkdown(props.lab.description) : ''));
+
+/** Long descriptions start folded, so the problem list stays on the first screen. */
+const COLLAPSED_HEIGHT = 360;
+const descriptionEl = ref<HTMLElement | null>(null);
+const collapsible = ref(false);
+const expanded = ref(false);
+async function measureDescription() {
+  await nextTick();
+  collapsible.value = (descriptionEl.value?.scrollHeight ?? 0) > COLLAPSED_HEIGHT + 80;
+}
+onMounted(measureDescription);
+watch(description, measureDescription);
 const labOpen = computed(() => Date.parse(props.lab.schedule.open));
 const labClose = computed(() => Date.parse(props.lab.schedule.close));
 
@@ -29,7 +42,6 @@ const rows = computed(() =>
     return {
       problem,
       label: problem.id,
-      sub: subLine(problem),
       when: whenLine(problem),
       rank: rankCell(problem, standing),
       left: leftCell(problem, standing),
@@ -37,12 +49,6 @@ const rows = computed(() =>
     };
   })
 );
-
-function subLine(problem: Problem) {
-  const metrics = problem.metrics.map((metric) => metric.name).join(' / ');
-  const files = problem.submit.files.join(', ');
-  return [metrics, files ? `提交 ${files}` : ''].filter(Boolean).join(' · ');
-}
 
 function whenLine(problem: Problem) {
   const window = problemWindow(problem);
@@ -64,6 +70,11 @@ function whenLine(problem: Problem) {
  */
 function rankCell(problem: Problem, standing: Standing | null) {
   if (!props.lab.viewer || !standing) return { value: '—', total: '', muted: true };
+  // A pass problem is done or not; its board order is just who passed first.
+  if (rankingMetric(problem)?.kind === 'pass') {
+    if (standing.score?.value === 1) return { value: '已通过', total: '', muted: false };
+    return { value: problem.phase === 'upcoming' ? '—' : '未通过', total: '', muted: true };
+  }
   if (standing.rank) return { value: `#${standing.rank}`, total: ` / ${standing.ranked}`, muted: false };
   if (standing.score) return { value: '未排名', total: '', muted: true };
   if (problem.phase === 'upcoming') return { value: '—', total: '', muted: true };
@@ -75,6 +86,9 @@ function leftCell(problem: Problem, standing: Standing | null) {
   if (problem.phase !== 'open' || !standing?.quota) return { value: '—', total: '', muted: true };
   return { value: String(standing.quota.left), total: ` / ${standing.quota.daily}`, muted: false };
 }
+
+/** Only problems that set their own window get a timeline line. */
+const overrides = computed(() => rows.value.filter((row) => !row.schedule.inherits));
 
 function scheduleEntry(problem: Problem) {
   const override = problem.schedule_override;
@@ -97,38 +111,48 @@ function scheduleEntry(problem: Problem) {
 <template>
   <div class="with-aside overview" data-testid="lab-overview">
     <div class="overview__main">
+      <section v-if="description" class="overview__intro">
+        <!-- Rendered by markdown-it with raw HTML disabled. -->
+        <div
+          ref="descriptionEl"
+          class="markdown overview__description"
+          :class="{ 'is-collapsed': collapsible && !expanded }"
+          data-testid="lab-description"
+          v-html="description"
+        />
+        <button v-if="collapsible" type="button" class="overview__more" data-testid="description-toggle" @click="expanded = !expanded">
+          {{ expanded ? '收起说明' : '展开全部说明' }}
+        </button>
+      </section>
+
       <section>
-        <h2 class="overview__heading">题目</h2>
+        <div class="problem-head" aria-hidden="true">
+          <span>题目</span>
+          <span />
+          <span>截止</span>
+          <span class="is-num">我的排名</span>
+          <span class="is-num">今日剩余</span>
+          <span />
+        </div>
         <ul class="overview__problems">
           <li v-for="row in rows" :key="row.problem.id">
             <RouterLink :to="problemPath(lab.id, row.problem.id)" class="problem-row" data-testid="overview-problem">
               <span class="problem-row__label mono">{{ row.label }}</span>
-              <div class="problem-row__main">
-                <div class="problem-row__name">{{ row.problem.name }}</div>
-                <div class="problem-row__sub">{{ row.sub }}</div>
-              </div>
-              <div class="problem-row__status">
-                <StatusBadge :phase="row.problem.phase" />
-                <div class="problem-row__when">{{ row.when }}</div>
-              </div>
-              <div class="problem-row__stat" data-testid="overview-rank">
-                <b class="num" :class="{ 'is-muted': row.rank.muted }">{{ row.rank.value }}<small>{{ row.rank.total }}</small></b>
-                我的排名
-              </div>
-              <div class="problem-row__stat" data-testid="overview-left">
-                <b class="num" :class="{ 'is-muted': row.left.muted }">{{ row.left.value }}<small>{{ row.left.total }}</small></b>
-                今日剩余
-              </div>
+              <span class="problem-row__name">
+                {{ row.problem.name }}
+                <StatusBadge v-if="row.problem.phase !== 'open'" :phase="row.problem.phase" />
+              </span>
+              <span class="problem-row__when">{{ row.when }}</span>
+              <span class="problem-row__stat num" :class="{ 'is-muted': row.rank.muted }" data-testid="overview-rank">
+                {{ row.rank.value }}<small>{{ row.rank.total }}</small>
+              </span>
+              <span class="problem-row__stat num" :class="{ 'is-muted': row.left.muted }" data-testid="overview-left">
+                {{ row.left.value }}<small>{{ row.left.total }}</small>
+              </span>
               <svg class="problem-row__chevron" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 3l5 5-5 5" /></svg>
             </RouterLink>
           </li>
         </ul>
-      </section>
-
-      <section v-if="description">
-        <h2 class="overview__heading">实验说明</h2>
-        <!-- Rendered by markdown-it with raw HTML disabled. -->
-        <div class="markdown" data-testid="lab-description" v-html="description" />
       </section>
     </div>
 
@@ -142,21 +166,22 @@ function scheduleEntry(problem: Problem) {
       </template>
       <div>
         <div class="panel__label">时间安排</div>
-        <div class="timeline">
-          <div>
-            <span class="mono timeline__label">全部</span>
-            <span>{{ formatDate(labOpen) }} – {{ formatDateTime(labClose) }}<small>实验默认</small></span>
-          </div>
-          <div v-for="row in rows" :key="row.problem.id">
-            <span class="mono timeline__label">{{ row.label }}</span>
-            <span v-if="row.schedule.inherits" class="muted">沿用实验默认</span>
-            <span v-else>
-              <b v-if="row.schedule.openOverridden">{{ row.schedule.open }}</b><template v-else>{{ row.schedule.open }}</template>
-              –
-              <b v-if="row.schedule.closeOverridden">{{ row.schedule.close }}</b><template v-else>{{ row.schedule.close }}</template>
-              <small>{{ row.schedule.note }}</small>
-            </span>
-          </div>
+        <div class="timeline" data-testid="lab-timeline">
+          <div v-if="overrides.length === 0" class="timeline__only">{{ formatDate(labOpen) }} – {{ formatDateTime(labClose) }}</div>
+          <template v-else>
+            <div>
+              <span class="mono timeline__label">其余</span>
+              <span>{{ formatDate(labOpen) }} – {{ formatDateTime(labClose) }}</span>
+            </div>
+            <div v-for="row in overrides" :key="row.problem.id">
+              <span class="mono timeline__label">{{ row.label }}</span>
+              <span>
+                <b v-if="row.schedule.openOverridden">{{ row.schedule.open }}</b><template v-else>{{ row.schedule.open }}</template>
+                –
+                <b v-if="row.schedule.closeOverridden">{{ row.schedule.close }}</b><template v-else>{{ row.schedule.close }}</template>
+              </span>
+            </div>
+          </template>
         </div>
       </div>
       <div class="panel__divider" />
@@ -176,11 +201,25 @@ function scheduleEntry(problem: Problem) {
   min-width: 0;
 }
 
-.overview__heading {
-  margin-bottom: 10px;
-  color: var(--text-3);
-  font-size: 12.5px;
+.overview__description.is-collapsed {
+  max-height: 360px;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 70%, transparent);
+}
+
+.overview__more {
+  margin-top: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 13.5px;
   font-weight: 500;
+  cursor: pointer;
+}
+
+.overview__more:hover {
+  color: var(--accent-hover);
 }
 
 .overview__problems {
@@ -194,13 +233,27 @@ function scheduleEntry(problem: Problem) {
   border-bottom: 1px solid var(--border);
 }
 
+.problem-head,
 .problem-row {
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) 150px 92px 92px 16px;
+  grid-template-columns: 36px minmax(0, 1fr) 110px 84px 84px 16px;
   align-items: center;
-  gap: 20px;
+  gap: 16px;
+}
+
+.problem-head {
+  padding: 0 0 8px;
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+
+.problem-head .is-num {
+  text-align: right;
+}
+
+.problem-row {
   margin: 0 -8px;
-  padding: 16px 8px;
+  padding: 11px 8px;
   border-radius: var(--radius-lg);
   transition: background-color 120ms ease;
 }
@@ -218,32 +271,29 @@ function scheduleEntry(problem: Problem) {
 }
 
 .problem-row__name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
   font-size: 14.5px;
   font-weight: 600;
 }
 
-.problem-row__sub,
 .problem-row__when {
-  margin-top: 1px;
   color: var(--text-3);
   font-size: 12.5px;
 }
 
 .problem-row__stat {
-  color: var(--text-3);
-  font-size: 12.5px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
   text-align: right;
 }
 
-.problem-row__stat b {
-  display: block;
-  color: var(--text);
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.problem-row__stat b.is-muted {
+.problem-row__stat.is-muted {
   color: var(--text-3);
+  font-weight: 400;
 }
 
 .problem-row__stat small {
@@ -286,11 +336,6 @@ function scheduleEntry(problem: Problem) {
   font-weight: 600;
 }
 
-.timeline small {
-  display: block;
-  color: var(--text-3);
-  font-size: 12px;
-}
 
 .overview__grade {
   margin-top: 4px;
@@ -311,17 +356,18 @@ function scheduleEntry(problem: Problem) {
 }
 
 @media (max-width: 720px) {
-  .problem-row {
-    grid-template-columns: 28px minmax(0, 1fr) auto auto;
-    gap: 6px 14px;
+  .problem-head {
+    display: none;
   }
 
-  .problem-row__status {
+  .problem-row {
+    grid-template-columns: 28px minmax(0, 1fr) auto auto;
+    gap: 4px 14px;
+  }
+
+  .problem-row__when {
     grid-row: 2;
-    grid-column: 2 / -1;
-    display: flex;
-    align-items: center;
-    gap: 8px;
+    grid-column: 2;
   }
 
   .problem-row__chevron {
