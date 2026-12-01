@@ -46,7 +46,7 @@ afterEach(() => {
 describe('LabActionsMenu', () => {
   it('toggles the menu and exposes three quota actions', async () => {
     const view = mount(() => {});
-    expect(view.menu()).toBeNull();
+    expect(view.trigger().getAttribute('aria-expanded')).toBe('false');
 
     view.trigger().click();
     await flush();
@@ -68,7 +68,7 @@ describe('LabActionsMenu', () => {
     await flush();
 
     expect(pick).toHaveBeenCalledWith('grant-bonus');
-    expect(view.menu()).toBeNull();
+    expect(view.trigger().getAttribute('aria-expanded')).toBe('false');
     view.unmount();
   });
 
@@ -79,7 +79,7 @@ describe('LabActionsMenu', () => {
 
     document.body.click();
     await flush();
-    expect(view.menu()).toBeNull();
+    expect(view.trigger().getAttribute('aria-expanded')).toBe('false');
     view.unmount();
   });
 
@@ -90,7 +90,7 @@ describe('LabActionsMenu', () => {
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     await flush();
-    expect(view.menu()).toBeNull();
+    expect(view.trigger().getAttribute('aria-expanded')).toBe('false');
     view.unmount();
   });
 });

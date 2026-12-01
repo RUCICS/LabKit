@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import { RouterLink } from 'vue-router';
 import AdminShell from '../components/admin/AdminShell.vue';
 import VerdictBadge from '../components/chrome/VerdictBadge.vue';
+import { formatShortTime } from '../lib/labs';
 import {
   authorizedAdminHeaders,
   fileNameFromDisposition,
@@ -57,14 +57,7 @@ function labIdFromPath(pathname: string) {
 }
 
 function formatTime(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value || '—';
-  }
-  return new Intl.DateTimeFormat('en-US', {
-    dateStyle: 'medium',
-    timeStyle: 'short'
-  }).format(date);
+  return formatShortTime(value);
 }
 
 async function loadQueue() {
@@ -75,7 +68,7 @@ async function loadQueue() {
   queue.value = null;
 
   if (!labId) {
-    error.value = 'Missing lab ID.';
+    error.value = '缺少实验 ID。';
     loading.value = false;
     return;
   }
@@ -88,14 +81,14 @@ async function loadQueue() {
       return;
     }
     if (!response.ok) {
-      throw new Error(`Failed to load queue: ${response.status}`);
+      throw new Error(await readAPIError(response, `队列加载失败（${response.status}）`));
     }
     queue.value = (await response.json()) as QueueStatus;
   } catch (requestError) {
     if (requestId !== requestSeq) {
       return;
     }
-    error.value = requestError instanceof Error ? requestError.message : 'Failed to load queue.';
+    error.value = requestError instanceof Error ? requestError.message : '队列加载失败';
   } finally {
     if (requestId === requestSeq) {
       loading.value = false;
@@ -116,15 +109,15 @@ async function triggerReevaluation() {
       headers: authorizedAdminHeaders()
     });
     if (!response.ok) {
-      throw new Error(await readAPIError(response, 'Failed to queue re-evaluation.'));
+      throw new Error(await readAPIError(response, '重新评测提交失败'));
     }
     const payload = (await response.json()) as { jobs_created?: number };
     const count = payload.jobs_created ?? 0;
-    actionNotice.value = `Queued ${count} re-evaluations.`;
+    actionNotice.value = `已加入 ${count} 个重新评测任务。`;
     await loadQueue();
   } catch (requestError) {
     actionError.value =
-      requestError instanceof Error ? requestError.message : 'Failed to queue re-evaluation.';
+      requestError instanceof Error ? requestError.message : '重新评测提交失败';
   } finally {
     actionBusy.value = '';
   }
@@ -142,7 +135,7 @@ async function exportGrades() {
       headers: authorizedAdminHeaders()
     });
     if (!response.ok) {
-      throw new Error(await readAPIError(response, 'Failed to export grades.'));
+      throw new Error(await readAPIError(response, '成绩导出失败'));
     }
     const blob = await response.blob();
     const objectURL = URL.createObjectURL(blob);
@@ -156,10 +149,10 @@ async function exportGrades() {
     link.click();
     link.remove();
     URL.revokeObjectURL(objectURL);
-    actionNotice.value = 'Grades exported.';
+    actionNotice.value = '成绩已导出。';
   } catch (requestError) {
     actionError.value =
-      requestError instanceof Error ? requestError.message : 'Failed to export grades.';
+      requestError instanceof Error ? requestError.message : '成绩导出失败';
   } finally {
     actionBusy.value = '';
   }
@@ -179,117 +172,81 @@ onMounted(() => {
 
 <template>
   <AdminShell>
+    <template #crumbs>
+      <span aria-hidden="true">/</span>
+      <span class="mono">{{ resolvedLabId }}</span>
+      <span aria-hidden="true">/</span>
+      <span aria-current="page">评测队列</span>
+    </template>
+
     <div class="admin-queue" data-testid="admin-queue">
-      <nav class="admin-queue__breadcrumb" aria-label="breadcrumb">
-        <RouterLink :to="{ name: 'admin-labs' }" class="admin-queue__breadcrumb-link">← Labs</RouterLink>
-        <span class="admin-queue__breadcrumb-sep">/</span>
-        <span class="admin-queue__breadcrumb-lab">{{ resolvedLabId }}</span>
-        <span class="admin-queue__breadcrumb-sep">/</span>
-        <span aria-current="page">Queue</span>
-      </nav>
-
-      <div class="admin-queue__panel">
-        <div class="admin-queue__actions">
-          <button type="button" class="button" :disabled="actionBusy !== ''" @click="triggerReevaluation">
-            {{ actionBusy === 'reeval' ? 'Queueing…' : '↺ Reevaluate all' }}
-          </button>
-          <button type="button" class="button button--secondary" :disabled="actionBusy !== ''" @click="exportGrades">
-            {{ actionBusy === 'export' ? 'Exporting…' : '↓ Export grades' }}
-          </button>
-          <button type="button" class="button button--secondary admin-queue__refresh" :disabled="loading" @click="loadQueue">↻ Refresh</button>
+      <header class="page-header">
+        <div>
+          <h1 class="page-header__title">评测队列</h1>
+          <p class="page-header__desc">
+            <span class="mono">{{ resolvedLabId }}</span>
+            <template v-if="queue"> · 最近 {{ queueStats.total }} 个任务 · {{ queueStats.running }} 个运行中 · {{ queueStats.queued }} 个排队中</template>
+          </p>
         </div>
-
-        <p v-if="actionError" class="admin-queue__status admin-queue__status--error">
-          {{ actionError }}
-        </p>
-        <p v-else-if="actionNotice" class="admin-queue__status admin-queue__status--success">
-          {{ actionNotice }}
-        </p>
-        <p v-if="loading" class="admin-queue__status">Loading queue…</p>
-        <p v-else-if="error" class="admin-queue__status">{{ error }}</p>
-        <p v-else-if="!queue || queue.jobs.length === 0" class="admin-queue__status">
-          No recent jobs.
-        </p>
-        <div v-else class="admin-queue__jobs">
-          <div class="admin-queue__summary">
-            <span>{{ queueStats.total }} jobs</span>
-            <span>{{ queueStats.running }} running</span>
-            <span>{{ queueStats.queued }} queued</span>
-          </div>
-          <div class="admin-queue__table" role="table" aria-label="Queue jobs">
-            <div class="admin-queue__row admin-queue__row--head" role="row">
-              <div class="admin-queue__cell admin-queue__cell--head" role="columnheader">
-                Job
-              </div>
-              <div class="admin-queue__cell admin-queue__cell--head" role="columnheader">
-                Status
-              </div>
-              <div class="admin-queue__cell admin-queue__cell--head" role="columnheader">
-                Submission
-              </div>
-              <div class="admin-queue__cell admin-queue__cell--head" role="columnheader">
-                User
-              </div>
-              <div class="admin-queue__cell admin-queue__cell--head" role="columnheader">
-                Attempts
-              </div>
-              <div class="admin-queue__cell admin-queue__cell--head" role="columnheader">
-                Worker
-              </div>
-              <div class="admin-queue__cell admin-queue__cell--head" role="columnheader">
-                Available
-              </div>
-              <div class="admin-queue__cell admin-queue__cell--head" role="columnheader">
-                Updated
-              </div>
-              <div class="admin-queue__cell admin-queue__cell--head" role="columnheader">
-                Error
-              </div>
-            </div>
-
-            <div
-              v-for="job in queue.jobs"
-              :key="job.id"
-              class="admin-queue__row"
-              role="row"
-              :data-testid="`queue-row-${job.id}`"
-            >
-              <div class="admin-queue__cell admin-queue__job-id" role="cell">
-                {{ job.id }}
-              </div>
-              <div class="admin-queue__cell" role="cell">
-                <VerdictBadge :value="job.status" />
-              </div>
-              <div class="admin-queue__cell" role="cell">
-                {{ job.submission_id }}
-              </div>
-              <div class="admin-queue__cell" role="cell">{{ job.user_id }}</div>
-              <div class="admin-queue__cell admin-queue__number" role="cell">
-                {{ job.attempts }}
-              </div>
-              <div class="admin-queue__cell admin-queue__mono" role="cell">
-                {{ job.worker_id || '—' }}
-              </div>
-              <div class="admin-queue__cell admin-queue__mono" role="cell">
-                {{ formatTime(job.available_at) }}
-              </div>
-              <div class="admin-queue__cell admin-queue__mono" role="cell">
-                {{ formatTime(job.updated_at) }}
-              </div>
-              <div class="admin-queue__cell" role="cell">
-                <details
-                  v-if="job.last_error"
-                  class="admin-queue__error-details"
-                  :data-testid="`job-${job.id}-error`"
-                >
-                  <summary class="admin-queue__error-summary">Last error</summary>
-                  <pre class="admin-queue__error">{{ job.last_error }}</pre>
-                </details>
-                <span v-else class="admin-queue__empty">—</span>
-              </div>
-            </div>
-          </div>
+        <div class="page-header__actions">
+          <button type="button" class="button button--ghost" :disabled="loading" @click="loadQueue">刷新</button>
+          <button type="button" class="button" :disabled="actionBusy !== ''" @click="exportGrades">
+            {{ actionBusy === 'export' ? '导出中…' : '导出排行 CSV' }}
+          </button>
+          <button type="button" class="button button--primary" :disabled="actionBusy !== ''" @click="triggerReevaluation">
+            {{ actionBusy === 'reeval' ? '提交中…' : '全部重新评测' }}
+          </button>
         </div>
+      </header>
+
+      <Transition name="fade">
+        <p v-if="actionError" class="notice notice--danger" role="alert">{{ actionError }}</p>
+        <p v-else-if="actionNotice" class="notice notice--success" role="status">{{ actionNotice }}</p>
+      </Transition>
+
+      <div v-if="loading" class="skeleton" style="height: 220px" aria-busy="true" />
+      <p v-else-if="error" class="notice notice--danger" role="alert">{{ error }}</p>
+      <section v-else-if="!queue || queue.jobs.length === 0" class="state">
+        <p class="state__title">最近没有评测任务</p>
+      </section>
+
+      <div v-else class="table-wrap">
+        <table class="data-table admin-queue__table" aria-label="评测任务">
+          <thead>
+            <tr>
+              <th>状态</th>
+              <th>任务</th>
+              <th>提交</th>
+              <th class="is-num">用户</th>
+              <th class="is-num">尝试</th>
+              <th>Worker</th>
+              <th class="is-num">可执行于</th>
+              <th class="is-num">更新于</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template v-for="job in queue.jobs" :key="job.id">
+              <tr :data-testid="`queue-row-${job.id}`">
+                <td><VerdictBadge :value="job.status" /></td>
+                <td class="mono admin-queue__id" :title="job.id">{{ job.id }}</td>
+                <td class="mono admin-queue__id" :title="job.submission_id">{{ job.submission_id }}</td>
+                <td class="is-num">{{ job.user_id }}</td>
+                <td class="is-num">{{ job.attempts }}</td>
+                <td class="mono admin-queue__muted">{{ job.worker_id || '—' }}</td>
+                <td class="is-num is-muted">{{ formatTime(job.available_at) }}</td>
+                <td class="is-num is-muted">{{ formatTime(job.updated_at) }}</td>
+              </tr>
+              <tr v-if="job.last_error" class="admin-queue__error-row">
+                <td colspan="8">
+                  <details class="admin-queue__error" :data-testid="`job-${job.id}-error`">
+                    <summary>最近一次错误</summary>
+                    <pre>{{ job.last_error }}</pre>
+                  </details>
+                </td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
       </div>
     </div>
   </AdminShell>
@@ -298,214 +255,46 @@ onMounted(() => {
 <style scoped>
 .admin-queue {
   display: grid;
-  gap: 20px;
+  gap: 24px;
 }
 
-.admin-queue__breadcrumb {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.82rem;
-  color: var(--text-tertiary);
-  margin-bottom: 16px;
-}
-
-.admin-queue__breadcrumb-link {
-  color: var(--accent-strong);
-  text-decoration: none;
-}
-
-.admin-queue__breadcrumb-link:hover { text-decoration: underline; }
-
-.admin-queue__breadcrumb-sep { color: var(--border-strong); }
-
-.admin-queue__breadcrumb-lab {
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
-}
-
-.admin-queue__panel {
-  display: grid;
-  gap: 14px;
-  padding: 24px;
-  border: 1px solid var(--border-default);
-  border-radius: 10px;
-  background: var(--bg-surface);
-}
-
-.admin-queue__status {
-  margin: 0;
-  color: var(--muted);
-}
-
-.admin-queue__status--error {
-  color: var(--danger);
-}
-
-.admin-queue__status--success {
-  color: var(--accent-strong);
-}
-
-.admin-queue__actions {
-  display: flex;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.admin-queue__refresh {
-  margin-left: auto;
-}
-
-.admin-queue__summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.admin-queue__jobs {
-  display: grid;
-  gap: 14px;
-}
-
-.admin-queue__error {
-  margin: 0;
-}
-
-.admin-queue__table {
-  border: 1px solid var(--border-default);
-  border-radius: 10px;
+.admin-queue__id {
+  max-width: 160px;
   overflow: hidden;
-  background: var(--bg-elevated);
+  color: var(--text-2);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.admin-queue__row {
-  display: grid;
-  grid-template-columns: 1.2fr 0.8fr 1fr 0.6fr 0.6fr 1fr 1.1fr 1.1fr 1.2fr;
-  align-items: start;
-  gap: 12px;
-  padding: 12px 14px;
-  border-top: 1px solid var(--border-default);
+.admin-queue__muted {
+  color: var(--text-3);
+  font-size: 12.5px;
 }
 
-.admin-queue__row:first-child {
-  border-top: none;
+.admin-queue__error-row td {
+  height: auto;
+  padding-top: 0;
+  padding-bottom: 10px;
 }
 
-.admin-queue__row--head {
-  background: var(--bg-surface);
+.admin-queue__table tbody tr:has(+ .admin-queue__error-row) td {
+  border-bottom: 0;
 }
 
-.admin-queue__row:not(.admin-queue__row--head):hover {
-  background: color-mix(in srgb, var(--bg-elevated) 92%, var(--bg-root));
-}
-
-.admin-queue__cell {
-  min-width: 0;
-  font-family: var(--font-mono);
-  font-size: 0.86rem;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-
-.admin-queue__cell--head {
-  color: var(--text-tertiary);
-  font-size: 0.68rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.admin-queue__job-id {
-  font-family: var(--font-mono);
-  font-size: 0.9rem;
-  font-weight: 600;
-}
-
-.admin-queue__mono {
-  color: var(--text-secondary);
-}
-
-.admin-queue__number {
-  text-align: right;
-}
-
-.admin-queue__empty {
-  color: var(--text-tertiary);
-}
-
-.admin-queue__error-details {
+.admin-queue__error summary {
   color: var(--danger);
-}
-
-.admin-queue__error-summary {
+  font-size: 12.5px;
   cursor: pointer;
-  font-size: 0.72rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  list-style: none;
 }
 
-.admin-queue__error-summary:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-  border-radius: 8px;
-}
-
-.admin-queue__error-summary::-webkit-details-marker {
-  display: none;
-}
-
-.admin-queue__error-summary::before {
-  content: '▸';
-  display: inline-block;
-  margin-right: 8px;
-  transform: translateY(-0.5px);
-}
-
-.admin-queue__error-details[open] > .admin-queue__error-summary::before {
-  content: '▾';
-}
-
-.admin-queue__error {
+.admin-queue__error pre {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--danger-soft);
   color: var(--danger);
-  font-family: var(--font-mono);
-  font-size: 0.8rem;
-  line-height: 1.5;
-  margin-top: 8px;
-  padding: 10px;
-  border: 1px solid color-mix(in srgb, var(--border-default) 70%, var(--danger));
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--bg-root) 92%, var(--danger));
+  font-size: 12px;
   white-space: pre-wrap;
-  overflow: auto;
-}
-
-@media (max-width: 767px) {
-  .admin-queue__row {
-    grid-template-columns: 1fr;
-    gap: 10px;
-  }
-
-  .admin-queue__row--head {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
-  }
-
-  .admin-queue__number {
-    text-align: left;
-  }
 }
 </style>

@@ -1,12 +1,21 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import type { PublicLab } from '../components/board/types';
-import PageTitleBlock from '../components/chrome/PageTitleBlock.vue';
 import LabRow from '../components/labs/LabRow.vue';
+import { readAPIError } from '../lib/http';
+import { getLabPhase, getLabSchedule } from '../lib/labs';
 
 const labs = ref<PublicLab[]>([]);
 const loading = ref(true);
 const loadError = ref<string | null>(null);
+
+const groups = computed(() => {
+  const withPhase = labs.value.map((lab) => ({ lab, phase: getLabPhase(getLabSchedule(lab.manifest)) }));
+  return [
+    { key: 'active', title: '进行中 / 即将开放', labs: withPhase.filter((entry) => entry.phase !== 'closed').map((entry) => entry.lab) },
+    { key: 'closed', title: '已结束', labs: withPhase.filter((entry) => entry.phase === 'closed').map((entry) => entry.lab) }
+  ].filter((group) => group.labs.length > 0);
+});
 
 async function loadLabs() {
   loading.value = true;
@@ -14,12 +23,12 @@ async function loadLabs() {
   try {
     const response = await fetch('/api/labs');
     if (!response.ok) {
-      throw new Error(`Failed to load labs: ${response.status}`);
+      throw new Error(await readAPIError(response, `实验列表加载失败（${response.status}）`));
     }
     const payload = (await response.json()) as { labs: PublicLab[] };
     labs.value = payload.labs ?? [];
   } catch (error) {
-    loadError.value = error instanceof Error ? error.message : 'Failed to load labs';
+    loadError.value = error instanceof Error ? error.message : '实验列表加载失败';
   } finally {
     loading.value = false;
   }
@@ -28,72 +37,73 @@ async function loadLabs() {
 onMounted(() => {
   void loadLabs();
 });
-
-function boardHref(labId: string) {
-  return `/labs/${labId}/board`;
-}
 </script>
 
 <template>
-  <main class="page-shell lab-list-view" data-testid="page-shell">
-    <section class="lab-list">
-      <PageTitleBlock
-        title="Labs"
-        eyebrow="Directory"
-        :lede="loading ? 'Browse public labs.' : `Browse ${labs.length} public labs.`"
-      >
-        <template #actions>
-          <p v-if="!loading" class="lab-list__kicker">{{ labs.length }} listed</p>
-        </template>
-      </PageTitleBlock>
+  <div class="page lab-list" data-testid="page-shell">
+    <header class="page-header">
+      <div>
+        <h1 class="page-header__title">实验</h1>
+        <p class="page-header__desc">
+          <template v-if="!loading && !loadError">共 {{ labs.length }} 个实验，点击进入排行榜</template>
+          <template v-else>&nbsp;</template>
+        </p>
+      </div>
+    </header>
 
-      <p v-if="loading" class="lab-list__kicker">Loading public labs…</p>
-      <p v-else-if="loadError" class="lab-list__kicker">{{ loadError }}</p>
-      <p v-else-if="labs.length === 0" class="lab-list__kicker">No labs available.</p>
+    <div v-if="loading" class="lab-list__skeleton" aria-busy="true" aria-label="正在加载实验">
+      <div v-for="index in 3" :key="index" class="skeleton" />
+    </div>
+    <div v-else-if="loadError" class="state">
+      <p class="state__title">实验列表加载失败</p>
+      <p class="state__desc">{{ loadError }}</p>
+      <button type="button" class="button" @click="loadLabs">重试</button>
+    </div>
+    <div v-else-if="labs.length === 0" class="state">
+      <p class="state__title">还没有公开的实验</p>
+      <p class="state__desc">实验开放后会出现在这里。</p>
+    </div>
 
-      <ul v-else class="lab-directory">
-        <li v-for="lab in labs" :key="lab.id" class="lab-directory__item">
-          <LabRow :lab="lab" :to="boardHref(lab.id)" />
+    <section v-for="group in groups" v-else :key="group.key" class="lab-list__group">
+      <h2 class="lab-list__group-title">{{ group.title }}</h2>
+      <ul class="lab-list__rows">
+        <li v-for="lab in group.labs" :key="lab.id">
+          <LabRow :lab="lab" />
         </li>
       </ul>
     </section>
-  </main>
+  </div>
 </template>
 
 <style scoped>
-.lab-list-view {
-  padding-top: 24px;
-}
-
 .lab-list {
+  gap: 40px;
+}
+
+.lab-list__skeleton {
   display: grid;
-  gap: 18px;
+  gap: 12px;
 }
 
-.lab-list__kicker {
-  margin: 0;
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: 0.68rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+.lab-list__skeleton .skeleton {
+  height: 64px;
 }
 
-.lab-directory {
+.lab-list__group-title {
+  margin-bottom: 10px;
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.lab-list__rows {
   margin: 0;
   padding: 0;
   list-style: none;
-  display: grid;
-  gap: 10px;
+  border-top: 1px solid var(--border);
 }
 
-.lab-directory__item {
-  list-style: none;
-}
-
-@media (max-width: 767px) {
-  .lab-list-view {
-    padding-top: 8px;
-  }
+.lab-list__rows > li {
+  border-bottom: 1px solid var(--border);
 }
 </style>

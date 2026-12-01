@@ -199,12 +199,12 @@ async function fetchLab(labId: string) {
     const res = await fetch(`/api/admin/labs/${encodeURIComponent(labId)}`, {
       headers: authorizedAdminHeaders()
     });
-    if (!res.ok) throw new Error(await readAPIError(res, 'Failed to load lab.'));
+    if (!res.ok) throw new Error(await readAPIError(res, '实验配置加载失败'));
     const data = await res.json() as Record<string, unknown>;
     populateForm(data);
     tomlText.value = formToToml(form.value);
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Failed to load lab.';
+    error.value = e instanceof Error ? e.message : '实验配置加载失败';
   } finally {
     loading.value = false;
   }
@@ -244,7 +244,7 @@ function switchToForm() {
     populateFormFromTomlParsed(parsed);
     mode.value = 'form';
   } catch (e) {
-    tomlError.value = e instanceof Error ? e.message : 'Invalid TOML.';
+    tomlError.value = e instanceof Error ? e.message : 'TOML 格式有误';
   }
 }
 
@@ -315,11 +315,11 @@ async function save() {
       headers: authorizedAdminHeaders({ 'Content-Type': contentType }),
       body
     });
-    if (!res.ok) throw new Error(await readAPIError(res, 'Failed to save lab.'));
+    if (!res.ok) throw new Error(await readAPIError(res, '实验保存失败'));
     const data = await res.json() as { id?: string };
     emit('saved', data.id ?? props.labId ?? '');
   } catch (e) {
-    saveError.value = e instanceof Error ? e.message : 'Failed to save lab.';
+    saveError.value = e instanceof Error ? e.message : '实验保存失败';
   } finally {
     saving.value = false;
   }
@@ -329,37 +329,37 @@ async function save() {
 <template>
   <Teleport to="body">
     <Transition name="drawer">
-      <div v-if="open" class="drawer-overlay" data-testid="lab-edit-drawer" @click.self="emit('close')">
+      <div v-if="open" class="overlay" data-testid="lab-edit-drawer" @click.self="emit('close')">
         <aside class="drawer">
           <div class="drawer__head">
             <div>
-              <div class="drawer__title">{{ labId ? `Edit: ${labId}` : 'New lab' }}</div>
+              <div class="drawer__title">{{ labId ? '编辑实验' : '新建实验' }}</div>
               <div v-if="labId" class="drawer__sub">{{ labId }}</div>
             </div>
-            <button type="button" class="drawer__close" @click="emit('close')">✕</button>
+            <button type="button" class="button button--ghost button--icon" aria-label="关闭" @click="emit('close')">✕</button>
           </div>
 
           <!-- Mode tabs -->
-          <div class="drawer__tabs">
+          <div class="segmented drawer__tabs" role="tablist" aria-label="编辑方式">
             <button
               type="button"
-              class="drawer__tab"
-              :class="{ 'drawer__tab--active': mode === 'form' }"
+              class="segmented__item drawer__tab"
+              :aria-selected="mode === 'form'"
               @click="mode === 'toml' ? switchToForm() : undefined"
-            >Form</button>
+            >表单</button>
             <button
               type="button"
-              class="drawer__tab"
-              :class="{ 'drawer__tab--active': mode === 'toml' }"
+              class="segmented__item drawer__tab"
+              :aria-selected="mode === 'toml'"
               @click="mode === 'form' ? switchToToml() : undefined"
             >TOML</button>
           </div>
-          <p v-if="tomlError" class="drawer__toml-error">{{ tomlError }}</p>
+          <p v-if="tomlError" class="notice notice--danger drawer__toml-error">{{ tomlError }}</p>
 
-          <div v-if="loading" class="drawer__loading">Loading…</div>
+          <div v-if="loading" class="drawer__loading">加载中…</div>
           <div v-else-if="error" class="drawer__error">
             {{ error }}
-            <button type="button" class="button button--secondary" @click="labId && fetchLab(labId)">Retry</button>
+            <button type="button" class="button button--secondary" @click="labId && fetchLab(labId)">重试</button>
           </div>
 
           <!-- TOML mode -->
@@ -377,22 +377,22 @@ async function save() {
           <div v-else class="drawer__body">
             <!-- LAB -->
             <div class="form-group">
-              <div class="form-group__label">LAB</div>
+              <div class="form-group__label">基本信息</div>
               <div class="form-grid form-grid--2">
                 <label v-if="!labId" class="field field--stacked" style="grid-column:1/-1">
-                  <span>Lab ID <span class="field__required">*</span></span>
-                  <input v-model="form.newLabId" type="text" placeholder="e.g. lab-2024-spring" />
+                  <span>实验 ID <span class="field__required">*</span></span>
+                  <input v-model="form.newLabId" type="text" placeholder="例如 perf-p1-edge" />
                 </label>
                 <label class="field field--stacked" style="grid-column:1/-1">
-                  <span>Name</span>
+                  <span>名称</span>
                   <input v-model="form.labName" type="text" />
                 </label>
                 <label class="field field--stacked">
-                  <span>Eval Image</span>
+                  <span>评测镜像</span>
                   <input v-model="form.evalImage" type="text" placeholder="registry/image:tag" />
                 </label>
                 <label class="field field--stacked">
-                  <span>Timeout (s)</span>
+                  <span>超时（秒）</span>
                   <input v-model.number="form.evalTimeout" type="number" min="1" />
                 </label>
               </div>
@@ -400,18 +400,18 @@ async function save() {
 
             <!-- SCHEDULE -->
             <div class="form-group">
-              <div class="form-group__label">SCHEDULE</div>
+              <div class="form-group__label">时间安排</div>
               <div class="form-grid form-grid--3">
                 <label class="field field--stacked">
-                  <span>Visible</span>
+                  <span>公开</span>
                   <input v-model="form.scheduleVisible" type="datetime-local" />
                 </label>
                 <label class="field field--stacked">
-                  <span>Open</span>
+                  <span>开放</span>
                   <input v-model="form.scheduleOpen" type="datetime-local" />
                 </label>
                 <label class="field field--stacked">
-                  <span>Close</span>
+                  <span>截止</span>
                   <input v-model="form.scheduleClose" type="datetime-local" />
                 </label>
               </div>
@@ -419,18 +419,18 @@ async function save() {
 
             <!-- QUOTA & FILES -->
             <div class="form-group">
-              <div class="form-group__label">QUOTA & FILES</div>
+              <div class="form-group__label">配额与文件</div>
               <div class="form-grid form-grid--2">
                 <label class="field field--stacked">
-                  <span>Daily limit</span>
+                  <span>每日次数</span>
                   <input v-model.number="form.quotaDaily" type="number" min="0" />
                 </label>
                 <label class="field field--stacked">
-                  <span>Max size</span>
+                  <span>大小上限</span>
                   <input v-model="form.submitMaxSize" type="text" placeholder="1MB" />
                 </label>
                 <div class="field field--stacked" style="grid-column:1/-1">
-                  <span>Submit files</span>
+                  <span>提交文件</span>
                   <div class="tag-list">
                     <span v-for="f in form.submitFiles" :key="f" class="tag">
                       {{ f }}
@@ -438,7 +438,7 @@ async function save() {
                     </span>
                     <form class="tag-add" @submit.prevent="addFile">
                       <input v-model="newFileInput" type="text" placeholder="filename.c" class="tag-add__input" />
-                      <button type="submit" class="tag-add__btn">+ add</button>
+                      <button type="submit" class="button button--sm tag-add__btn">添加</button>
                     </form>
                   </div>
                 </div>
@@ -447,55 +447,55 @@ async function save() {
 
             <!-- METRICS -->
             <div class="form-group">
-              <div class="form-group__label">METRICS</div>
+              <div class="form-group__label">指标</div>
               <div v-for="(m, i) in form.metrics" :key="m.ID" class="metric-row">
                 <span class="metric-row__id">{{ m.ID }}</span>
                 <label class="field field--inline">
-                  <span>Name</span>
+                  <span>名称</span>
                   <input v-model="form.metrics[i].Name" type="text" />
                 </label>
                 <label class="field field--inline">
-                  <span>Sort</span>
+                  <span>排序</span>
                   <select v-model="form.metrics[i].Sort">
-                    <option value="asc">asc</option>
-                    <option value="desc">desc</option>
+                    <option value="asc">越小越好</option>
+                    <option value="desc">越大越好</option>
                   </select>
                 </label>
                 <label class="field field--inline">
-                  <span>Unit</span>
+                  <span>单位</span>
                   <input v-model="form.metrics[i].Unit" type="text" style="width:60px" />
                 </label>
-                <button type="button" class="metric-row__remove" @click="removeMetric(i)" title="Remove metric">✕</button>
+                <button type="button" class="metric-row__remove" @click="removeMetric(i)" title="删除指标" aria-label="删除指标">✕</button>
               </div>
 
               <!-- Add new metric -->
               <form class="metric-add" @submit.prevent="addMetric">
                 <input v-model="newMetric.ID" type="text" placeholder="id" class="metric-add__id" />
-                <input v-model="newMetric.Name" type="text" placeholder="name" class="metric-add__name" />
+                <input v-model="newMetric.Name" type="text" placeholder="名称" class="metric-add__name" />
                 <select v-model="newMetric.Sort" class="metric-add__sort">
-                  <option value="asc">asc</option>
-                  <option value="desc">desc</option>
+                  <option value="asc">越小越好</option>
+                  <option value="desc">越大越好</option>
                 </select>
-                <input v-model="newMetric.Unit" type="text" placeholder="unit" class="metric-add__unit" />
-                <button type="submit" class="metric-add__btn">+ add</button>
+                <input v-model="newMetric.Unit" type="text" placeholder="单位" class="metric-add__unit" />
+                <button type="submit" class="button button--sm metric-add__btn">添加</button>
               </form>
             </div>
 
             <!-- BOARD -->
             <div class="form-group">
-              <div class="form-group__label">BOARD</div>
+              <div class="form-group__label">排行榜</div>
               <div class="form-grid form-grid--2">
                 <label class="field field--stacked">
-                  <span>Rank by</span>
+                  <span>默认排序指标</span>
                   <select v-model="form.boardRankBy">
                     <option v-for="m in form.metrics" :key="m.ID" :value="m.ID">{{ m.ID }}</option>
                   </select>
                 </label>
                 <label class="field field--stacked">
-                  <span>Pick track</span>
+                  <span>赛道选择</span>
                   <select v-model="form.boardPick">
-                    <option :value="false">off</option>
-                    <option :value="true">on</option>
+                    <option :value="false">关闭</option>
+                    <option :value="true">开启</option>
                   </select>
                 </label>
               </div>
@@ -503,15 +503,15 @@ async function save() {
           </div>
 
           <div class="drawer__footer">
-            <p v-if="saveError" class="drawer__save-error">{{ saveError }}</p>
+            <p v-if="saveError" class="notice notice--danger drawer__save-error">{{ saveError }}</p>
             <div class="drawer__footer-actions">
-              <button type="button" class="button button--secondary" @click="emit('close')">Cancel</button>
+              <button type="button" class="button button--secondary" @click="emit('close')">取消</button>
               <button
                 type="button"
                 class="button"
                 :disabled="saving || loading"
                 @click="save"
-              >{{ saving ? 'Saving…' : (labId ? 'Save changes' : 'Create lab') }}</button>
+              >{{ saving ? '保存中…' : (labId ? '保存修改' : '创建实验') }}</button>
             </div>
           </div>
         </aside>
@@ -521,226 +521,183 @@ async function save() {
 </template>
 
 <style scoped>
-.drawer-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.4);
-  display: flex;
-  justify-content: flex-end;
-  z-index: 200;
-}
-
-.drawer {
-  width: min(520px, 90vw);
-  height: 100%;
-  background: var(--bg-surface);
-  border-left: 1px solid var(--border-default);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.drawer__head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  padding: 20px 20px 16px;
-  border-bottom: 1px solid var(--border-default);
-  flex-shrink: 0;
-}
-
-.drawer__title { font-size: 1rem; font-weight: 700; margin: 0; }
-.drawer__sub { color: var(--text-tertiary); font-size: 0.75rem; font-family: var(--font-mono); margin-top: 2px; }
-.drawer__close { background: none; border: none; color: var(--text-tertiary); font-size: 1.1rem; cursor: pointer; padding: 0; }
-
 .drawer__tabs {
-  display: flex;
-  border-bottom: 1px solid var(--border-default);
-  flex-shrink: 0;
+  align-self: flex-start;
+  margin: 14px 24px 0;
 }
 
-.drawer__tab {
-  background: none;
-  border: none;
-  padding: 8px 20px;
-  font-size: 0.8rem;
-  font-weight: 500;
-  color: var(--text-secondary);
-  cursor: pointer;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-}
-
-.drawer__tab--active {
-  color: var(--accent-strong);
-  border-bottom-color: var(--accent-strong);
-}
-
-.drawer__tab:hover:not(.drawer__tab--active) {
-  color: var(--text-primary);
+.drawer__tab[aria-selected='true'] {
+  background: var(--bg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
 }
 
 .drawer__toml-error {
-  color: var(--danger);
-  font-size: 0.8rem;
-  margin: 6px 20px 0;
-  flex-shrink: 0;
+  margin: 12px 24px 0;
 }
 
-.drawer__loading, .drawer__error {
-  padding: 24px 20px;
-  color: var(--text-secondary);
+.drawer__loading,
+.drawer__error {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 12px;
+  padding: 24px;
+  color: var(--text-2);
 }
-
-.drawer__error { color: var(--danger); }
 
 .drawer__body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 16px 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 0;
+  display: grid;
+  align-content: start;
+  gap: 28px;
 }
 
 .drawer__body--toml {
-  padding: 0;
+  display: flex;
 }
 
 .toml-editor {
   flex: 1;
   width: 100%;
-  height: 100%;
-  resize: none;
+  min-height: 480px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-subtle);
+  color: var(--text);
   font-family: var(--font-mono);
-  font-size: 0.82rem;
+  font-size: 13px;
   line-height: 1.6;
-  padding: 16px 20px;
-  border: none;
+  resize: none;
+}
+
+.toml-editor:focus {
   outline: none;
-  background: var(--bg-default);
-  color: var(--text-primary);
-  box-sizing: border-box;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.form-group {
+  display: grid;
+  gap: 12px;
+}
+
+.form-group__label {
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.form-grid {
+  display: grid;
+  gap: 12px;
+}
+
+.form-grid--2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.form-grid--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.field__required {
+  color: var(--danger);
+}
+
+.tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.tag {
+  gap: 4px;
+  height: 26px;
+  padding: 0 4px 0 8px;
+  font-family: var(--font-mono);
+}
+
+.tag__remove,
+.metric-row__remove {
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.tag__remove:hover,
+.metric-row__remove:hover {
+  color: var(--danger);
+}
+
+.tag-add {
+  display: flex;
+  gap: 6px;
+}
+
+.tag-add__input,
+.metric-add input,
+.metric-add select {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  font-size: 13px;
+}
+
+.tag-add__input {
+  width: 140px;
+}
+
+.metric-row {
+  display: grid;
+  grid-template-columns: 100px minmax(0, 1fr) 120px 80px 24px;
+  align-items: end;
+  gap: 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.metric-row__id {
+  padding-bottom: 7px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.field--inline input,
+.field--inline select {
+  width: 100% !important;
+}
+
+.metric-row__remove {
+  padding-bottom: 8px;
+}
+
+.metric-add {
+  display: grid;
+  grid-template-columns: 100px minmax(0, 1fr) 120px 80px auto;
+  gap: 10px;
 }
 
 .drawer__footer {
-  padding: 14px 20px;
-  border-top: 1px solid var(--border-default);
-  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.drawer__save-error {
+  flex-basis: 100%;
 }
 
 .drawer__footer-actions {
   display: flex;
-  justify-content: flex-end;
   gap: 8px;
 }
 
-.drawer__save-error { color: var(--danger); font-size: 0.82rem; margin: 0 0 8px; }
-
-.form-group { margin-bottom: 20px; }
-.form-group__label {
-  color: var(--text-tertiary);
-  font-family: var(--font-mono);
-  font-size: 0.68rem;
-  letter-spacing: 0.1em;
-  margin-bottom: 8px;
-}
-
-.form-grid { display: grid; gap: 10px; }
-.form-grid--2 { grid-template-columns: 1fr 1fr; }
-.form-grid--3 { grid-template-columns: 1fr 1fr 1fr; }
-
-.tag-list { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
-.tag {
-  background: color-mix(in srgb, var(--accent) 15%, transparent);
-  color: var(--accent-strong);
-  font-size: 0.78rem;
-  padding: 3px 8px;
-  border-radius: 12px;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.tag__remove { background: none; border: none; color: inherit; cursor: pointer; padding: 0; font-size: 0.7rem; opacity: 0.6; }
-.tag__remove:hover { opacity: 1; }
-.tag-add { display: flex; gap: 4px; align-items: center; }
-.tag-add__input { width: 100px; padding: 3px 6px; font-size: 0.78rem; border: 1px dashed var(--border-default); border-radius: 12px; background: transparent; color: var(--text-primary); }
-.tag-add__btn { background: none; border: none; color: var(--text-tertiary); font-size: 0.78rem; cursor: pointer; }
-.tag-add__btn:hover { color: var(--text-primary); }
-
-.metric-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border-default);
-  flex-wrap: wrap;
-}
-.metric-row__id { font-family: var(--font-mono); font-size: 0.82rem; font-weight: 600; min-width: 80px; }
-.metric-row__remove {
-  background: none;
-  border: none;
-  color: var(--text-tertiary);
-  cursor: pointer;
-  font-size: 0.75rem;
-  padding: 2px 4px;
-  margin-left: auto;
-  opacity: 0.6;
-}
-.metric-row__remove:hover { opacity: 1; color: var(--danger); }
-
-.metric-add {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 0 4px;
-  flex-wrap: wrap;
-}
-.metric-add__id { width: 80px; }
-.metric-add__name { flex: 1; min-width: 80px; }
-.metric-add__sort { width: 60px; }
-.metric-add__unit { width: 60px; }
-.metric-add input, .metric-add select {
-  padding: 3px 6px;
-  font-size: 0.78rem;
-  border: 1px dashed var(--border-default);
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-primary);
-}
-.metric-add__btn {
-  background: none;
-  border: none;
-  color: var(--text-tertiary);
-  font-size: 0.78rem;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.metric-add__btn:hover { color: var(--text-primary); }
-
-.field--inline { display: flex; align-items: center; gap: 4px; font-size: 0.78rem; }
-.field--inline span { color: var(--text-tertiary); white-space: nowrap; }
-.field--inline input, .field--inline select { padding: 3px 6px; font-size: 0.78rem; }
-
-.field__required { color: var(--danger); }
-
-.drawer-enter-active,
-.drawer-leave-active {
-  transition: opacity 150ms ease;
-}
-.drawer-enter-active .drawer,
-.drawer-leave-active .drawer {
-  transition: transform 150ms ease;
-}
-.drawer-enter-from,
-.drawer-leave-to {
-  opacity: 0;
-}
-.drawer-enter-from .drawer,
-.drawer-leave-to .drawer {
-  transform: translateX(100%);
+@media (max-width: 720px) {
+  .form-grid--2,
+  .form-grid--3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

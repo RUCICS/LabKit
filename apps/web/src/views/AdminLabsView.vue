@@ -8,7 +8,7 @@ import GradesDrawer from '../components/admin/GradesDrawer.vue';
 import QuotaActionDialog from '../components/admin/QuotaActionDialog.vue';
 import StatusBadge from '../components/chrome/StatusBadge.vue';
 import { authorizedAdminHeaders, readAPIError } from '../lib/admin';
-import { getLabPhase, getLabSchedule, labPhaseLabel } from '../lib/labs';
+import { formatDate, formatDateTime, getLabDailyQuota, getLabPhase, getLabSchedule } from '../lib/labs';
 import type { PublicLab } from '../components/board/types';
 
 type QuotaAction = 'reset-daily' | 'grant-bonus' | 'reset-bonus';
@@ -29,11 +29,11 @@ async function loadLabs() {
   error.value = null;
   try {
     const res = await fetch('/api/labs', { headers: authorizedAdminHeaders() });
-    if (!res.ok) throw new Error(await readAPIError(res, 'Failed to load labs.'));
+    if (!res.ok) throw new Error(await readAPIError(res, '实验列表加载失败'));
     const payload = (await res.json()) as { labs?: PublicLab[] };
     labs.value = payload.labs ?? [];
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Failed to load labs.';
+    error.value = e instanceof Error ? e.message : '实验列表加载失败';
   } finally {
     loading.value = false;
   }
@@ -55,6 +55,11 @@ async function onDrawerSaved() {
 
 function labPhase(lab: PublicLab) {
   return getLabPhase(getLabSchedule(lab.manifest));
+}
+
+function labWindow(lab: PublicLab) {
+  const { open, close } = getLabSchedule(lab.manifest);
+  return `${formatDate(open)} – ${formatDateTime(close)}`;
 }
 
 function onPickAction(lab: PublicLab, action: QuotaAction) {
@@ -90,47 +95,57 @@ onMounted(() => void loadLabs());
 
 <template>
   <AdminShell>
-    <div class="admin-labs" data-testid="admin-labs">
-      <div class="admin-labs__header">
-        <h1 class="admin-labs__title">Labs</h1>
-        <button type="button" class="button" @click="openEdit(null)">+ New lab</button>
+    <header class="page-header">
+      <div>
+        <h1 class="page-header__title">实验管理</h1>
+        <p class="page-header__desc">编辑实验配置、查看评测队列、导入与发布成绩、调整提交配额。</p>
       </div>
+      <button type="button" class="button button--primary" @click="openEdit(null)">新建实验</button>
+    </header>
 
-      <p v-if="loading" class="admin-labs__status">Loading…</p>
-      <p v-else-if="error" class="admin-labs__status admin-labs__status--error">{{ error }}</p>
-      <p v-else-if="labs.length === 0" class="admin-labs__status">No labs yet.</p>
+    <div v-if="loading" class="skeleton" style="height: 180px" aria-busy="true" />
+    <p v-else-if="error" class="notice notice--danger" role="alert">{{ error }}</p>
+    <section v-else-if="labs.length === 0" class="state">
+      <p class="state__title">还没有实验</p>
+      <p class="state__desc">点击「新建实验」，填写表单或粘贴 TOML 配置。</p>
+    </section>
 
-      <div v-else class="admin-labs__list">
-        <article v-for="lab in labs" :key="lab.id" class="admin-labs__row">
-          <div class="admin-labs__row-info">
-            <div class="admin-labs__row-name-row">
-              <span class="admin-labs__row-name">{{ lab.name }}</span>
-              <StatusBadge :label="labPhaseLabel(labPhase(lab))" :tone="labPhase(lab)" />
-            </div>
-            <span class="admin-labs__row-id">{{ lab.id }}</span>
-          </div>
-
-          <div class="admin-labs__row-actions">
-            <button type="button" class="button button--secondary" @click="openEdit(lab.id)">Edit</button>
-            <button type="button" class="button button--secondary" @click="openGrades(lab)">Grades</button>
-            <RouterLink
-              class="button button--secondary"
-              :to="{ name: 'admin-queue', params: { labID: lab.id } }"
-            >Queue</RouterLink>
-            <LabActionsMenu :lab-id="lab.id" @pick="(action) => onPickAction(lab, action)" />
-          </div>
-        </article>
-      </div>
+    <div v-else class="table-wrap" data-testid="admin-labs">
+      <table class="data-table admin-labs__table">
+        <thead>
+          <tr>
+            <th>实验</th>
+            <th class="admin-labs__status-col">状态</th>
+            <th class="admin-labs__window-col">开放时间</th>
+            <th class="admin-labs__quota-col">每日次数</th>
+            <th class="admin-labs__actions-col"><span class="visually-hidden">操作</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="lab in labs" :key="lab.id" class="admin-labs__row">
+            <td>
+              <div class="admin-labs__name">{{ lab.name }}</div>
+              <div class="mono muted admin-labs__id">{{ lab.id }}</div>
+            </td>
+            <td><StatusBadge :phase="labPhase(lab)" /></td>
+            <td class="admin-labs__window">{{ labWindow(lab) }}</td>
+            <td class="num admin-labs__quota">{{ getLabDailyQuota(lab.manifest) || '不限' }}</td>
+            <td class="admin-labs__actions">
+              <button type="button" class="button button--sm button--ghost" @click="openEdit(lab.id)">编辑</button>
+              <RouterLink class="button button--sm button--ghost" :to="{ name: 'admin-queue', params: { labID: lab.id } }">队列</RouterLink>
+              <button type="button" class="button button--sm button--ghost" @click="openGrades(lab)">成绩</button>
+              <LabActionsMenu :lab-id="lab.id" @pick="(action) => onPickAction(lab, action)" />
+            </td>
+          </tr>
+        </tbody>
+      </table>
     </div>
 
-    <p v-if="flash" class="admin-labs__flash" data-testid="admin-labs-flash">{{ flash }}</p>
+    <Transition name="toast">
+      <p v-if="flash" class="admin-labs__flash" role="status" data-testid="admin-labs-flash">{{ flash }}</p>
+    </Transition>
 
-    <LabEditDrawer
-      :lab-id="drawerLabId"
-      :open="drawerOpen"
-      @close="onDrawerClose"
-      @saved="onDrawerSaved"
-    />
+    <LabEditDrawer :lab-id="drawerLabId" :open="drawerOpen" @close="onDrawerClose" @saved="onDrawerSaved" />
 
     <QuotaActionDialog
       :lab-id="dialogLab?.id ?? ''"
@@ -140,104 +155,80 @@ onMounted(() => void loadLabs());
       @done="onDialogDone"
     />
 
-    <GradesDrawer
-      :lab-id="gradesLab?.id ?? null"
-      :lab-name="gradesLab?.name ?? ''"
-      :open="gradesOpen"
-      @close="onGradesClose"
-    />
+    <GradesDrawer :lab-id="gradesLab?.id ?? null" :lab-name="gradesLab?.name ?? ''" :open="gradesOpen" @close="onGradesClose" />
   </AdminShell>
 </template>
 
 <style scoped>
-.admin-labs {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
+.admin-labs__status-col {
+  width: 100px;
 }
 
-.admin-labs__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+.admin-labs__window-col {
+  width: 220px;
 }
 
-.admin-labs__title {
-  font-size: 1.4rem;
-  font-weight: 700;
-  margin: 0;
+.admin-labs__quota-col {
+  width: 90px;
 }
 
-.admin-labs__status {
-  margin: 0;
-  color: var(--text-secondary);
+.admin-labs__actions-col {
+  width: 240px;
 }
 
-.admin-labs__status--error {
-  color: var(--danger);
+.admin-labs__row td {
+  height: 60px;
 }
 
-.admin-labs__list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.admin-labs__row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 14px 16px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: 10px;
-  transition: border-color 150ms ease;
-}
-
-.admin-labs__row:hover {
-  border-color: var(--border-strong);
-}
-
-.admin-labs__row-info {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.admin-labs__row-name-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.admin-labs__row-name {
-  font-size: 0.95rem;
+.admin-labs__name {
   font-weight: 600;
 }
 
-.admin-labs__row-id {
-  color: var(--text-tertiary);
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
+.admin-labs__id {
+  font-size: 12.5px;
 }
 
-.admin-labs__row-actions {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-shrink: 0;
+.admin-labs__window {
+  color: var(--text-2);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.admin-labs__quota {
+  color: var(--text-2);
+}
+
+.admin-labs__actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.admin-labs__actions > * {
+  vertical-align: middle;
 }
 
 .admin-labs__flash {
-  margin: 0;
-  padding: 10px 14px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-default);
-  border-radius: 8px;
-  color: var(--text-secondary);
-  font-size: 0.82rem;
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  z-index: 60;
+  transform: translateX(-50%);
+  padding: 10px 16px;
+  border-radius: var(--radius);
+  background: var(--text);
+  color: var(--bg);
+  font-size: 13.5px;
+  box-shadow: var(--shadow-lg);
+}
+
+.toast-enter-active,
+.toast-leave-active {
+  transition: opacity 200ms ease, transform 260ms var(--ease-out);
+}
+
+.toast-enter-from,
+.toast-leave-to {
+  opacity: 0;
+  transform: translate(-50%, 8px);
 }
 </style>

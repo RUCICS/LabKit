@@ -1,335 +1,201 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import LeaderboardEmptyState from '../components/board/LeaderboardEmptyState.vue';
 import LeaderboardHiddenState from '../components/board/LeaderboardHiddenState.vue';
-import LeaderboardMetricTabs from '../components/board/LeaderboardMetricTabs.vue';
 import LeaderboardTable from '../components/board/LeaderboardTable.vue';
-import LabContextBar from '../components/chrome/LabContextBar.vue';
-import QuotaSummaryBar from '../components/chrome/QuotaSummaryBar.vue';
+import MyStandingPanel, { type LatestSubmission } from '../components/board/MyStandingPanel.vue';
+import SegmentedControl from '../components/chrome/SegmentedControl.vue';
 import type { LeaderboardBoard, LeaderboardLabDetail } from '../components/board/types';
 import { readAPIError } from '../lib/http';
-import { getLabCloseISO, getLabMetrics, getLabSchedule, metricAccentTokens } from '../lib/labs';
+import { formatShortTime, getLabMetrics, getLabPhase, getLabSchedule } from '../lib/labs';
+import { isAuthenticated } from '../lib/session';
 
 const props = defineProps<{
   labId: string;
+  lab: LeaderboardLabDetail | null;
 }>();
 
 const board = ref<LeaderboardBoard | null>(null);
-const lab = ref<LeaderboardLabDetail | null>(null);
 const loading = ref(true);
 const hidden = ref(false);
 const error = ref<string | null>(null);
-const activeMetric = ref('');
+const latest = ref<LatestSubmission | null>(null);
+/** The metric the viewer just picked, shown before its board arrives. */
+const pendingMetric = ref<string | null>(null);
 let requestSeq = 0;
-const tableSentinel = ref<HTMLElement | null>(null);
-const contextSticky = ref(false);
-let tableObserver: IntersectionObserver | null = null;
 
-const showTabs = computed(() => (board.value?.metrics.length ?? 0) > 1);
-const selectedMetric = computed(
-  () => board.value?.metrics.find((metric) => metric.id === activeMetric.value) ?? null
-);
-const labTitle = computed(() => lab.value?.name?.trim() || formatLabTitle(props.labId));
-const manifestMetrics = computed(() => getLabMetrics(lab.value?.manifest));
 const metricUnits = computed(() =>
-  Object.fromEntries(manifestMetrics.value.map((metric) => [metric.id, metric.unit ?? '']))
+  Object.fromEntries(getLabMetrics(props.lab?.manifest).map((metric) => [metric.id, metric.unit]))
+);
+const acceptingSubmissions = computed(() => getLabPhase(getLabSchedule(props.lab?.manifest)) === 'open');
+const selectedMetric = computed(
+  () => board.value?.metrics.find((metric) => metric.id === board.value?.selected_metric) ?? null
+);
+const metricOptions = computed(() => (board.value?.metrics ?? []).map((metric) => ({ value: metric.id, label: metric.name })));
+const rankedCount = computed(() => board.value?.rows.filter((row) => row.rank > 0).length ?? 0);
+const lastUpdated = computed(() => {
+  const times = (board.value?.rows ?? []).map((row) => Date.parse(row.updated_at)).filter((value) => !Number.isNaN(value));
+  return times.length ? Math.max(...times) : null;
+});
+const sortHint = computed(() =>
+  selectedMetric.value ? `按 ${selectedMetric.value.name} ${selectedMetric.value.sort === 'asc' ? '从低到高' : '从高到低'}` : ''
 );
 
-const closeISO = computed(() => getLabCloseISO(getLabSchedule(lab.value?.manifest)));
-const closeAtMs = computed(() => Date.parse(closeISO.value));
-const remainingValue = computed(() =>
-  Number.isNaN(closeAtMs.value) ? '—' : formatRemaining(closeAtMs.value)
-);
-const closesValue = computed(() =>
-  Number.isNaN(closeAtMs.value) ? '' : formatCloseDate(closeAtMs.value)
-);
-const participantsValue = computed(() => String(board.value?.rows.length ?? 0));
-const lastUpdatedMs = computed(() => {
-  const values = (board.value?.rows ?? [])
-    .map((row) => Date.parse(row.updated_at))
-    .filter((value) => !Number.isNaN(value))
-    .sort((left, right) => right - left);
-  return values[0] ?? null;
-});
-const lastUpdateValue = computed(() =>
-  lastUpdatedMs.value === null ? '—' : formatContextTime(lastUpdatedMs.value)
-);
-const sortedByValue = computed(() => {
-  if (!selectedMetric.value) {
-    return '';
-  }
-  const arrow = selectedMetric.value.sort === 'asc' ? '↑' : '↓';
-  return `${selectedMetric.value.name} ${arrow}`;
-});
-
-const accentStyle = computed(() => {
-  const index = Math.max(board.value?.metrics.findIndex((m) => m.id === activeMetric.value) ?? 0, 0);
-  const token = metricAccentTokens(index);
-  return {
-    '--accent': `var(${token.color})`,
-    '--accent-dim': `var(${token.dim})`
-  };
-});
-
-function metricIdFromLocation() {
+function metricFromLocation() {
   return new URLSearchParams(window.location.search).get('by')?.trim() ?? '';
 }
 
 function setMetricInLocation(metricId: string) {
   const url = new URL(window.location.href);
-  if (metricId) {
-    url.searchParams.set('by', metricId);
-  } else {
-    url.searchParams.delete('by');
-  }
-  window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+  url.searchParams.set('by', metricId);
+  window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
 }
 
-function formatLabTitle(labId: string) {
-  const words = labId
-    .replace(/[-_]+/g, ' ')
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1));
-  return `${words.join(' ')} Lab`;
-}
-
-function formatRemaining(closeAt: number) {
-  const remaining = Math.max(closeAt - Date.now(), 0);
-  const days = Math.ceil(remaining / (1000 * 60 * 60 * 24));
-  return `${days}d`;
-}
-
-function formatCloseDate(closeAt: number) {
-  return new Intl.DateTimeFormat('en-US', {
-    month: '2-digit',
-    day: '2-digit'
-  }).format(closeAt);
-}
-
-function formatContextTime(value: number) {
-  return new Intl.DateTimeFormat('en-US', {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit'
-  }).format(value);
-}
-
-async function loadBoard(metricId = metricIdFromLocation()) {
-  const requestId = ++requestSeq;
-  loading.value = true;
-  hidden.value = false;
-  error.value = null;
+async function readErrorCode(response: Response) {
   try {
-    const query = metricId ? `?by=${encodeURIComponent(metricId)}` : '';
-    const [boardResponse, labResponse] = await Promise.all([
-      fetch(`/api/labs/${encodeURIComponent(props.labId)}/board${query}`, { credentials: 'include' }),
-      fetch(`/api/labs/${encodeURIComponent(props.labId)}`)
-    ]);
-    if (requestId !== requestSeq) {
-      return;
-    }
-    if (boardResponse.status === 404) {
-      const apiError = await readBoardError(boardResponse);
-      if (requestId !== requestSeq) {
-        return;
-      }
-      if (apiError?.code === 'lab_hidden') {
-        board.value = null;
-        hidden.value = true;
-        return;
-      }
-      throw new Error(apiError?.message ?? 'Lab not found');
-    }
-    if (!boardResponse.ok) {
-      throw new Error(await readAPIError(boardResponse, 'Failed to load leaderboard'));
-    }
-    if (!labResponse.ok && labResponse.status !== 404) {
-      throw new Error(await readAPIError(labResponse, 'Failed to load lab details'));
-    }
-    board.value = (await boardResponse.json()) as LeaderboardBoard;
-    lab.value = labResponse.ok ? ((await labResponse.json()) as LeaderboardLabDetail) : null;
-    activeMetric.value = board.value.selected_metric;
-    setMetricInLocation(board.value.selected_metric);
-  } catch (requestError) {
-    if (requestId !== requestSeq) {
-      return;
-    }
-    error.value =
-      requestError instanceof Error ? requestError.message : 'Failed to load leaderboard';
-  } finally {
-    if (requestId === requestSeq) {
-      loading.value = false;
-    }
-  }
-}
-
-async function readBoardError(response: Response) {
-  try {
-    const payload = (await response.json()) as {
-      error?: { code?: string; message?: string };
-    };
+    const payload = (await response.json()) as { error?: { code?: string; message?: string } };
     return payload.error ?? null;
   } catch {
     return null;
   }
 }
 
-function handleMetricSelect(metricId: string) {
-  if (metricId === activeMetric.value) {
-    return;
+/** Switching metrics keeps the current rows on screen so they can slide into their new order. */
+async function loadBoard(metricId: string) {
+  const requestId = ++requestSeq;
+  if (!board.value) loading.value = true;
+  error.value = null;
+  try {
+    const query = metricId ? `?by=${encodeURIComponent(metricId)}` : '';
+    const response = await fetch(`/api/labs/${encodeURIComponent(props.labId)}/board${query}`, { credentials: 'include' });
+    if (requestId !== requestSeq) return;
+    if (response.status === 404) {
+      const apiError = await readErrorCode(response);
+      if (requestId !== requestSeq) return;
+      if (apiError?.code === 'lab_hidden') {
+        board.value = null;
+        hidden.value = true;
+        return;
+      }
+      throw new Error(apiError?.message ?? '实验不存在');
+    }
+    if (!response.ok) {
+      throw new Error(await readAPIError(response, '排行榜加载失败'));
+    }
+    const next = (await response.json()) as LeaderboardBoard;
+    if (requestId !== requestSeq) return;
+    hidden.value = false;
+    board.value = next;
+    setMetricInLocation(next.selected_metric);
+  } catch (requestError) {
+    if (requestId === requestSeq) {
+      error.value = requestError instanceof Error ? requestError.message : '排行榜加载失败';
+    }
+  } finally {
+    if (requestId === requestSeq) loading.value = false;
   }
-  setMetricInLocation(metricId);
-  void loadBoard(metricId);
+}
+
+async function loadLatest() {
+  latest.value = null;
+  const response = await fetch(`/api/labs/${encodeURIComponent(props.labId)}/history`, { credentials: 'include' });
+  if (!response.ok) {
+    throw new Error(await readAPIError(response, '提交记录加载失败'));
+  }
+  const payload = (await response.json()) as { submissions?: LatestSubmission[] };
+  latest.value = payload.submissions?.[0] ?? null;
+}
+
+function selectMetric(metricId: string) {
+  pendingMetric.value = metricId;
+  void loadBoard(metricId).finally(() => {
+    if (pendingMetric.value === metricId) pendingMetric.value = null;
+  });
 }
 
 watch(
   () => props.labId,
   () => {
-    void loadBoard();
-  }
+    board.value = null;
+    void loadBoard(metricFromLocation());
+  },
+  { immediate: true }
 );
 
-onMounted(() => {
-  void loadBoard();
-
-  if (typeof IntersectionObserver === 'undefined') {
-    return;
-  }
-
-  tableObserver = new IntersectionObserver(
-    (entries) => {
-      const entry = entries[0];
-      if (!entry) {
-        return;
-      }
-      // We become "in table" once the sentinel has scrolled past the top edge.
-      const scrolledPast = !entry.isIntersecting && entry.boundingClientRect.top < 0;
-      contextSticky.value = scrolledPast;
-    },
-    {
-      threshold: 0
+watch(
+  () => [props.labId, isAuthenticated.value] as const,
+  ([, signedIn]) => {
+    if (!signedIn) {
+      latest.value = null;
+      return;
     }
-  );
-
-  if (tableSentinel.value) {
-    tableObserver.observe(tableSentinel.value);
-  }
-});
-
-onBeforeUnmount(() => {
-  tableObserver?.disconnect();
-  tableObserver = null;
-});
+    loadLatest().catch((loadError: unknown) => {
+      error.value = loadError instanceof Error ? loadError.message : '提交记录加载失败';
+    });
+  },
+  { immediate: true }
+);
 </script>
 
 <template>
-  <main class="page-shell leaderboard-view" :style="accentStyle">
-    <LabContextBar
-      v-if="board"
-      :title="labTitle"
-      :lab-id="board.lab_id"
-      :remaining-value="remainingValue"
-      :closes-at-value="closesValue"
-      class="leaderboard-view__context"
-      :class="{ 'leaderboard-view__context--sticky': contextSticky }"
-    >
-      <template #meta>
-        <span>Participants {{ participantsValue }}</span>
-        <span>Last update {{ lastUpdateValue }}</span>
-        <span v-if="sortedByValue">Sorted by {{ sortedByValue }}</span>
-      </template>
-    </LabContextBar>
+  <section class="board-view">
+    <div v-if="loading" class="board-view__skeleton" aria-busy="true" aria-label="正在加载排行榜">
+      <div v-for="index in 8" :key="index" class="skeleton board-view__skeleton-row" />
+    </div>
+    <p v-else-if="error && !board" class="notice notice--danger" role="alert">{{ error }}</p>
+    <LeaderboardHiddenState v-else-if="hidden" />
 
-    <section class="leaderboard-view__content">
-      <p v-if="loading" class="leaderboard-view__status">Loading leaderboard…</p>
-      <p v-else-if="error" class="leaderboard-view__status">{{ error }}</p>
-      <LeaderboardHiddenState v-else-if="hidden" />
-      <template v-else-if="board">
-        <div class="leaderboard-view__utility">
-          <QuotaSummaryBar :quota="board.quota" />
-          <a class="button button--secondary" :href="`/labs/${board.lab_id}/history`">My history</a>
+    <div v-else-if="board" class="with-aside">
+      <div class="board-view__main">
+        <p v-if="error" class="notice notice--danger board-view__inline-error" role="alert">{{ error }}</p>
+        <div class="toolbar">
+          <span>
+            {{ rankedCount }} 人上榜<template v-if="sortHint"> · {{ sortHint }}</template>
+          </span>
+          <SegmentedControl
+            v-if="metricOptions.length > 1"
+            :options="metricOptions"
+            :model-value="pendingMetric ?? board.selected_metric"
+            label="排序指标"
+            @update:model-value="selectMetric"
+          />
+          <span v-else-if="lastUpdated !== null" class="muted">最近更新 {{ formatShortTime(lastUpdated) }}</span>
         </div>
-
-        <LeaderboardMetricTabs
-          v-if="showTabs"
-          :metrics="board.metrics"
-          :selected-metric-id="activeMetric"
-          @select="handleMetricSelect"
-        />
-        <div ref="tableSentinel" class="leaderboard-view__table-sentinel" aria-hidden="true" />
         <LeaderboardTable
-          v-if="board.rows.length > 0 && selectedMetric"
+          v-if="board.rows.length > 0"
           :rows="board.rows"
           :metrics="board.metrics"
-          :selected-metric-id="activeMetric"
-          :rank-all="board.rank_all"
-          :close-at="closeISO"
-          :api-hint="`GET /api/labs/${board.lab_id}/board`"
+          :selected-metric-id="board.selected_metric"
           :metric-units="metricUnits"
         />
         <LeaderboardEmptyState v-else />
-      </template>
-    </section>
-  </main>
+      </div>
+
+      <MyStandingPanel
+        :lab-id="labId"
+        :signed-in="isAuthenticated"
+        :rows="board.rows"
+        :metric="selectedMetric"
+        :unit="selectedMetric ? metricUnits[selectedMetric.id] ?? '' : ''"
+        :quota="board.quota"
+        :latest="latest"
+        :accepting-submissions="acceptingSubmissions"
+      />
+    </div>
+  </section>
 </template>
 
 <style scoped>
-.leaderboard-view {
+.board-view__skeleton {
   display: grid;
-  gap: 16px;
+  gap: 10px;
 }
 
-.leaderboard-view__context {
-  margin: 0;
+.board-view__skeleton-row {
+  height: 36px;
 }
 
-.leaderboard-view__context--sticky {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  padding: 10px 12px;
-  margin: 0 -12px;
-  background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
-  border-bottom: 1px solid var(--border-default);
-  backdrop-filter: blur(16px);
-}
-
-.leaderboard-view__table-sentinel {
-  height: 1px;
-}
-
-.leaderboard-view__content {
-  display: grid;
-}
-
-.leaderboard-view__content {
-  gap: 12px;
-}
-
-.leaderboard-view__status {
-  margin: 0;
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: 0.68rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.leaderboard-view__utility {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-}
-
-@media (max-width: 767px) {
-  .leaderboard-view__utility {
-    flex-direction: column;
-    align-items: flex-start;
-  }
+.board-view__inline-error {
+  margin-bottom: 12px;
 }
 </style>

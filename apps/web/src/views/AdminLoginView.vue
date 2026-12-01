@@ -12,7 +12,7 @@ function submit() {
   error.value = '';
   const value = token.value.trim();
   if (!value) {
-    error.value = 'Token is required.';
+    error.value = '请输入管理员令牌。';
     return;
   }
   if (remember.value) {
@@ -25,104 +25,45 @@ function submit() {
 </script>
 
 <template>
-  <div class="admin-login" data-testid="admin-login">
-    <div class="admin-login__card">
-      <div class="admin-login__icon">🔑</div>
-      <h1 class="admin-login__title">Admin Access</h1>
-      <p class="admin-login__desc">Enter your admin token to continue</p>
-
+  <main class="auth" data-testid="admin-login">
+    <section class="auth__card">
+      <div class="auth__brand"><span class="topnav__logo" aria-hidden="true">L</span>LabKit</div>
+      <div>
+        <h1 class="auth__title">管理后台</h1>
+        <p class="auth__desc">输入管理员令牌继续。</p>
+      </div>
       <form class="admin-login__form" @submit.prevent="submit">
-        <label class="field field--stacked">
-          <span>Token</span>
-          <input
-            v-model="token"
-            type="password"
-            autocomplete="current-password"
-            placeholder="admin_sk_…"
-          />
+        <label class="field">
+          <span>管理员令牌</span>
+          <input v-model="token" type="password" autocomplete="current-password" placeholder="admin_sk_…" />
         </label>
-
         <label class="admin-login__remember">
           <input v-model="remember" type="checkbox" />
-          <span>Remember on this device</span>
-          <span class="admin-login__remember-note">(uses localStorage — only on trusted devices)</span>
+          <span>在这台设备上记住<span class="muted">（存于 localStorage，仅限可信设备）</span></span>
         </label>
-
-        <p v-if="error" class="admin-login__error">{{ error }}</p>
-
-        <button type="submit" class="button admin-login__submit">Authenticate</button>
+        <p v-if="error" class="notice notice--danger" role="alert">{{ error }}</p>
+        <button type="submit" class="button button--primary auth__wide">进入后台</button>
       </form>
-    </div>
-  </div>
+    </section>
+  </main>
 </template>
 
 <style scoped>
-.admin-login {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 100vh;
-  background: var(--bg-root);
-}
-
-.admin-login__card {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: 14px;
-  padding: 32px 28px;
-  width: 340px;
-  text-align: center;
-}
-
-.admin-login__icon {
-  font-size: 28px;
-  margin-bottom: 10px;
-}
-
-.admin-login__title {
-  font-size: 1.1rem;
-  font-weight: 700;
-  margin: 0 0 4px;
-}
-
-.admin-login__desc {
-  color: var(--text-secondary);
-  font-size: 0.82rem;
-  margin: 0 0 20px;
-}
-
 .admin-login__form {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  text-align: left;
+  display: grid;
+  gap: 16px;
 }
 
 .admin-login__remember {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  font-size: 0.82rem;
+  color: var(--text-2);
+  font-size: 13px;
   cursor: pointer;
 }
 
 .admin-login__remember input {
-  margin-top: 2px;
-  flex-shrink: 0;
-}
-
-.admin-login__remember-note {
-  color: var(--text-tertiary);
-  font-size: 0.75rem;
-}
-
-.admin-login__error {
-  margin: 0;
-  color: var(--danger);
-  font-size: 0.82rem;
-}
-
-.admin-login__submit {
-  width: 100%;
+  margin-top: 4px;
 }
 </style>

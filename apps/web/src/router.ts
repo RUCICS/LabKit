@@ -7,9 +7,11 @@ import DeviceAuthView from './views/DeviceAuthView.vue';
 import GradeView from './views/GradeView.vue';
 import GradesIndexView from './views/GradesIndexView.vue';
 import HistoryView from './views/HistoryView.vue';
+import LabLayout from './views/LabLayout.vue';
 import LabListView from './views/LabListView.vue';
 import LoginView from './views/LoginView.vue';
 import ProfileView from './views/ProfileView.vue';
+import SubmitView from './views/SubmitView.vue';
 import LeaderboardView from './views/LeaderboardView.vue';
 import { readAdminToken, sessionToken } from './lib/admin';
 
@@ -23,17 +25,24 @@ export function createAppRouter(history = createWebHistory()) {
         component: LabListView
       },
       {
-        path: '/labs/:labID/board',
-        name: 'leaderboard',
-        component: LeaderboardView,
+        // Board, history and grade share one header (title, schedule, tabs)
+        // that stays mounted while the tab content changes underneath it.
+        path: '/labs/:labID',
+        component: LabLayout,
         props: (route) => ({
           labId: String(route.params.labID)
-        })
+        }),
+        children: [
+          { path: '', redirect: (to) => `/labs/${encodeURIComponent(String(to.params.labID))}/board` },
+          { path: 'board', name: 'leaderboard', component: LeaderboardView },
+          { path: 'history', name: 'history', component: HistoryView },
+          { path: 'grade', name: 'lab-grade', component: GradeView }
+        ]
       },
       {
-        path: '/labs/:labID/history',
-        name: 'history',
-        component: HistoryView,
+        path: '/labs/:labID/submit',
+        name: 'submit',
+        component: SubmitView,
         props: (route) => ({
           labId: String(route.params.labID)
         })
@@ -57,14 +66,6 @@ export function createAppRouter(history = createWebHistory()) {
         path: '/grade',
         name: 'grade',
         component: GradesIndexView
-      },
-      {
-        path: '/labs/:labID/grade',
-        name: 'lab-grade',
-        component: GradeView,
-        props: (route) => ({
-          labId: String(route.params.labID)
-        })
       },
       {
         path: '/profile',

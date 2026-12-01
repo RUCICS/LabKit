@@ -18,18 +18,19 @@ function jsonResponse(payload: unknown, status = 200) {
   } as Response;
 }
 
-async function mountGradeView(url = '/grade') {
+async function mountGradeView(url = '/labs/sorting/grade') {
   const el = document.createElement('div');
   document.body.appendChild(el);
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
-      { path: '/grade', component: GradeView },
-      { path: '/labs/:labID/grade', component: GradeView, props: (route) => ({ labId: String(route.params.labID) }) },
+      { path: '/labs/:labID/grade', component: { render: () => null } },
       { path: '/login', component: { render: () => null } }
     ]
   });
-  const app = createApp(defineComponent({ render: () => h('div', [h(GradeView)]) }));
+  // GradeView is a tab of the lab layout, which passes the lab id down.
+  const labId = url.match(/^\/labs\/([^/]+)\//)?.[1] ?? '';
+  const app = createApp(defineComponent({ render: () => h('div', [h(GradeView, { labId, lab: null })]) }));
   app.use(router);
   await router.push(url);
   await router.isReady();
@@ -114,7 +115,7 @@ describe('GradeView', () => {
 
     const view = await mountGradeView('/labs/colab-2026-p2/grade');
 
-    expect(document.body.textContent).toContain('请先登录');
+    expect(document.body.textContent).toContain('登录后查看成绩');
     expect(document.body.textContent).toContain('登录');
 
     view.unmount();

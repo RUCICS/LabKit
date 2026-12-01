@@ -1,233 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createApp, nextTick } from 'vue';
+import { createApp, defineComponent, h, nextTick } from 'vue';
+import { createMemoryHistory, createRouter } from 'vue-router';
 import LeaderboardView from './LeaderboardView.vue';
+import type { LeaderboardBoard, LeaderboardLabDetail } from '../components/board/types';
+import { refreshSession } from '../lib/session';
 
-type BoardPayload = {
-  lab_id: string;
-  selected_metric: string;
-  quota?: {
-    daily: number;
-    used: number;
-    left: number;
-    reset_hint: string;
-  };
-  metrics: Array<{ id: string; name: string; sort: 'asc' | 'desc'; selected?: boolean }>;
-  rows: Array<{
-    rank: number;
-    nickname: string;
-    track?: string;
-    current_user?: boolean;
-    scores: Array<{ metric_id: string; value: number }>;
-    updated_at: string;
-  }>;
-};
-
-type LabPayload = {
-  id: string;
-  name: string;
-  manifest?: {
-    board?: {
-      pick?: boolean;
-    };
-    schedule?: {
-      close?: string;
-    };
-    metrics?: Array<{
-      id: string;
-      name: string;
-      sort: 'asc' | 'desc';
-      unit?: string;
-    }>;
-    // Go-style exported field names.
-    Board?: {
-      Pick?: boolean;
-    };
-    Schedule?: {
-      Close?: string;
-    };
-    Metrics?: Array<{
-      ID: string;
-      Name: string;
-      Sort: 'asc' | 'desc';
-      Unit?: string;
-    }>;
-  };
-};
-
-const labPayload: LabPayload = {
-  id: 'sorting',
-  name: 'CoLab 调度器竞赛',
-  manifest: {
-    Board: {
-      Pick: true
-    },
-    Metrics: [
-      { ID: 'runtime_ms', Name: 'Runtime', Sort: 'desc', Unit: 'x' },
-      { ID: 'latency_ms', Name: 'Latency', Sort: 'asc', Unit: 'x' }
-    ],
-    Schedule: {
-      Close: '2026-06-01T00:00:00Z'
-    }
-  }
-};
-
-const boardByMetric: Record<string, BoardPayload> = {
-  runtime_ms: {
-    lab_id: 'sorting',
-    selected_metric: 'runtime_ms',
-    metrics: [
-      { id: 'runtime_ms', name: 'Runtime', sort: 'desc', selected: true },
-      { id: 'latency_ms', name: 'Latency', sort: 'asc', selected: false }
-    ],
-    rows: [
-      {
-        rank: 1,
-        nickname: 'Bob',
-        scores: [
-          { metric_id: 'runtime_ms', value: 88 },
-          { metric_id: 'latency_ms', value: 35 }
-        ],
-        updated_at: '2026-03-31T10:00:00Z'
-      },
-      {
-        rank: 2,
-        nickname: 'Ada',
-        scores: [
-          { metric_id: 'runtime_ms', value: 92 },
-          { metric_id: 'latency_ms', value: 50 }
-        ],
-        updated_at: '2026-03-31T11:00:00Z'
-      }
-    ]
-  },
-  latency_ms: {
-    lab_id: 'sorting',
-    selected_metric: 'latency_ms',
-    metrics: [
-      { id: 'runtime_ms', name: 'Runtime', sort: 'desc', selected: false },
-      { id: 'latency_ms', name: 'Latency', sort: 'asc', selected: true }
-    ],
-    rows: [
-      {
-        rank: 1,
-        nickname: 'Ada',
-        scores: [
-          { metric_id: 'runtime_ms', value: 92 },
-          { metric_id: 'latency_ms', value: 18 }
-        ],
-        updated_at: '2026-03-31T09:00:00Z'
-      },
-      {
-        rank: 2,
-        nickname: 'Bob',
-        scores: [
-          { metric_id: 'runtime_ms', value: 88 },
-          { metric_id: 'latency_ms', value: 35 }
-        ],
-        updated_at: '2026-03-31T10:00:00Z'
-      }
-    ]
-  }
-};
-
-const overlappingBoards: Record<string, BoardPayload> = {
-  runtime_ms: {
-    lab_id: 'sorting',
-    selected_metric: 'runtime_ms',
-    metrics: [
-      { id: 'runtime_ms', name: 'Runtime', sort: 'desc', selected: true },
-      { id: 'latency_ms', name: 'Latency', sort: 'asc', selected: false },
-      { id: 'accuracy_ms', name: 'Accuracy', sort: 'desc', selected: false }
-    ],
-    rows: [
-      {
-        rank: 1,
-        nickname: 'Bob',
-        scores: [
-          { metric_id: 'runtime_ms', value: 88 },
-          { metric_id: 'latency_ms', value: 35 },
-          { metric_id: 'accuracy_ms', value: 99 }
-        ],
-        updated_at: '2026-03-31T10:00:00Z'
-      },
-      {
-        rank: 2,
-        nickname: 'Ada',
-        scores: [
-          { metric_id: 'runtime_ms', value: 92 },
-          { metric_id: 'latency_ms', value: 50 },
-          { metric_id: 'accuracy_ms', value: 96 }
-        ],
-        updated_at: '2026-03-31T11:00:00Z'
-      }
-    ]
-  },
-  latency_ms: {
-    lab_id: 'sorting',
-    selected_metric: 'latency_ms',
-    metrics: [
-      { id: 'runtime_ms', name: 'Runtime', sort: 'desc', selected: false },
-      { id: 'latency_ms', name: 'Latency', sort: 'asc', selected: true },
-      { id: 'accuracy_ms', name: 'Accuracy', sort: 'desc', selected: false }
-    ],
-    rows: [
-      {
-        rank: 1,
-        nickname: 'Ada',
-        scores: [
-          { metric_id: 'runtime_ms', value: 92 },
-          { metric_id: 'latency_ms', value: 18 },
-          { metric_id: 'accuracy_ms', value: 96 }
-        ],
-        updated_at: '2026-03-31T09:00:00Z'
-      }
-    ]
-  },
-  accuracy_ms: {
-    lab_id: 'sorting',
-    selected_metric: 'accuracy_ms',
-    metrics: [
-      { id: 'runtime_ms', name: 'Runtime', sort: 'desc', selected: false },
-      { id: 'latency_ms', name: 'Latency', sort: 'asc', selected: false },
-      { id: 'accuracy_ms', name: 'Accuracy', sort: 'desc', selected: true }
-    ],
-    rows: [
-      {
-        rank: 1,
-        nickname: 'Cara',
-        scores: [
-          { metric_id: 'runtime_ms', value: 94 },
-          { metric_id: 'latency_ms', value: 22 },
-          { metric_id: 'accuracy_ms', value: 100 }
-        ],
-        updated_at: '2026-03-31T08:00:00Z'
-      }
-    ]
-  }
-};
-
-function makeResponse(payload: BoardPayload | { detail: string }, status = 200) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => payload,
-    text: async () => JSON.stringify(payload)
-  } as Response;
-}
-
-function makeLabResponse(payload: LabPayload, status = 200) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => payload,
-    text: async () => JSON.stringify(payload)
-  } as Response;
-}
-
-function makeBoardErrorResponse(
-  payload: { error: { code: string; message: string; request_id: string } },
-  status = 200
-) {
+function json(payload: unknown, status = 200) {
   return {
     ok: status >= 200 && status < 300,
     status,
@@ -237,29 +15,71 @@ function makeBoardErrorResponse(
 }
 
 async function flushPromises() {
-  await Promise.resolve();
-  await Promise.resolve();
+  for (let i = 0; i < 4; i++) {
+    await Promise.resolve();
+  }
   await nextTick();
 }
 
-async function waitForBodyText(text: string) {
-  for (let i = 0; i < 10; i += 1) {
-    await flushPromises();
-    if (document.body.textContent?.includes(text)) {
-      return;
+/** The API serialises the manifest with Go field names. */
+function labDetail(close = '2099-06-01T00:00:00Z'): LeaderboardLabDetail {
+  return {
+    id: 'sorting',
+    name: 'Sorting Lab',
+    manifest: {
+      Metrics: [
+        { ID: 'runtime_ms', Name: 'Runtime', Sort: 'asc', Unit: 'ms' },
+        { ID: 'latency_ms', Name: 'Latency', Sort: 'asc', Unit: 'ms' }
+      ],
+      Board: { RankBy: 'runtime_ms', Pick: false },
+      Schedule: { Open: '2026-01-01T00:00:00Z', Close: close }
     }
-  }
-  throw new Error(`Expected body text to include ${text}`);
+  };
 }
 
-async function mountBoard(labId = 'sorting') {
+const metrics = [
+  { id: 'runtime_ms', name: 'Runtime', sort: 'asc' as const },
+  { id: 'latency_ms', name: 'Latency', sort: 'asc' as const }
+];
+
+function board(selected: 'runtime_ms' | 'latency_ms', overrides: Partial<LeaderboardBoard> = {}): LeaderboardBoard {
+  const ada = { nickname: 'Ada', scores: [{ metric_id: 'runtime_ms', value: 80.5 }, { metric_id: 'latency_ms', value: 30 }], updated_at: '2026-03-31T09:00:00Z' };
+  const bob = { nickname: 'Bob', scores: [{ metric_id: 'runtime_ms', value: 88.25 }, { metric_id: 'latency_ms', value: 12 }], updated_at: '2026-03-31T10:00:00Z' };
+  const ordered = selected === 'runtime_ms' ? [ada, bob] : [bob, ada];
+  return {
+    lab_id: 'sorting',
+    selected_metric: selected,
+    rank_all: true,
+    metrics: metrics.map((metric) => ({ ...metric, selected: metric.id === selected })),
+    rows: ordered.map((row, index) => ({ ...row, rank: index + 1 })),
+    ...overrides
+  };
+}
+
+async function signIn(signedIn: boolean) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => (signedIn ? json({ user_id: 2, student_id: '2026002', nickname: 'Bob' }) : json({}, 401)))
+  );
+  await refreshSession();
+}
+
+async function mountBoard(lab: LeaderboardLabDetail | null = labDetail(), url = '/labs/sorting/board') {
+  window.history.replaceState({}, '', url);
   const el = document.createElement('div');
   document.body.appendChild(el);
-  const app = createApp(LeaderboardView, { labId });
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/labs/:labID/:tab', component: { render: () => null } }]
+  });
+  await router.push(url);
+  await router.isReady();
+  const app = createApp(defineComponent({ render: () => h(LeaderboardView, { labId: 'sorting', lab }) }));
+  app.use(router);
   app.mount(el);
   await flushPromises();
+  await flushPromises();
   return {
-    el,
     unmount() {
       app.unmount();
       el.remove();
@@ -267,333 +87,211 @@ async function mountBoard(labId = 'sorting') {
   };
 }
 
-function stubIntersectionObserver() {
-  const instances: Array<{ callback: IntersectionObserverCallback }> = [];
-  const spy = vi.fn((callback: IntersectionObserverCallback) => {
-    instances.push({ callback });
-    return {
-      observe: vi.fn(),
-      unobserve: vi.fn(),
-      disconnect: vi.fn()
-    } satisfies Partial<IntersectionObserver> as IntersectionObserver;
-  });
-  vi.stubGlobal('IntersectionObserver', spy);
-  return { instances, spy };
+function rowTexts() {
+  return Array.from(document.querySelectorAll('[data-testid="leaderboard-row"]')).map((row) => row.textContent ?? '');
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   document.body.innerHTML = '';
-  window.history.pushState({}, '', '/');
-  vi.useFakeTimers();
-  vi.setSystemTime(new Date('2026-05-01T00:00:00Z'));
+  await signIn(false);
 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  vi.useRealTimers();
 });
 
 describe('LeaderboardView', () => {
-  it('renders leaderboard rows', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url.includes('/api/labs/sorting/board')) {
-          return makeResponse(boardByMetric.runtime_ms);
-        }
-        expect(url).toContain('/api/labs/sorting');
-        return makeLabResponse(labPayload);
-      })
-    );
+  it('renders rows with metric units from the manifest', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(board('runtime_ms'))));
 
     const view = await mountBoard();
 
-    expect(document.body.textContent).toContain('CoLab 调度器竞赛');
-    expect(document.body.textContent).toContain('REMAINING');
-    expect(document.body.textContent).toContain('31d');
-    expect(document.body.textContent).toContain('CLOSES');
-    expect(document.body.textContent).toContain('06/01');
-    expect(document.body.textContent).toContain('Participants 2');
-    expect(document.body.textContent).toContain('Bob');
-    expect(document.body.textContent).toContain('88');
-    expect(document.body.textContent).toContain('35');
-    expect(document.body.textContent).toContain('Runtime');
-    expect(document.body.textContent).toContain('Latency');
-    expect(document.body.textContent).toContain('Last update');
-    expect(document.body.textContent).toContain('GET /api/labs/sorting/board');
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('2 人上榜');
+    expect(text).toContain('按 Runtime 从低到高');
+    expect(rowTexts()[0]).toContain('Ada');
+    expect(rowTexts()[0]).toContain('80.50ms');
+    expect(rowTexts()[1]).toContain('88.25ms');
 
     view.unmount();
   });
 
-  it('makes the context bar sticky only after scrolling into the table', async () => {
-    const io = stubIntersectionObserver();
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url.includes('/api/labs/sorting/board')) {
-          return makeResponse(boardByMetric.runtime_ms);
-        }
-        return makeLabResponse(labPayload);
-      })
-    );
-
-    const view = await mountBoard();
-    expect(io.spy).toHaveBeenCalledTimes(1);
-
-    const context = document.querySelector('.leaderboard-view__context') as HTMLElement | null;
-    expect(context).not.toBeNull();
-    expect(context!.classList.contains('leaderboard-view__context--sticky')).toBe(false);
-
-    io.instances[0]?.callback(
-      [
-        {
-          isIntersecting: false,
-          boundingClientRect: { top: -1 } as DOMRectReadOnly
-        } as IntersectionObserverEntry
-      ],
-      {} as IntersectionObserver
-    );
-    await nextTick();
-    expect(context!.classList.contains('leaderboard-view__context--sticky')).toBe(true);
-
-    io.instances[0]?.callback(
-      [
-        {
-          isIntersecting: true,
-          boundingClientRect: { top: 0 } as DOMRectReadOnly
-        } as IntersectionObserverEntry
-      ],
-      {} as IntersectionObserver
-    );
-    await nextTick();
-    expect(context!.classList.contains('leaderboard-view__context--sticky')).toBe(false);
-
-    view.unmount();
-  });
-
-  it('switches metrics when a tab is selected', async () => {
-    const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
+  it('switches metrics through the segmented control and keeps the choice in the URL', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes('by=latency_ms')) {
-        return makeResponse(boardByMetric.latency_ms);
-      }
-      if (url.includes('/board')) {
-        return makeResponse(boardByMetric.runtime_ms);
-      }
-      return makeLabResponse(labPayload);
+      return json(board(url.includes('by=latency_ms') ? 'latency_ms' : 'runtime_ms'));
     });
-    vi.stubGlobal('fetch', fetchSpy);
+    vi.stubGlobal('fetch', fetchMock);
 
     const view = await mountBoard();
-    const latencyTab = Array.from(document.querySelectorAll('button')).find((button) =>
-      button.textContent?.includes('Latency')
-    ) as HTMLButtonElement | undefined;
-
-    expect(latencyTab).toBeDefined();
-    latencyTab?.click();
-    await waitForBodyText('Ada');
-
-    expect(fetchSpy).toHaveBeenCalledTimes(4);
-    expect(document.body.textContent).toContain('Ada');
-    expect(document.body.textContent).toContain('18');
-
-    view.unmount();
-  });
-
-  it('ignores stale metric responses that resolve out of order', async () => {
-    const pending = new Map<string, (value: Response) => void>();
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        return new Promise<Response>((resolve) => {
-          if (url.includes('by=latency_ms')) {
-            pending.set('latency_ms', resolve);
-            return;
-          }
-          if (url.includes('by=accuracy_ms')) {
-            pending.set('accuracy_ms', resolve);
-            return;
-          }
-          if (url.endsWith('/api/labs/sorting')) {
-            resolve(makeLabResponse(labPayload));
-            return;
-          }
-          pending.set('runtime_ms', resolve);
-        });
-      })
+    const latencyTab = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(
+      (tab) => tab.textContent?.trim() === 'Latency'
     );
-
-    const view = await mountBoard();
-    pending.get('runtime_ms')?.(makeResponse(overlappingBoards.runtime_ms));
-    await waitForBodyText('Accuracy');
-
-    const latencyTab = Array.from(document.querySelectorAll('button')).find((button) =>
-      button.textContent?.includes('Latency')
-    ) as HTMLButtonElement | undefined;
-    const accuracyTab = Array.from(document.querySelectorAll('button')).find((button) =>
-      button.textContent?.includes('Accuracy')
-    ) as HTMLButtonElement | undefined;
-
-    expect(latencyTab).toBeDefined();
-    expect(accuracyTab).toBeDefined();
-
-    latencyTab?.click();
-    accuracyTab?.click();
+    latencyTab!.click();
+    await flushPromises();
     await flushPromises();
 
-    pending.get('accuracy_ms')?.(makeResponse(overlappingBoards.accuracy_ms));
-    await waitForBodyText('Cara');
-    expect(document.body.textContent).toContain('100');
-
-    pending.get('latency_ms')?.(makeResponse(overlappingBoards.latency_ms));
-    await waitForBodyText('Cara');
-    expect(document.body.textContent).toContain('100');
+    expect(fetchMock).toHaveBeenCalledWith('/api/labs/sorting/board?by=latency_ms', expect.any(Object));
+    expect(latencyTab!.getAttribute('aria-selected')).toBe('true');
+    expect(rowTexts()[0]).toContain('Bob');
+    expect(window.location.search).toBe('?by=latency_ms');
 
     view.unmount();
   });
 
-  it('shows an empty board state', async () => {
+  it('ignores a metric response that resolves after a newer one', async () => {
+    let resolveSlow: ((response: Response) => void) | null = null;
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('by=latency_ms')) {
+        return new Promise<Response>((resolve) => {
+          resolveSlow = resolve;
+        });
+      }
+      return Promise.resolve(json(board('runtime_ms')));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const view = await mountBoard();
+    const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    tabs.find((tab) => tab.textContent?.trim() === 'Latency')!.click();
+    await flushPromises();
+    tabs.find((tab) => tab.textContent?.trim() === 'Runtime')!.click();
+    await flushPromises();
+    resolveSlow!(json(board('latency_ms')));
+    await flushPromises();
+
+    expect(rowTexts()[0]).toContain('Ada');
+    expect(document.body.textContent).toContain('按 Runtime');
+
+    view.unmount();
+  });
+
+  it('shows an empty state when nobody is on the board yet', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(board('runtime_ms', { rows: [] }))));
+
+    const view = await mountBoard();
+
+    expect(document.querySelector('[data-testid="board-empty-state"]')).not.toBeNull();
+
+    view.unmount();
+  });
+
+  it('shows the hidden state before the board is public', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => json({ error: { code: 'lab_hidden', message: 'Leaderboard is hidden' } }, 404))
+    );
+
+    const view = await mountBoard(null);
+
+    expect(document.querySelector('[data-testid="board-hidden-state"]')).not.toBeNull();
+
+    view.unmount();
+  });
+
+  it('does not present an unknown lab as hidden', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({ error: { code: 'lab_not_found', message: 'Lab not found' } }, 404)));
+
+    const view = await mountBoard(null);
+
+    expect(document.querySelector('[data-testid="board-hidden-state"]')).toBeNull();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Lab not found');
+
+    view.unmount();
+  });
+
+  it('offers no metric switch for a single-metric lab', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => json(board('runtime_ms', { metrics: [{ ...metrics[0], selected: true }] })))
+    );
+
+    const view = await mountBoard();
+
+    expect(document.querySelector('[role="tablist"][aria-label="排序指标"]')).toBeNull();
+
+    view.unmount();
+  });
+
+  it('asks a signed-out visitor to sign in for their standing', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(board('runtime_ms'))));
+
+    const view = await mountBoard();
+
+    expect(document.querySelector('[data-testid="my-standing"]')?.textContent).toContain('登录后查看你的排名');
+
+    view.unmount();
+  });
+
+  it('shows the viewer rank, gap to the row above, latest submission and quota', async () => {
+    await signIn(true);
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/history')) {
+        return json({ submissions: [{ id: 's1', status: 'done', verdict: 'scored', created_at: '2026-03-31T10:00:00Z' }] });
+      }
+      const payload = board('runtime_ms', {
+        quota: { daily: 3, used: 1, left: 2, reset_hint: '00:00 Asia/Shanghai', bonus: { remaining: 1 } }
+      });
+      payload.rows[1].current_user = true;
+      return json(payload);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const view = await mountBoard();
+
+    const panel = document.querySelector('[data-testid="my-standing"]')?.textContent ?? '';
+    expect(panel).toContain('我的排名');
+    expect(panel).toContain('/ 2');
+    expect(panel).toContain('我的 Runtime');
+    expect(panel).toContain('88.25ms');
+    // Bob trails Ada by 88.25 - 80.5 on Runtime.
+    expect(panel).toContain('距第 1 名');
+    expect(panel).toContain('7.75ms');
+    expect(panel).toContain('已出分');
+    expect(panel).toContain('2 / 3');
+    expect(panel).toContain('另有 1 次额外次数');
+    expect(document.querySelector('.board-table__row--current')?.textContent).toContain('Bob');
+
+    view.unmount();
+  });
+
+  it('shows the leader their margin over second place', async () => {
+    await signIn(true);
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url.includes('/board')) {
-          return makeResponse({
-            ...boardByMetric.runtime_ms,
-            rows: []
-          });
-        }
-        return makeLabResponse(labPayload);
+        if (String(input).endsWith('/history')) return json({ submissions: [] });
+        const payload = board('runtime_ms');
+        payload.rows[0].current_user = true;
+        return json(payload);
       })
     );
 
     const view = await mountBoard();
 
-    expect(document.body.textContent).toContain('No leaderboard entries yet');
-    expect(document.querySelector('[role="tablist"]')).not.toBeNull();
-    expect(document.body.textContent).toContain('Runtime');
-    expect(document.body.textContent).toContain('Latency');
+    const panel = document.querySelector('[data-testid="my-standing"]')?.textContent ?? '';
+    expect(panel).toContain('领先第 2 名');
+    expect(panel).toContain('7.75ms');
 
     view.unmount();
   });
 
-  it('shows the hidden board state before visibility', async () => {
-    const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes('/board')) {
-        return makeBoardErrorResponse({
-          error: {
-            code: 'lab_hidden',
-            message: 'Leaderboard is hidden',
-            request_id: 'request-hidden'
-          }
-        }, 404);
-      }
-      return makeLabResponse(labPayload);
-    });
-    vi.stubGlobal('fetch', fetchSpy);
-
-    const view = await mountBoard('hidden');
-
-    expect(document.body.textContent).toContain('Leaderboard is hidden for now');
-
-    view.unmount();
-  });
-
-  it('does not misrepresent an unknown lab URL as hidden', async () => {
-    const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes('/board')) {
-        return makeBoardErrorResponse({
-          error: {
-            code: 'lab_not_found',
-            message: 'Lab not found',
-            request_id: 'request-missing'
-          }
-        }, 404);
-      }
-      return makeLabResponse(labPayload);
-    });
-    vi.stubGlobal('fetch', fetchSpy);
-
-    const view = await mountBoard('missing');
-
-    expect(document.body.textContent).not.toContain('Leaderboard is hidden for now');
-    expect(document.body.textContent).toContain('Lab not found');
-
-    view.unmount();
-  });
-
-  it('does not render metric tabs for a single-metric lab', async () => {
+  it('leaves the daily quota out once the lab has closed', async () => {
+    await signIn(true);
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url.includes('/board')) {
-          return makeResponse({
-            lab_id: 'local-smoke',
-            selected_metric: 'score',
-            metrics: [{ id: 'score', name: 'Score', sort: 'desc', selected: true }],
-            rows: [
-              {
-                rank: 1,
-                nickname: '哈基米',
-                scores: [{ metric_id: 'score', value: 95 }],
-                updated_at: '2026-04-01T06:00:32Z'
-              }
-            ]
-          });
-        }
-        return makeLabResponse({
-          id: 'local-smoke',
-          name: 'Local Smoke',
-          manifest: {
-            schedule: {
-              close: '2027-01-01T00:00:00Z'
-            }
-          }
-        });
-      })
+      vi.fn(async (input: RequestInfo | URL) =>
+        String(input).endsWith('/history')
+          ? json({ submissions: [] })
+          : json(board('runtime_ms', { quota: { daily: 3, used: 0, left: 3, reset_hint: '00:00 Asia/Shanghai' } }))
+      )
     );
 
-    const view = await mountBoard('local-smoke');
+    const view = await mountBoard(labDetail('2026-02-01T00:00:00Z'));
 
-    expect(document.querySelector('[role="tablist"]')).toBeNull();
-    expect(document.body.textContent).toContain('Local Smoke');
-    expect(document.body.textContent).toContain('Score');
-
-    view.unmount();
-  });
-
-  it('renders viewer quota and saves track updates', async () => {
-    const fetchSpy = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url.includes('/api/labs/sorting/board')) {
-        return makeResponse({
-          ...boardByMetric.runtime_ms,
-          quota: {
-            daily: 3,
-            used: 1,
-            left: 2,
-            reset_hint: '00:00 Asia/Shanghai'
-          },
-          rows: boardByMetric.runtime_ms.rows
-        });
-      }
-      if (url.endsWith('/api/labs/sorting') && (!init || !init.method)) {
-        return makeLabResponse(labPayload);
-      }
-      throw new Error(`unexpected fetch ${url}`);
-    });
-    vi.stubGlobal('fetch', fetchSpy);
-
-    const view = await mountBoard();
-
-    expect(document.body.textContent).toContain('2 left today');
-    expect(document.body.textContent).toContain('My history');
+    expect(document.querySelector('[data-testid="my-standing"]')?.textContent).not.toContain('今日剩余');
 
     view.unmount();
   });

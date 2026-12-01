@@ -42,48 +42,14 @@ export interface LeaderboardBoard {
   quota?: QuotaSummary;
 }
 
-export interface LabManifestMetric {
-  id: string;
-  name: string;
-  sort: LeaderboardMetricSort;
-  unit?: string;
-}
-
-export interface LabManifestSchedule {
-  visible?: string;
-  open?: string;
-  close?: string;
-  // API payloads coming from Go structs may use exported field names.
-  Visible?: string;
-  Open?: string;
-  Close?: string;
-}
-
-export interface LabManifestBoard {
-  pick?: boolean;
-  rank_by?: string;
-  Pick?: boolean;
-  RankBy?: string;
-}
-
+/** Manifest projection as the API serialises it (Go field names, no JSON tags). */
 export interface LabManifest {
-  lab?: {
-    tags?: Record<string, string>;
-  };
-  board?: LabManifestBoard;
-  schedule?: LabManifestSchedule;
-  metrics?: LabManifestMetric[];
-  // API payloads coming from Go structs may use exported field names.
-  Lab?: {
-    Tags?: Record<string, string>;
-  };
-  Board?: LabManifestBoard;
-  Schedule?: LabManifestSchedule;
-  Metrics?: Array<{ ID: string; Name: string; Sort: LeaderboardMetricSort; Unit?: string }>;
-  Submit?: {
-    Files?: string[];
-    MaxSize?: string;
-  };
+  Lab?: { ID?: string; Name?: string; Tags?: Record<string, string> | null };
+  Submit?: { Files?: string[] | null; MaxSize?: string };
+  Quota?: { Daily?: number };
+  Metrics?: Array<{ ID: string; Name: string; Sort: LeaderboardMetricSort; Unit?: string }> | null;
+  Board?: { RankBy?: string; Pick?: boolean };
+  Schedule?: { Visible?: string; Open?: string; Close?: string };
 }
 
 export interface LeaderboardLabDetail {
@@ -92,12 +58,4 @@ export interface LeaderboardLabDetail {
   manifest?: LabManifest;
 }
 
-export interface PublicLab {
-  id: string;
-  name: string;
-  manifest?: LabManifest & {
-    submit?: {
-      files?: string[];
-    };
-  };
-}
+export type PublicLab = LeaderboardLabDetail;

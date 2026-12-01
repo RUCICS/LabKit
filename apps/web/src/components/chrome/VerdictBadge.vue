@@ -2,74 +2,32 @@
 import { computed } from 'vue';
 
 const props = defineProps<{
+  /** A submission verdict, or its status while no verdict exists yet. */
   value: string;
 }>();
 
-const tone = computed(() => {
-  switch (props.value) {
-    case 'scored':
-      return 'scored';
-    case 'build_failed':
-      return 'build-failed';
-    case 'rejected':
-      return 'rejected';
-    case 'error':
-    case 'timeout':
-      return 'error';
-    case 'running':
-      return 'running';
-    default:
-      return 'queued';
-  }
-});
+const VERDICTS: Record<string, { label: string; tone: string; live?: boolean }> = {
+  scored: { label: '已出分', tone: 'success' },
+  // Only a status, no verdict: it may have failed, so stay neutral.
+  done: { label: '已完成', tone: 'muted' },
+  build_failed: { label: '编译失败', tone: 'danger' },
+  rejected: { label: '未通过', tone: 'warning' },
+  error: { label: '评测出错', tone: 'danger' },
+  timeout: { label: '评测超时', tone: 'danger' },
+  running: { label: '评测中', tone: 'accent', live: true },
+  queued: { label: '排队中', tone: 'muted', live: true }
+};
+
+const verdict = computed(() => VERDICTS[props.value] ?? { label: props.value, tone: 'muted' });
 </script>
 
 <template>
-  <span class="verdict-badge" :data-tone="tone">{{ value }}</span>
+  <span
+    class="pill"
+    :class="[`pill--${verdict.tone}`, { 'pill--live': verdict.live }]"
+    :data-verdict="value"
+  >
+    <span class="pill__dot" aria-hidden="true" />
+    {{ verdict.label }}
+  </span>
 </template>
-
-<style scoped>
-.verdict-badge {
-  display: inline-flex;
-  align-items: center;
-  min-height: 26px;
-  padding: 0 10px;
-  border: 1px solid var(--border-default);
-  border-radius: 6px;
-  background: var(--bg-elevated);
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.verdict-badge[data-tone='scored'] {
-  color: var(--color-scored);
-  border-color: rgba(52, 211, 153, 0.15);
-  background: rgba(52, 211, 153, 0.08);
-}
-
-.verdict-badge[data-tone='build-failed'],
-.verdict-badge[data-tone='error'] {
-  color: var(--color-build-failed);
-  border-color: rgba(248, 113, 113, 0.15);
-  background: rgba(248, 113, 113, 0.08);
-}
-
-.verdict-badge[data-tone='rejected'] {
-  color: var(--color-rejected);
-  border-color: rgba(251, 146, 60, 0.15);
-  background: rgba(251, 146, 60, 0.08);
-}
-
-.verdict-badge[data-tone='running'] {
-  color: var(--track-latency);
-  border-color: rgba(6, 182, 212, 0.15);
-  background: rgba(6, 182, 212, 0.08);
-}
-
-.verdict-badge[data-tone='queued'] {
-  color: var(--text-secondary);
-}
-</style>

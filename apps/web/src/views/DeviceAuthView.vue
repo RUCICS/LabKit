@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue';
-import { ShieldCheck, SquareTerminal } from 'lucide-vue-next';
 
 const rawQueryCode = (new URLSearchParams(window.location.search).get('user_code') ?? '')
   .replace(/[^a-zA-Z0-9]/g, '')
@@ -112,399 +111,114 @@ function handleSubmit(event: Event) {
 </script>
 
 <template>
-  <main class="device-auth-page">
-    <div class="auth-card">
-      <div class="auth-logo">
-        <div class="logo-icon"><ShieldCheck :size="20" :stroke-width="2.4" /></div>
-        <span class="logo-text">LabKit</span>
+  <main class="auth">
+    <section class="auth__card">
+      <div class="auth__brand"><span class="topnav__logo" aria-hidden="true">L</span>LabKit</div>
+      <div>
+        <h1 class="auth__title">授权命令行设备</h1>
+        <p class="auth__desc">输入终端里 <code>labkit auth</code> 显示的 8 位验证码。</p>
       </div>
-
-      <div class="auth-form">
-        <h1 class="auth-title">设备授权</h1>
-        <p class="auth-desc">
-          请输入终端中 <code>labkit auth</code> 显示的验证码
-        </p>
-
-        <form @submit="handleSubmit">
-          <div class="code-group">
-            <div class="code-half">
-              <input
+      <form class="device-auth__form" @submit="handleSubmit">
+        <div class="code-group">
+          <input
                 v-for="index in 4"
                 :key="index - 1"
                 :ref="setInputRef(index - 1)"
                 class="code-input"
-                :class="{
-                  filled: code[index - 1] !== '',
-                  error: errorMessage !== '',
-                  active: activeIndex === index - 1
-                }"
+                :class="{ filled: code[index - 1] !== '', error: errorMessage !== '' }"
                 data-testid="user-code-cell"
                 type="text"
                 maxlength="1"
                 autocomplete="off"
+                :aria-label="`验证码第 ${index} 位`"
                 :value="code[index - 1]"
                 @focus="focusInput(index - 1)"
                 @input="handleInput(index - 1, $event)"
                 @keydown="handleKeydown(index - 1, $event)"
                 @paste="handlePaste(index - 1, $event)"
               />
-            </div>
-            <span class="code-sep">–</span>
-            <div class="code-half">
-              <input
+          <span class="code-sep" aria-hidden="true">–</span>
+          <input
                 v-for="index in 4"
-                :key="index + 3"
-                :ref="setInputRef(index + 3)"
+                :key="4 + index - 1"
+                :ref="setInputRef(4 + index - 1)"
                 class="code-input"
-                :class="{
-                  filled: code[index + 3] !== '',
-                  error: errorMessage !== '',
-                  active: activeIndex === index + 3
-                }"
+                :class="{ filled: code[4 + index - 1] !== '', error: errorMessage !== '' }"
                 data-testid="user-code-cell"
                 type="text"
                 maxlength="1"
                 autocomplete="off"
-                :value="code[index + 3]"
-                @focus="focusInput(index + 3)"
-                @input="handleInput(index + 3, $event)"
-                @keydown="handleKeydown(index + 3, $event)"
-                @paste="handlePaste(index + 3, $event)"
+                :aria-label="`验证码第 ${4 + index} 位`"
+                :value="code[4 + index - 1]"
+                @focus="focusInput(4 + index - 1)"
+                @input="handleInput(4 + index - 1, $event)"
+                @keydown="handleKeydown(4 + index - 1, $event)"
+                @paste="handlePaste(4 + index - 1, $event)"
               />
-            </div>
-          </div>
-
-          <button class="auth-submit" :class="{ loading: isSubmitting }" :disabled="codeLength < 8 || isSubmitting" type="submit">
-            确认授权
-          </button>
-          <div class="auth-message" :class="{ error: errorMessage }">{{ errorMessage }}</div>
-        </form>
-      </div>
-
-    </div>
-
-    <div class="terminal-hint">
-      <SquareTerminal :size="13" :stroke-width="2.2" aria-hidden="true" />
-      <span class="hint-cmd">labkit auth</span>
-    </div>
+        </div>
+        <button class="button button--primary auth__wide" :disabled="codeLength < 8 || isSubmitting" type="submit">
+          {{ isSubmitting ? '正在跳转…' : '确认授权' }}
+        </button>
+        <p v-if="errorMessage" class="notice notice--danger" role="alert">{{ errorMessage }}</p>
+      </form>
+      <p class="auth__foot">授权后，该设备的公钥会绑定到你的学号，可以在「个人设置」里查看。</p>
+    </section>
   </main>
 </template>
 
 <style scoped>
-.device-auth-page {
-  min-height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-}
-
-.device-auth-page::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  background:
-    linear-gradient(rgba(148, 163, 194, 0.025) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(148, 163, 194, 0.025) 1px, transparent 1px);
-  background-size: 48px 48px;
-  animation: gridDrift 20s linear infinite;
-  pointer-events: none;
-}
-
-.device-auth-page::after {
-  content: '';
-  position: fixed;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -60%);
-  width: 600px;
-  height: 400px;
-  background: radial-gradient(ellipse, color-mix(in srgb, var(--accent) 25%, transparent) 0%, transparent 70%);
-  opacity: 0.2;
-  pointer-events: none;
-}
-
-.auth-card {
-  position: relative;
-  z-index: 1;
-  width: 100%;
-  max-width: 440px;
-  padding: 0 24px;
-  animation: cardEnter 0.5s ease both;
-}
-
-.auth-logo {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  margin-bottom: 48px;
-}
-
-.logo-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 6px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--accent);
-  color: var(--text-inverse);
-}
-
-.logo-text {
-  font-family: var(--font-mono);
-  font-size: 1.4rem;
-  font-weight: 700;
-  letter-spacing: -0.03em;
-}
-
-.auth-form {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: 10px;
-  padding: 36px 32px;
-  text-align: center;
-}
-
-.auth-title {
-  font-family: var(--font-mono);
-  font-size: 1rem;
-  font-weight: 600;
-  margin-bottom: 6px;
-  letter-spacing: -0.02em;
-}
-
-.auth-desc {
-  font-size: 0.85rem;
-  color: var(--text-secondary);
-  margin-bottom: 32px;
-  line-height: 1.5;
-}
-
-.auth-desc code {
-  font-family: var(--font-mono);
-  font-size: 0.8rem;
-  background: var(--bg-elevated);
-  padding: 2px 6px;
-  border-radius: 3px;
-  color: var(--text-primary);
-  border: 1px solid var(--border-subtle);
+.device-auth__form {
+  display: grid;
+  gap: 16px;
 }
 
 .code-group {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
-  margin-bottom: 28px;
-  width: 100%;
-}
-
-.code-half {
-  flex: 1 1 0;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
-  min-width: 0;
 }
 
 .code-sep {
-  font-family: var(--font-mono);
-  font-size: 1.5rem;
-  font-weight: 300;
-  color: var(--text-tertiary);
-  margin: 0 4px;
-  user-select: none;
+  padding: 0 2px;
+  color: var(--text-3);
 }
 
 .code-input {
-  width: 100%;
-  height: 56px;
-  background: var(--bg-root);
-  border: 1.5px solid var(--border-strong);
-  border-radius: 6px;
+  width: 0;
+  min-width: 0;
+  max-width: 44px;
+  flex: 1 1 0;
+  height: 48px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
   font-family: var(--font-mono);
-  font-size: 1.4rem;
-  font-weight: 700;
-  color: var(--text-primary);
+  font-size: 20px;
+  font-weight: 600;
   text-align: center;
   text-transform: uppercase;
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms var(--ease-out);
+}
+
+.code-input:focus {
   outline: none;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
-  caret-color: var(--accent);
-}
-
-.code-input::placeholder {
-  color: var(--text-tertiary);
-  opacity: 0.4;
-  font-weight: 400;
-}
-
-.code-input.active {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent), 0 0 20px color-mix(in srgb, var(--accent) 12%, transparent);
-  background: var(--bg-elevated);
-}
-
-.code-input.filled {
-  border-color: rgba(148, 163, 194, 0.3);
-  background: var(--bg-elevated);
-}
-
-.code-input.error {
-  border-color: var(--color-error);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-error) 12%, transparent);
-  animation: inputShake 0.4s ease;
-}
-
-.auth-submit {
-  width: 100%;
-  padding: 12px 24px;
-  font-family: var(--font-mono);
-  font-size: 0.85rem;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--text-inverse);
-  background: var(--accent);
-  border: none;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: filter 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
-  position: relative;
-  overflow: hidden;
-}
-
-.auth-submit:hover:not(:disabled) {
-  filter: brightness(1.1);
-  transform: translateY(-1px);
-  box-shadow: 0 4px 16px color-mix(in srgb, var(--accent) 30%, transparent);
-}
-
-.auth-submit:active:not(:disabled) {
-  transform: translateY(1px) scale(0.98);
-}
-
-.auth-submit:focus-visible {
-  outline: none;
   box-shadow: var(--focus-ring);
 }
 
-.auth-submit:disabled {
-  opacity: 0.3;
-  cursor: not-allowed;
+.code-input.filled {
+  animation: cell-fill 180ms var(--ease-out);
 }
 
-.auth-submit.loading {
-  color: transparent;
-  pointer-events: none;
+.code-input.error {
+  border-color: var(--danger);
 }
 
-.auth-submit.loading::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 18px;
-  height: 18px;
-  margin: -9px 0 0 -9px;
-  border: 2px solid var(--text-inverse);
-  border-top-color: transparent;
-  border-radius: 50%;
-  animation: spin 0.6s linear infinite;
-}
-
-.auth-message {
-  margin-top: 16px;
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  color: var(--text-tertiary);
-  min-height: 20px;
-  transition: color 0.2s ease;
-}
-
-.auth-message.error {
-  color: var(--color-error);
-}
-
-.terminal-hint {
-  position: fixed;
-  bottom: 24px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 1;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: 6px;
-  padding: 10px 16px;
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  color: var(--text-tertiary);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  animation: hintEnter 0.5s ease 0.3s both;
-  white-space: nowrap;
-}
-
-.hint-cmd {
-  color: var(--text-secondary);
-}
-
-@keyframes gridDrift {
-  0% { background-position: 0 0, 0 0; }
-  100% { background-position: 48px 48px, 48px 48px; }
-}
-
-@keyframes cardEnter {
-  from { opacity: 0; transform: translateY(12px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes inputShake {
-  0%, 100% { transform: translateX(0); }
-  20%, 60% { transform: translateX(-4px); }
-  40%, 80% { transform: translateX(4px); }
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
-@keyframes hintEnter {
-  from { opacity: 0; transform: translateX(-50%) translateY(8px); }
-  to { opacity: 1; transform: translateX(-50%) translateY(0); }
-}
-
-@media (max-width: 480px) {
-  .auth-card {
-    padding: 0 16px;
-  }
-
-  .auth-form {
-    padding: 28px 20px;
-  }
-
-  .code-input {
-    height: 50px;
-    font-size: 1.2rem;
-  }
-
-  .code-sep {
-    font-size: 1.2rem;
-    margin: 0 2px;
-  }
-
-  .code-half {
-    gap: 5px;
-  }
-
-  .terminal-hint {
-    display: none;
-  }
-
-  .auth-logo {
-    margin-bottom: 36px;
+@keyframes cell-fill {
+  50% {
+    transform: scale(1.06);
   }
 }
 </style>

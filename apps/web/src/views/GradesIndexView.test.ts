@@ -88,7 +88,7 @@ describe('GradesIndexView', () => {
 
     const view = await mountIndex();
 
-    expect(document.body.textContent).toContain('请先登录');
+    expect(document.body.textContent).toContain('登录后查看成绩');
 
     view.unmount();
   });

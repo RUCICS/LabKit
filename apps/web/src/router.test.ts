@@ -83,4 +83,24 @@ describe('router', () => {
     expect(router.currentRoute.value.name).toBe('lab-grade');
     expect(router.currentRoute.value.params.labID).toBe('colab-2026-p2');
   });
+
+  it('opens a lab on its leaderboard tab', async () => {
+    const router = createAppRouter(createMemoryHistory());
+
+    await router.push('/labs/perf-p1-edge');
+    await router.isReady();
+
+    expect(router.currentRoute.value.name).toBe('leaderboard');
+    expect(router.currentRoute.value.path).toBe('/labs/perf-p1-edge/board');
+  });
+
+  it('routes the submit page outside the lab tabs', async () => {
+    const router = createAppRouter(createMemoryHistory());
+
+    await router.push('/labs/perf-p1-edge/submit');
+    await router.isReady();
+
+    expect(router.currentRoute.value.name).toBe('submit');
+    expect(router.currentRoute.value.matched).toHaveLength(1);
+  });
 });

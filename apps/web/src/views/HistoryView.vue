@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import QuotaSummaryBar from '../components/chrome/QuotaSummaryBar.vue';
-import SubmitPanel from '../components/submit/SubmitPanel.vue';
-import StatusBadge from '../components/chrome/StatusBadge.vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { RouterLink, useRoute } from 'vue-router';
 import VerdictBadge from '../components/chrome/VerdictBadge.vue';
 import type { LeaderboardLabDetail, QuotaSummary } from '../components/board/types';
 import { readAPIError } from '../lib/http';
-import { getLabPhase, getLabSchedule, labPhaseLabel } from '../lib/labs';
+import { formatQuotaSummary, formatScore, formatShortTime, getLabMetrics, metricDecimals, type LabMetric } from '../lib/labs';
+import { login } from '../lib/session';
+
+type Score = { metric_id: string; value: number };
 
 type HistoryItem = {
   id: string;
@@ -15,6 +16,7 @@ type HistoryItem = {
   message?: string;
   created_at: string;
   finished_at?: string;
+  scores?: Score[];
 };
 
 type SubmissionDetail = HistoryItem & {
@@ -22,28 +24,72 @@ type SubmissionDetail = HistoryItem & {
     format?: string;
     content?: string;
   };
-  scores?: Array<{ metric_id: string; value: number }>;
-  quota?: QuotaSummary;
 };
 
 const props = defineProps<{
   labId: string;
+  lab: LeaderboardLabDetail | null;
 }>();
 
+const route = useRoute();
 const history = ref<HistoryItem[]>([]);
 const details = ref<Record<string, SubmissionDetail>>({});
 const expandedId = ref('');
-const loading = ref(true);
-const error = ref<string | null>(null);
+const state = ref<'loading' | 'ready' | 'unauthorized' | 'error'>('loading');
+const error = ref('');
 const detailError = ref<string | null>(null);
 const detailLoadingId = ref('');
 const quota = ref<QuotaSummary | null>(null);
-const lab = ref<LeaderboardLabDetail | null>(null);
 
-const labTitle = computed(() => lab.value?.name?.trim() || props.labId);
-const phase = computed(() => (lab.value ? getLabPhase(getLabSchedule(lab.value.manifest)) : 'open'));
-const submitFiles = computed(() => lab.value?.manifest?.Submit?.Files ?? []);
-const submitMaxSize = computed(() => lab.value?.manifest?.Submit?.MaxSize);
+/** The submission just made from the submit page, highlighted on arrival. */
+const freshId = computed(() => (typeof route.query.submitted === 'string' ? route.query.submitted : ''));
+
+const metrics = computed(() => getLabMetrics(props.lab?.manifest));
+const primaryMetric = computed<LabMetric | null>(() => {
+  const rankBy = props.lab?.manifest?.Board?.RankBy;
+  return metrics.value.find((metric) => metric.id === rankBy) ?? metrics.value[0] ?? null;
+});
+
+const best = computed(() => {
+  const metric = primaryMetric.value;
+  if (!metric) return null;
+  const values = history.value
+    .map((item) => item.scores?.find((score) => score.metric_id === metric.id)?.value)
+    .filter((value): value is number => typeof value === 'number');
+  if (!values.length) return null;
+  return metric.sort === 'asc' ? Math.min(...values) : Math.max(...values);
+});
+
+const decimalsByMetric = computed(() => {
+  const values = new Map<string, number[]>();
+  for (const item of history.value) {
+    for (const score of item.scores ?? []) {
+      values.set(score.metric_id, [...(values.get(score.metric_id) ?? []), score.value]);
+    }
+  }
+  return Object.fromEntries([...values].map(([metricId, list]) => [metricId, metricDecimals(list)]));
+});
+
+function formatMetric(metricId: string, value: number) {
+  return formatScore(value, decimalsByMetric.value[metricId] ?? 2);
+}
+
+function metricLabel(metricId: string) {
+  return metrics.value.find((metric) => metric.id === metricId)?.name ?? metricId;
+}
+
+function metricUnit(metricId: string) {
+  return metrics.value.find((metric) => metric.id === metricId)?.unit ?? '';
+}
+
+function isPending(item: HistoryItem) {
+  return item.status === 'queued' || item.status === 'running';
+}
+
+function resultLine(item: HistoryItem) {
+  if (isPending(item)) return item.status === 'queued' ? '排队中，稍后开始评测…' : '正在评测，完成后自动更新…';
+  return item.message && item.message !== 'scored' ? item.message : '';
+}
 
 // While any submission is still being evaluated, re-fetch quietly so its
 // verdict shows up without a manual reload.
@@ -59,43 +105,9 @@ function stopPolling() {
 
 function schedulePollIfPending() {
   stopPolling();
-  if (history.value.some((item) => item.status === 'queued' || item.status === 'running')) {
+  if (history.value.some(isPending)) {
     pollTimer = setTimeout(() => void loadHistory({ silent: true }), POLL_INTERVAL_MS);
   }
-}
-
-function onSubmitted(nextQuota: QuotaSummary | null) {
-  if (nextQuota) {
-    quota.value = nextQuota;
-  }
-  void loadHistory({ silent: true });
-}
-
-function formatTime(value?: string) {
-  const date = new Date(value ?? '');
-  if (Number.isNaN(date.getTime())) {
-    return '—';
-  }
-  return new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit'
-  }).format(date);
-}
-
-function formatScore(value: number) {
-  return new Intl.NumberFormat('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
-  }).format(value);
-}
-
-function detailToggleLabel(item: HistoryItem) {
-  if (expandedId.value === item.id) {
-    return 'Hide detail';
-  }
-  return 'Expand detail';
 }
 
 function escapeHTML(value: string) {
@@ -105,6 +117,23 @@ function escapeHTML(value: string) {
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
+}
+
+/** Evaluators report timings as Markdown pipe tables: header, separator, rows. */
+function isPipeTable(block: string) {
+  const lines = block.split('\n').map((line) => line.trim());
+  return lines.length >= 2 && lines.every((line) => line.startsWith('|')) && /^\|[\s:|-]+\|$/.test(lines[1]);
+}
+
+function renderPipeTable(block: string) {
+  const rows = block
+    .split('\n')
+    .map((line) => line.trim().replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim()));
+  const [head, , ...body] = rows;
+  const cells = (row: string[], tag: string) => row.map((cell) => `<${tag}>${cell}</${tag}>`).join('');
+  return `<table><thead><tr>${cells(head, 'th')}</tr></thead><tbody>${body
+    .map((row) => `<tr>${cells(row, 'td')}</tr>`)
+    .join('')}</tbody></table>`;
 }
 
 function renderDetail(detail?: SubmissionDetail['detail']) {
@@ -119,18 +148,11 @@ function renderDetail(detail?: SubmissionDetail['detail']) {
     .split(/\n{2,}/)
     .map((block) => {
       const trimmed = block.trim();
-      if (trimmed.startsWith('### ')) {
-        return `<h3>${trimmed.slice(4)}</h3>`;
-      }
-      if (trimmed.startsWith('## ')) {
-        return `<h2>${trimmed.slice(3)}</h2>`;
-      }
-      if (trimmed.startsWith('# ')) {
-        return `<h1>${trimmed.slice(2)}</h1>`;
-      }
-      if (trimmed.includes('|')) {
-        return `<pre>${trimmed}</pre>`;
-      }
+      if (trimmed.startsWith('### ')) return `<h4>${trimmed.slice(4)}</h4>`;
+      if (trimmed.startsWith('## ')) return `<h3>${trimmed.slice(3)}</h3>`;
+      if (trimmed.startsWith('# ')) return `<h3>${trimmed.slice(2)}</h3>`;
+      if (isPipeTable(trimmed)) return renderPipeTable(trimmed);
+      if (trimmed.includes('|')) return `<pre>${trimmed}</pre>`;
       return `<p>${trimmed.replaceAll('\n', '<br>')}</p>`;
     })
     .join('');
@@ -138,31 +160,25 @@ function renderDetail(detail?: SubmissionDetail['detail']) {
 
 async function loadHistory(options: { silent?: boolean } = {}) {
   if (!options.silent) {
-    loading.value = true;
+    state.value = 'loading';
   }
-  error.value = null;
   try {
-    const [historyResponse, labResponse] = await Promise.all([
-      fetch(`/api/labs/${encodeURIComponent(props.labId)}/history`, { credentials: 'include' }),
-      fetch(`/api/labs/${encodeURIComponent(props.labId)}`)
-    ]);
-    if (!historyResponse.ok) {
-      throw new Error(await readAPIError(historyResponse, 'Failed to load history'));
+    const response = await fetch(`/api/labs/${encodeURIComponent(props.labId)}/history`, { credentials: 'include' });
+    if (response.status === 401) {
+      state.value = 'unauthorized';
+      return;
     }
-    if (!labResponse.ok) {
-      throw new Error(await readAPIError(labResponse, 'Failed to load lab'));
+    if (!response.ok) {
+      throw new Error(await readAPIError(response, '提交记录加载失败'));
     }
-    const historyPayload = (await historyResponse.json()) as {
-      submissions?: HistoryItem[];
-      quota?: QuotaSummary;
-    };
-    const nextHistory = historyPayload.submissions ?? [];
+    const payload = (await response.json()) as { submissions?: HistoryItem[]; quota?: QuotaSummary };
+    const nextHistory = payload.submissions ?? [];
     const changed = nextHistory.filter((item) => {
       const cached = details.value[item.id];
       return cached !== undefined && cached.status !== item.status;
     });
     history.value = nextHistory;
-    quota.value = historyPayload.quota ?? null;
+    quota.value = payload.quota ?? null;
     // A detail fetched while the submission was pending lacks its verdict
     // and scores; drop it, and refetch the one that is open.
     if (changed.length > 0) {
@@ -176,12 +192,11 @@ async function loadHistory(options: { silent?: boolean } = {}) {
         void fetchDetail(open.id);
       }
     }
-    lab.value = (await labResponse.json()) as LeaderboardLabDetail;
+    state.value = 'ready';
     schedulePollIfPending();
   } catch (requestError) {
-    error.value = requestError instanceof Error ? requestError.message : 'Failed to load history';
-  } finally {
-    loading.value = false;
+    error.value = requestError instanceof Error ? requestError.message : '提交记录加载失败';
+    state.value = 'error';
   }
 }
 
@@ -205,280 +220,336 @@ async function fetchDetail(id: string) {
       credentials: 'include'
     });
     if (!response.ok) {
-      throw new Error(await readAPIError(response, 'Failed to load submission detail'));
+      throw new Error(await readAPIError(response, '提交详情加载失败'));
     }
-    details.value = {
-      ...details.value,
-      [id]: (await response.json()) as SubmissionDetail
-    };
+    details.value = { ...details.value, [id]: (await response.json()) as SubmissionDetail };
   } catch (requestError) {
-    detailError.value =
-      requestError instanceof Error ? requestError.message : 'Failed to load submission detail';
+    detailError.value = requestError instanceof Error ? requestError.message : '提交详情加载失败';
   } finally {
     detailLoadingId.value = '';
   }
 }
 
-onMounted(() => {
-  void loadHistory();
-});
+watch(() => props.labId, () => void loadHistory(), { immediate: true });
 
 onBeforeUnmount(stopPolling);
 </script>
 
 <template>
-  <main class="page-shell history-view" data-testid="page-shell">
-    <section class="history-view__hero" v-if="lab">
-      <div class="history-view__title-block">
-        <div class="history-view__eyebrow">
-          <span>My submissions</span>
-          <StatusBadge :label="labPhaseLabel(phase)" :tone="phase" />
-        </div>
-        <h1 class="history-view__title">{{ labTitle }}</h1>
-        <p class="history-view__subtitle">{{ props.labId }}</p>
-      </div>
-      <div class="history-view__meta">
-        <QuotaSummaryBar :quota="quota" />
-        <a class="button button--secondary" :href="`/labs/${props.labId}/board`">View board</a>
-      </div>
+  <section class="history-view">
+    <div v-if="state === 'loading'" class="history-view__skeleton" aria-busy="true" aria-label="正在加载提交记录">
+      <div v-for="index in 6" :key="index" class="skeleton" />
+    </div>
+
+    <p v-else-if="state === 'error'" class="notice notice--danger" role="alert">{{ error }}</p>
+
+    <section v-else-if="state === 'unauthorized'" class="state">
+      <p class="state__title">登录后查看你的提交记录</p>
+      <p class="state__desc">网页和命令行的提交都会显示在这里。</p>
+      <button type="button" class="button button--primary" @click="login()">登录</button>
     </section>
 
-    <SubmitPanel
-      v-if="lab && !error && submitFiles.length > 0"
-      :lab-id="props.labId"
-      :files="submitFiles"
-      :max-size="submitMaxSize"
-      :open="phase === 'open'"
-      @submitted="onSubmitted"
-    />
+    <section v-else-if="history.length === 0" class="state" data-testid="history-empty">
+      <p class="state__title">还没有提交</p>
+      <p class="state__desc">在网页上提交，或在终端里运行 <code>labkit submit</code>。</p>
+      <RouterLink :to="`/labs/${encodeURIComponent(labId)}/submit`" class="button button--primary">提交新版本</RouterLink>
+    </section>
 
-    <section class="history-view__content">
-      <p v-if="loading" class="history-view__status">Loading submission history…</p>
-      <p v-else-if="error" class="history-view__status">{{ error }}</p>
-      <p v-else-if="history.length === 0" class="history-view__status">No submissions yet.</p>
-      <div v-else class="history-view__timeline">
-        <article v-for="item in history" :key="item.id" class="history-view__item">
-          <div class="history-view__item-head">
-            <div class="history-view__item-copy">
-              <h2>Submission {{ item.id.slice(0, 8) }}</h2>
-              <p>{{ formatTime(item.finished_at || item.created_at) }}</p>
-            </div>
+    <template v-else>
+      <div class="toolbar">
+        <span>
+          共 {{ history.length }} 次<template v-if="best !== null && primaryMetric">
+            · 最佳 <b class="num">{{ formatMetric(primaryMetric.id, best) }}{{ primaryMetric.unit }}</b></template>
+        </span>
+        <span class="muted">
+          {{ formatQuotaSummary(quota) }}<template v-if="quota?.bonus?.remaining"> · 额外 {{ quota.bonus.remaining }} 次</template>
+        </span>
+      </div>
+
+      <TransitionGroup tag="ul" name="row" class="history-list">
+        <li
+          v-for="item in history"
+          :key="item.id"
+          class="history-item"
+          :class="{ 'history-item--fresh': item.id === freshId, 'history-item--open': expandedId === item.id }"
+          data-testid="history-item"
+        >
+          <button
+            type="button"
+            class="history-item__row"
+            :aria-expanded="expandedId === item.id"
+            :disabled="detailLoadingId === item.id"
+            @click="toggleDetail(item)"
+          >
             <VerdictBadge :value="item.verdict || item.status" />
-          </div>
+            <span class="history-item__result">
+              <template v-if="item.scores?.length">
+                <span v-for="score in item.scores" :key="score.metric_id" class="history-item__score">
+                  {{ metricLabel(score.metric_id) }}
+                  <b class="num">{{ formatMetric(score.metric_id, score.value) }}{{ metricUnit(score.metric_id) }}</b>
+                </span>
+                <span v-if="best !== null && primaryMetric && item.scores.some((s) => s.metric_id === primaryMetric!.id && s.value === best)" class="history-item__best">最佳</span>
+              </template>
+              <span v-else class="history-item__message" :class="{ mono: item.verdict === 'build_failed' }">{{ resultLine(item) }}</span>
+            </span>
+            <span class="history-item__id mono">{{ item.id.slice(0, 8) }}</span>
+            <span class="history-item__time num">{{ formatShortTime(item.created_at) }}</span>
+            <svg class="chevron" :class="{ 'chevron--open': expandedId === item.id }" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 6l5 5 5-5" /></svg>
+          </button>
 
-          <p v-if="item.message" class="history-view__message">{{ item.message }}</p>
-
-          <div class="history-view__actions">
-            <button
-              type="button"
-              class="button button--secondary"
-              :disabled="detailLoadingId === item.id"
-              @click="toggleDetail(item)"
-            >
-              {{ detailLoadingId === item.id ? 'Loading…' : detailToggleLabel(item) }}
-            </button>
+          <div class="expand" :class="{ 'expand--open': expandedId === item.id }">
+            <div class="expand__inner">
+              <div class="history-item__detail" data-testid="history-detail">
+                <p v-if="detailLoadingId === item.id" class="muted">加载中…</p>
+                <p v-else-if="expandedId === item.id && detailError" class="notice notice--danger">{{ detailError }}</p>
+                <template v-else-if="details[item.id]">
+                  <dl v-if="details[item.id].scores?.length" class="history-item__scores">
+                    <div v-for="score in details[item.id].scores" :key="score.metric_id">
+                      <dt>{{ metricLabel(score.metric_id) }}</dt>
+                      <dd class="num">{{ formatMetric(score.metric_id, score.value) }}<small>{{ metricUnit(score.metric_id) }}</small></dd>
+                    </div>
+                  </dl>
+                  <p v-if="details[item.id].message && details[item.id].message !== 'scored'" class="history-item__full-message mono">
+                    {{ details[item.id].message }}
+                  </p>
+                  <div
+                    v-if="details[item.id].detail?.content"
+                    class="history-item__log"
+                    v-html="renderDetail(details[item.id].detail)"
+                  />
+                  <p class="muted history-item__meta">
+                    提交编号 <span class="mono">{{ item.id }}</span>
+                    <template v-if="item.finished_at"> · 完成于 {{ formatShortTime(item.finished_at) }}</template>
+                  </p>
+                </template>
+              </div>
+            </div>
           </div>
-
-          <div v-if="expandedId === item.id" class="history-view__detail">
-            <p v-if="detailError" class="history-view__status">{{ detailError }}</p>
-            <template v-else-if="details[item.id]">
-              <dl v-if="details[item.id].scores?.length" class="history-view__scores">
-                <div v-for="score in details[item.id].scores" :key="score.metric_id">
-                  <dt>{{ score.metric_id }}</dt>
-                  <dd>{{ formatScore(score.value) }}</dd>
-                </div>
-              </dl>
-              <div
-                v-if="details[item.id].detail?.content"
-                class="history-view__detail-rendered"
-                v-html="renderDetail(details[item.id].detail)"
-              />
-            </template>
-          </div>
-        </article>
-      </div>
-    </section>
-  </main>
+        </li>
+      </TransitionGroup>
+    </template>
+  </section>
 </template>
 
 <style scoped>
-.history-view {
+.history-view__skeleton {
   display: grid;
-  gap: 24px;
-}
-
-.history-view__hero {
-  display: flex;
-  justify-content: space-between;
-  align-items: end;
-  gap: 24px;
-}
-
-.history-view__title-block,
-.history-view__meta,
-.history-view__timeline,
-.history-view__item,
-.history-view__detail,
-.history-view__scores {
-  display: grid;
-}
-
-.history-view__title-block {
   gap: 10px;
 }
 
-.history-view__eyebrow {
-  display: flex;
+.history-view__skeleton .skeleton {
+  height: 40px;
+}
+
+.history-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+.history-item {
+  border-bottom: 1px solid var(--border);
+  transition: background-color 600ms ease;
+}
+
+.history-item.row-move {
+  transition: transform 420ms var(--ease-out), background-color 600ms ease;
+}
+
+/* The list mounts fresh after the redirect from the submit page, so the new
+   row announces itself with a keyframe rather than a list enter transition. */
+.history-item--fresh {
+  background: var(--accent-soft);
+  animation: history-fresh-in 420ms var(--ease-out) both;
+}
+
+@keyframes history-fresh-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.history-item__row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) 84px 96px 14px;
   align-items: center;
-  gap: 12px;
-  color: var(--text-tertiary);
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
+  gap: 16px;
+  width: 100%;
+  min-height: 52px;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.history-item__row:hover {
+  background: var(--bg-subtle);
+}
+
+.history-item__row > .pill {
+  justify-self: start;
+}
+
+.history-item--fresh .history-item__row:hover {
+  background: transparent;
+}
+
+.history-item__result {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  min-width: 0;
+  color: var(--text-2);
+}
+
+.history-item__score b {
+  margin-left: 4px;
+  color: var(--text);
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 
-.history-view__title {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: 1.7rem;
-  font-weight: 700;
-  letter-spacing: -0.04em;
+.history-item__best {
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 500;
 }
 
-.history-view__status,
-.history-view__item-copy p,
-.history-view__message {
-  margin: 0;
-  color: var(--text-secondary);
+.history-item__message {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.history-view__subtitle {
-  margin: 0;
-  color: var(--text-tertiary);
-  font-family: var(--font-mono);
-  font-size: 0.68rem;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+.history-item__message.mono {
+  font-size: 12.5px;
 }
 
-.history-view__meta {
-  gap: 12px;
-  justify-items: end;
+.history-item__id {
+  color: var(--text-3);
+  font-size: 12.5px;
 }
 
-.history-view__timeline {
-  gap: 16px;
+.history-item__time {
+  color: var(--text-3);
+  font-size: 13px;
+  text-align: right;
 }
 
-.history-view__item {
+.history-item__detail {
+  display: grid;
   gap: 14px;
-  padding: 18px;
-  border: 1px solid var(--border-default);
-  border-radius: 10px;
-  background: var(--bg-surface);
-  transition: border-color 150ms ease;
+  padding: 6px 6px 22px 114px;
 }
 
-.history-view__item:hover {
-  border-color: var(--border-strong);
-}
-
-.history-view__item-head {
+.history-item__scores {
   display: flex;
-  align-items: start;
-  justify-content: space-between;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 36px;
 }
 
-.history-view__item-copy {
-  display: grid;
-  gap: 4px;
+.history-item__scores dt {
+  color: var(--text-3);
+  font-size: 12.5px;
 }
 
-.history-view__item-copy h2 {
-  margin: 0;
+.history-item__scores dd {
+  font-size: 22px;
+  font-weight: 650;
+}
+
+.history-item__scores small {
+  margin-left: 3px;
+  color: var(--text-3);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.history-item__full-message {
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.history-item__log {
+  padding: 14px 16px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-subtle);
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.history-item__log :deep(h3),
+.history-item__log :deep(h4) {
+  margin: 0 0 6px;
+  color: var(--text);
+  font-size: 13.5px;
+}
+
+.history-item__log :deep(p + *),
+.history-item__log :deep(pre + *) {
+  margin-top: 10px;
+}
+
+.history-item__log :deep(table) {
+  border-collapse: collapse;
   font-family: var(--font-mono);
-  font-size: 0.95rem;
-}
-
-.history-view__actions {
-  display: flex;
-  justify-content: flex-start;
-}
-
-.history-view__detail {
-  gap: 16px;
-  padding-top: 4px;
-}
-
-.history-view__scores {
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-  gap: 12px;
-}
-
-.history-view__scores div {
-  display: grid;
-  gap: 4px;
-  padding: 12px;
-  border: 1px solid var(--border-default);
-  border-radius: 10px;
-  background: var(--bg-elevated);
-}
-
-.history-view__scores dt,
-.history-view__scores dd {
-  margin: 0;
-}
-
-.history-view__scores dt {
-  color: var(--text-tertiary);
-  font-family: var(--font-mono);
-  font-size: 0.68rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.history-view__scores dd {
-  font-family: var(--font-mono);
-  font-size: 0.95rem;
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
 }
 
-.history-view__detail-rendered :deep(h1),
-.history-view__detail-rendered :deep(h2),
-.history-view__detail-rendered :deep(h3),
-.history-view__detail-rendered :deep(p),
-.history-view__detail-rendered :deep(pre) {
-  margin: 0 0 12px;
+.history-item__log :deep(th),
+.history-item__log :deep(td) {
+  padding: 4px 16px 4px 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
 }
 
-.history-view__detail-rendered :deep(h1),
-.history-view__detail-rendered :deep(h2),
-.history-view__detail-rendered :deep(h3) {
-  font-family: var(--font-mono);
+.history-item__log :deep(th) {
+  color: var(--text-3);
+  font-weight: 500;
 }
 
-.history-view__detail-rendered :deep(pre) {
-  overflow: auto;
-  padding: 12px;
-  border: 1px solid var(--border-default);
-  border-radius: 10px;
-  background: var(--bg-elevated);
-  font-family: var(--font-mono);
-  white-space: pre-wrap;
+.history-item__log :deep(table + *) {
+  margin-top: 10px;
 }
 
-@media (max-width: 767px) {
-  .history-view__hero,
-  .history-view__item-head {
-    flex-direction: column;
-    align-items: start;
+.history-item__log :deep(pre) {
+  margin: 0;
+  overflow-x: auto;
+  font-size: 12.5px;
+  white-space: pre;
+}
+
+.history-item__meta {
+  font-size: 12.5px;
+}
+
+@media (max-width: 720px) {
+  .history-item__row {
+    grid-template-columns: 84px minmax(0, 1fr) 14px;
+    gap: 10px;
+    padding: 10px 4px;
   }
 
-  .history-view__meta {
-    justify-items: start;
+  .history-item__id,
+  .history-item__time {
+    display: none;
+  }
+
+  .history-item__detail {
+    padding-left: 4px;
   }
 }
 </style>

@@ -43,6 +43,17 @@ function mountPanel(props: Record<string, unknown>) {
   };
 }
 
+/** Each file starts in upload mode; typing needs its paste editor. */
+async function usePaste(name: string) {
+  const control = document.querySelector(`[aria-label="${name} 提交方式"]`);
+  expect(control).not.toBeNull();
+  const paste = Array.from(control!.querySelectorAll('button')).find((button) => button.textContent?.trim() === '粘贴代码');
+  paste!.click();
+  // The drop zone leaves (out-in transition) before the editor enters.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await nextTick();
+}
+
 function typeInto(testId: string, value: string) {
   const editor = document.querySelector<HTMLTextAreaElement>(`[data-testid="${testId}"]`);
   expect(editor).not.toBeNull();
@@ -75,6 +86,8 @@ describe('SubmitPanel', () => {
     await nextTick();
 
     expect(submitButton().disabled).toBe(true);
+    await usePaste('kernel.c');
+    await usePaste('README.md');
     typeInto('editor-kernel.c', 'int x;');
     await nextTick();
     expect(submitButton().disabled).toBe(true);
@@ -93,9 +106,12 @@ describe('SubmitPanel', () => {
     const view = mountPanel({ labId: 'perf', files: ['kernel.c', 'README.md'], maxSize: '1MB', open: true });
     await nextTick();
 
+    await usePaste('kernel.c');
     typeInto('editor-kernel.c', 'int main(void) { return 0; }');
     // A picked file is renamed to the manifest name on upload.
     pickFile('pick-README.md', new File(['# my notes'], 'notes-final.md', { type: 'text/markdown' }));
+    // The drop zone leaves (out-in transition) before the file chip enters.
+    await new Promise((resolve) => setTimeout(resolve, 50));
     await nextTick();
     expect(document.body.textContent).toContain('notes-final.md');
 
@@ -113,8 +129,10 @@ describe('SubmitPanel', () => {
     expect(await readText(parts[0])).toBe('int main(void) { return 0; }');
     expect(await readText(parts[1])).toBe('# my notes');
 
-    expect(view.onSubmitted).toHaveBeenCalledWith({ daily: 5, used: 1, left: 4, reset_hint: '' });
-    expect(document.body.textContent).toContain('已提交，正在排队评测。');
+    expect(view.onSubmitted).toHaveBeenCalledWith({
+      id: 'sub-1',
+      quota: { daily: 5, used: 1, left: 4, reset_hint: '' }
+    });
 
     view.unmount();
   });
@@ -127,6 +145,7 @@ describe('SubmitPanel', () => {
     const view = mountPanel({ labId: 'perf', files: ['kernel.c'], open: true });
     await nextTick();
 
+    await usePaste('kernel.c');
     typeInto('editor-kernel.c', 'int x;');
     await nextTick();
     document.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
@@ -143,7 +162,39 @@ describe('SubmitPanel', () => {
     await nextTick();
 
     expect(document.querySelector('form')).toBeNull();
-    expect(document.body.textContent).toContain('该 Lab 当前不接受提交。');
+    expect(document.body.textContent).toContain('当前不接受提交');
+
+    view.unmount();
+  });
+
+  it('warns that a bonus credit will be spent once the daily quota is used up', async () => {
+    const view = mountPanel({
+      labId: 'perf',
+      files: ['kernel.c'],
+      open: true,
+      quota: { daily: 5, used: 5, left: 0, reset_hint: '00:00 Asia/Shanghai', bonus: { remaining: 2 } }
+    });
+    await nextTick();
+
+    expect(document.querySelector('[data-testid="quota-bonus-hint"]')?.textContent).toContain('额外次数');
+
+    view.unmount();
+  });
+
+  it('blocks submitting when both daily and bonus quota are used up', async () => {
+    const view = mountPanel({
+      labId: 'perf',
+      files: ['kernel.c'],
+      open: true,
+      quota: { daily: 5, used: 5, left: 0, reset_hint: '00:00 Asia/Shanghai', bonus: { remaining: 0 } }
+    });
+    await nextTick();
+    await usePaste('kernel.c');
+    typeInto('editor-kernel.c', 'int x;');
+    await nextTick();
+
+    expect(submitButton().disabled).toBe(true);
+    expect(document.querySelector('[data-testid="quota-exhausted"]')).not.toBeNull();
 
     view.unmount();
   });

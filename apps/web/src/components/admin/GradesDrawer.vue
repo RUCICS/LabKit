@@ -238,14 +238,14 @@ function onClose() {
 <template>
   <Teleport to="body">
     <Transition name="drawer">
-      <div v-if="open" class="drawer-overlay" data-testid="grades-drawer" @click.self="onClose">
+      <div v-if="open" class="overlay" data-testid="grades-drawer" @click.self="onClose">
         <aside class="drawer">
           <div class="drawer__head">
             <div>
               <div class="drawer__title">成绩管理</div>
               <div class="drawer__sub">{{ labName || labId }} · {{ labId }}</div>
             </div>
-            <button type="button" class="drawer__close" :disabled="busy" @click="onClose">✕</button>
+            <button type="button" class="button button--ghost button--icon" aria-label="关闭" :disabled="busy" @click="onClose">✕</button>
           </div>
 
           <div class="drawer__body">
@@ -292,7 +292,7 @@ function onClose() {
                   data-testid="grades-file"
                   @change="onInputChange"
                 />
-                <span class="drop__icon" aria-hidden="true">⬆</span>
+                <span class="drop__icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 11V3M4.5 6.5L8 3l3.5 3.5M2.5 11v2.5h11V11" /></svg></span>
                 <span class="drop__text">
                   <strong>{{ file ? file.name : '拖入 CSV 或点击选择文件' }}</strong>
                   <span class="drop__sub">按列名匹配,需包含 student_id 列</span>
@@ -312,7 +312,7 @@ function onClose() {
                 </div>
 
                 <p v-if="missingColumns.length" class="section__error">
-                  ⚠ 缺少必需列:{{ missingColumns.join('、') }}
+                  缺少必需列：{{ missingColumns.join('、') }}
                 </p>
                 <p v-else class="preview__count">共 {{ preview.dataRowCount }} 行待导入(预览前 {{ preview.rows.length }} 行)</p>
 
@@ -331,7 +331,7 @@ function onClose() {
               </div>
 
               <p v-if="importError" class="section__error">{{ importError }}</p>
-              <p v-if="importResult" class="section__ok" data-testid="grades-import-result">✓ {{ importResult }}</p>
+              <p v-if="importResult" class="section__ok" data-testid="grades-import-result">{{ importResult }}</p>
 
               <div class="section__actions">
                 <button
@@ -359,13 +359,13 @@ function onClose() {
                 <p class="section__muted">导入成绩后可在此发布。</p>
               </template>
               <template v-else-if="status.unpublished === 0">
-                <p class="section__ok">✓ 全部 {{ status.published }} 条成绩均已发布。</p>
+                <p class="section__ok">全部 {{ status.published }} 条成绩均已发布。</p>
               </template>
               <template v-else>
                 <p class="section__hint">有 <strong>{{ status.unpublished }}</strong> 条待发布。发布后学生立即可见。</p>
                 <p v-if="publishError" class="section__error">{{ publishError }}</p>
                 <div v-if="!publishConfirm" class="section__actions">
-                  <button type="button" class="button" data-testid="grades-publish" @click="publishConfirm = true">
+                  <button type="button" class="button button--primary" data-testid="grades-publish" @click="publishConfirm = true">
                     发布 {{ status.unpublished }} 条成绩
                   </button>
                 </div>
@@ -373,7 +373,7 @@ function onClose() {
                   <span class="confirm__text">确认发布?学生将立即看到成绩。</span>
                   <div class="section__actions">
                     <button type="button" class="button button--secondary" :disabled="publishing" @click="publishConfirm = false">取消</button>
-                    <button type="button" class="button" :disabled="publishing" data-testid="grades-publish-confirm" @click="doPublish">
+                    <button type="button" class="button button--primary" :disabled="publishing" data-testid="grades-publish-confirm" @click="doPublish">
                       {{ publishing ? '发布中…' : '确认发布' }}
                     </button>
                   </div>
@@ -428,148 +428,243 @@ function onClose() {
 </template>
 
 <style scoped>
-.drawer-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.4);
-  display: flex;
-  justify-content: flex-end;
-  z-index: 200;
-}
-
-.drawer {
-  width: min(560px, 92vw);
-  height: 100%;
-  background: var(--bg-surface);
-  border-left: 1px solid var(--border-default);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.drawer__head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  padding: 20px 20px 16px;
-  border-bottom: 1px solid var(--border-default);
-  flex-shrink: 0;
-}
-
-.drawer__title { font-size: 1rem; font-weight: 700; margin: 0; }
-.drawer__sub { color: var(--text-tertiary); font-size: 0.75rem; font-family: var(--font-mono); margin-top: 2px; }
-.drawer__close { background: none; border: none; color: var(--text-tertiary); font-size: 1.1rem; cursor: pointer; padding: 0; }
-.drawer__close:hover:not(:disabled) { color: var(--text-primary); }
-
 .drawer__body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 18px 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
+  display: grid;
+  align-content: start;
+  gap: 28px;
 }
 
-.drawer__footer {
-  padding: 14px 20px;
-  border-top: 1px solid var(--border-default);
-  display: flex;
-  justify-content: flex-end;
-  flex-shrink: 0;
+.section {
+  gap: 12px;
 }
 
-.section { display: flex; flex-direction: column; gap: 10px; }
 .section__label {
-  color: var(--text-tertiary);
-  font-family: var(--font-mono);
-  font-size: 0.68rem;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  font-size: 13.5px;
+  font-weight: 600;
 }
-.section__muted { margin: 0; color: var(--text-tertiary); font-size: 0.85rem; }
-.section__hint { margin: 0; color: var(--text-secondary); font-size: 0.8rem; line-height: 1.5; }
-.section__error { margin: 0; color: var(--danger); font-size: 0.82rem; }
-.section__ok { margin: 0; color: var(--color-open, #2f9e44); font-size: 0.82rem; font-weight: 600; }
-.section__actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.section--danger { border-top: 1px solid var(--border-default); padding-top: 16px; }
 
-.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.stat {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 12px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-default);
-  border-radius: 10px;
-  text-align: center;
+.section__muted,
+.section__hint {
+  color: var(--text-3);
+  font-size: 13px;
 }
-.stat__num { font-family: var(--font-mono); font-size: 1.5rem; font-weight: 700; }
-.stat__num--ok { color: var(--color-open, #2f9e44); }
-.stat__num--pending { color: var(--color-pending, #e8893b); }
-.stat__label { color: var(--text-tertiary); font-size: 0.72rem; }
+
+.section__hint strong {
+  color: var(--text-2);
+}
+
+.section__error {
+  color: var(--danger);
+  font-size: 13px;
+}
+
+.section__ok {
+  color: var(--success);
+  font-size: 13px;
+}
+
+.section__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.stats {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.stat__num {
+  font-family: var(--font-mono);
+  font-size: 22px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat__num--ok {
+  color: var(--success);
+}
+
+.stat__num--pending {
+  color: var(--warning);
+}
+
+.stat__label {
+  color: var(--text-3);
+  font-size: 12.5px;
+}
 
 .drop {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 16px;
-  border: 1.5px dashed var(--border-strong);
-  border-radius: 10px;
+  gap: 14px;
+  padding: 16px 18px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-lg);
   cursor: pointer;
-  background: var(--bg-elevated);
-  transition: border-color 120ms ease, background 120ms ease;
+  transition: border-color 160ms ease, background-color 160ms ease;
 }
-.drop:hover, .drop--active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--bg-elevated)); }
-.drop__input { display: none; }
-.drop__icon { font-size: 1.2rem; color: var(--text-tertiary); }
-.drop__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.drop__text strong { font-size: 0.88rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.drop__sub { color: var(--text-tertiary); font-size: 0.72rem; }
 
-.preview { display: flex; flex-direction: column; gap: 8px; }
-.preview__cols { display: flex; flex-wrap: wrap; gap: 6px; }
-.chip {
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  padding: 2px 8px;
-  border-radius: 10px;
-  background: var(--bg-hover);
-  color: var(--text-secondary);
+.drop:hover,
+.drop--active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
-.chip--key { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent-strong); font-weight: 600; }
-.preview__count { margin: 0; color: var(--text-secondary); font-size: 0.8rem; }
-.preview__table-wrap { overflow-x: auto; border: 1px solid var(--border-default); border-radius: 8px; }
-.preview__table { width: 100%; border-collapse: collapse; font-size: 0.76rem; }
-.preview__table th, .preview__table td {
+
+.drop__input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.drop__icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 auto;
+  border-radius: var(--radius);
+  background: var(--bg-muted);
+  color: var(--text-2);
+}
+
+.drop__text {
+  display: grid;
+  font-size: 13.5px;
+}
+
+.drop__text strong {
+  font-weight: 500;
+}
+
+.drop__sub {
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+
+.preview {
+  display: grid;
+  gap: 10px;
+}
+
+.preview__cols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--bg-muted);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.chip--key {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.preview__count {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.preview__table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.preview__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.preview__table th,
+.preview__table td {
   padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
   text-align: left;
   white-space: nowrap;
-  border-bottom: 1px solid var(--border-default);
 }
-.preview__table th { color: var(--text-tertiary); font-family: var(--font-mono); font-weight: 600; background: var(--bg-elevated); }
-.preview__table tbody tr:last-child td { border-bottom: none; }
+
+.preview__table th {
+  background: var(--bg-subtle);
+  color: var(--text-3);
+  font-weight: 500;
+}
+
+.preview__table tr:last-child td {
+  border-bottom: 0;
+}
 
 .confirm {
-  display: flex;
-  flex-direction: column;
+  display: grid;
   gap: 10px;
-  padding: 12px;
-  border: 1px solid var(--border-default);
-  border-radius: 8px;
-  background: var(--bg-elevated);
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--warning-soft);
 }
-.confirm__text { font-size: 0.82rem; color: var(--text-secondary); }
 
-.help { border: 1px solid var(--border-default); border-radius: 8px; background: var(--bg-elevated); }
-.help__summary { cursor: pointer; padding: 10px 14px; font-size: 0.82rem; font-weight: 600; }
-.help__body { padding: 0 14px 14px; display: flex; flex-direction: column; gap: 8px; font-size: 0.8rem; color: var(--text-secondary); line-height: 1.5; }
-.help__list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
-.help__list code { font-family: var(--font-mono); font-size: 0.76rem; }
-.help__note { margin: 0; color: var(--text-tertiary); font-size: 0.76rem; }
+.confirm__text {
+  color: var(--warning);
+  font-size: 13px;
+}
 
-.drawer-enter-active, .drawer-leave-active { transition: opacity 150ms ease; }
-.drawer-enter-active .drawer, .drawer-leave-active .drawer { transition: transform 150ms ease; }
-.drawer-enter-from, .drawer-leave-to { opacity: 0; }
-.drawer-enter-from .drawer, .drawer-leave-to .drawer { transform: translateX(100%); }
+.help {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+
+.help__summary {
+  color: var(--text-2);
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.help__body {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.help__list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.help__note {
+  color: var(--text-3);
+}
+
+.help__body .button {
+  justify-self: start;
+}
+
+.section--danger {
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  border-radius: var(--radius-lg);
+}
+
+.section--danger .section__label {
+  color: var(--danger);
+}
+
+.section--danger .confirm {
+  background: var(--danger-soft);
+}
+
+.section--danger .confirm__text {
+  color: var(--danger);
+}
 </style>

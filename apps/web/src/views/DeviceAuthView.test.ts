@@ -39,11 +39,10 @@ describe('DeviceAuthView', () => {
     expect(inputs).toHaveLength(8);
     expect(inputs.map((input) => input.value).join('')).toBe('ABCDEFGH');
     expect(document.querySelectorAll('[data-testid="user-code-cell"]').length).toBe(8);
-    expect(document.body.textContent).toContain('设备授权');
-    expect(document.body.textContent).toContain('请输入终端中');
+    expect(document.body.textContent).toContain('授权命令行设备');
+    expect(document.body.textContent).toContain('8 位验证码');
     expect(document.body.textContent).toContain('labkit auth');
     expect(document.body.textContent).not.toContain('通过学校 SSO 认证');
-    expect(document.querySelector('svg')).not.toBeNull();
 
     view.unmount();
   });

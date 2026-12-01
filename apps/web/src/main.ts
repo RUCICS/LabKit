@@ -1,113 +1,104 @@
-import { computed, createApp, defineComponent, h, ref, watch } from 'vue';
-import { RouterLink, RouterView } from 'vue-router';
-import StatusBadge from './components/chrome/StatusBadge.vue';
-import type { LeaderboardLabDetail } from './components/board/types';
-import { readAPIError } from './lib/http';
-import { getLabPhase, getLabSchedule, labPhaseLabel } from './lib/labs';
-import { isAuthenticated, login, refreshSession, sessionLoaded } from './lib/session';
+import { computed, createApp, defineComponent, h, Transition, type VNode } from 'vue';
+import { RouterLink, RouterView, type RouteLocationNormalizedLoaded } from 'vue-router';
+import { readAdminToken } from './lib/admin';
+import { isAuthenticated, login, refreshSession, sessionLoaded, sessionUser } from './lib/session';
 import { createAppPinia } from './stores';
 import { router } from './router';
 import './styles/main.css';
 
+/** Routes that render a standalone centred card instead of the navigation shell. */
+const BARE_ROUTES = new Set(['auth-device', 'auth-confirm', 'login', 'admin-login']);
+
+/**
+ * Pages inside one lab share a layout whose header must stay mounted while
+ * its tabs change, so they share one transition key.
+ */
+function pageKey(route: RouteLocationNormalizedLoaded) {
+  const top = route.matched[0]?.path;
+  return top === '/labs/:labID' ? `lab:${String(route.params.labID)}` : route.path;
+}
+
 const App = defineComponent({
   name: 'LabKitApp',
   setup() {
-    const lab = ref<LeaderboardLabDetail | null>(null);
-    let requestSeq = 0;
-
-    const isAuthRoute = computed(() => {
-      const name = router.currentRoute.value.name;
-      return name === 'auth-device' || name === 'auth-confirm';
+    const route = router.currentRoute;
+    const isBare = computed(() => BARE_ROUTES.has(String(route.value.name ?? '')));
+    // Re-read on every navigation: the admin token is set by the /admin route guard.
+    const showAdmin = computed(() => {
+      void route.value.fullPath;
+      return readAdminToken() !== '';
     });
-
-    const currentLabId = computed(() => {
-      const value = router.currentRoute.value.params.labID;
-      return typeof value === 'string' ? value : '';
-    });
-
-    const statusPhase = computed(() => (lab.value ? getLabPhase(getLabSchedule(lab.value.manifest)) : null));
-    const showAdmin = computed(() => Boolean(sessionStorage.getItem('labkit_admin_token')));
+    const userLabel = computed(() => sessionUser.value?.nickname?.trim() || sessionUser.value?.student_id || '');
+    const userInitial = computed(() => Array.from(userLabel.value)[0]?.toUpperCase() ?? '?');
 
     void refreshSession();
 
-    async function loadLabContext(labId: string) {
-      const requestId = ++requestSeq;
-      if (!labId) {
-        lab.value = null;
-        return;
-      }
-      try {
-        const response = await fetch(`/api/labs/${encodeURIComponent(labId)}`);
-        if (requestId !== requestSeq) {
-          return;
-        }
-        if (!response.ok) {
-          throw new Error(await readAPIError(response, 'Failed to load lab context'));
-        }
-        lab.value = (await response.json()) as LeaderboardLabDetail;
-      } catch {
-        if (requestId === requestSeq) {
-          lab.value = null;
-        }
-      }
+    /** Marks a link active when the current path belongs to its section. */
+    function navLink(to: string, label: string, section: (path: string) => boolean) {
+      return h(
+        RouterLink,
+        { to, class: ['topnav__link', { 'is-active': section(route.value.path) }], activeClass: '', exactActiveClass: '' },
+        { default: () => label }
+      );
     }
 
-    watch(
-      () => currentLabId.value,
-      (labId) => {
-        void loadLabContext(labId);
-      },
-      { immediate: true }
-    );
-
-    return () =>
-      h('div', { class: 'app-shell', 'data-testid': 'app-shell' }, [
-        h('div', { class: 'app-shell__glow', 'aria-hidden': 'true' }),
-        !isAuthRoute.value
-          ? h('header', { class: 'app-shell__header' }, [
-              h('div', { class: 'app-shell__brand-lockup' }, [
-                h(
+    function renderNav() {
+      return h('header', { class: 'topnav' }, [
+        h('div', { class: 'topnav__inner' }, [
+          h(
+            RouterLink,
+            { to: '/', class: 'topnav__brand', 'aria-label': 'LabKit 首页' },
+            {
+              default: () => [
+                h('span', { class: 'topnav__logo', 'aria-hidden': 'true' }, 'L'),
+                h('span', null, 'LabKit')
+              ]
+            }
+          ),
+          h('nav', { class: 'topnav__links', 'aria-label': '主导航' }, [
+            navLink('/', '实验', (path) => path === '/' || path.startsWith('/labs/')),
+            isAuthenticated.value ? navLink('/grade', '成绩', (path) => path === '/grade') : null,
+            showAdmin.value ? navLink('/admin/labs', '管理', (path) => path.startsWith('/admin')) : null
+          ]),
+          h('div', { class: 'topnav__right' }, [
+            isAuthenticated.value
+              ? h(
                   RouterLink,
-                  { to: '/', class: 'app-shell__brand-link' },
+                  { to: '/profile', class: 'topnav__user', title: '个人设置' },
                   {
                     default: () => [
-                      h('span', { class: 'app-shell__brand-icon', 'aria-hidden': 'true' }, 'L'),
-                      h('span', { class: 'app-shell__brand' }, 'LabKit')
+                      h('span', { class: 'topnav__avatar', 'aria-hidden': 'true' }, userInitial.value),
+                      h('span', { class: 'topnav__user-name' }, userLabel.value)
                     ]
                   }
                 )
-              ]),
-              h('nav', { class: 'app-shell__utility', 'aria-label': 'Utility' }, [
-                showAdmin.value ? h(RouterLink, { to: '/admin', class: 'app-shell__utility-link' }, { default: () => 'Admin' }) : null,
-                isAuthenticated.value
-                  ? [
-                      h(RouterLink, { to: '/grade', class: 'app-shell__utility-link' }, { default: () => 'Grade' }),
-                      h(RouterLink, { to: '/profile', class: 'app-shell__utility-link' }, { default: () => 'Profile' })
-                    ]
-                  : sessionLoaded.value
-                    ? h(
-                        'button',
-                        {
-                          type: 'button',
-                          class: 'app-shell__utility-link app-shell__utility-button',
-                          'data-testid': 'sign-in',
-                          onClick: () => login()
-                        },
-                        'Sign in'
-                      )
-                    : null
-              ]),
-              statusPhase.value
-                ? h(StatusBadge, {
-                    label: labPhaseLabel(statusPhase.value),
-                    tone: statusPhase.value,
-                    class: 'app-shell__status'
-                  })
+              : sessionLoaded.value
+                ? h(
+                    'button',
+                    {
+                      type: 'button',
+                      class: 'button button--sm',
+                      'data-testid': 'sign-in',
+                      onClick: () => login()
+                    },
+                    '登录'
+                  )
                 : null
-            ])
-          : null,
-        h('div', { class: ['app-shell__content', isAuthRoute.value ? 'app-shell__content--auth' : ''] }, [
-          h(RouterView)
+          ])
+        ])
+      ]);
+    }
+
+    return () =>
+      h('div', { class: 'app-shell', 'data-testid': 'app-shell' }, [
+        isBare.value ? null : renderNav(),
+        h('main', { class: ['app-main', isBare.value ? 'app-main--bare' : ''] }, [
+          h(RouterView, null, {
+            default: ({ Component, route: current }: { Component: VNode | undefined; route: RouteLocationNormalizedLoaded }) =>
+              h(Transition, { name: 'page', mode: 'out-in' }, () =>
+                Component ? h(Component, { key: pageKey(current) }) : null
+              )
+          })
         ])
       ]);
   }

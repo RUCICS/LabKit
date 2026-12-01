@@ -50,7 +50,7 @@ function mount(initialAction: Action) {
     lastSummary,
     closed,
     confirm: () => document.querySelector('[data-testid="dialog-confirm"]') as HTMLButtonElement | null,
-    cancel: () => Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Cancel') as HTMLButtonElement | undefined,
+    cancel: () => Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === '取消') as HTMLButtonElement | undefined,
     delta: () => document.querySelector('[data-testid="delta-input"]') as HTMLInputElement | null,
     preview: () => document.querySelector('[data-testid="dialog-preview"]'),
     participants: () => document.querySelector('[data-testid="participant-count"]')?.textContent ?? null,
@@ -136,13 +136,13 @@ describe('QuotaActionDialog', () => {
 
     expect(view.participants()).toBe('42');
     expect(view.delta()?.value).toBe('5');
-    expect(view.confirm()?.textContent).toContain('Grant +5');
+    expect(view.confirm()?.textContent).toContain('发放 +5');
 
     view.confirm()!.click();
     await flush();
     await flush();
 
-    expect(view.lastSummary.value).toContain('42 row(s) updated');
+    expect(view.lastSummary.value).toContain('已更新 42 人');
     // Two POSTs: one dry-run preview, one apply.
     const dryRun = calls.filter((c) => (c.body as { dry_run?: boolean })?.dry_run);
     const real = calls.filter((c) => !(c.body as { dry_run?: boolean })?.dry_run);
@@ -174,7 +174,7 @@ describe('QuotaActionDialog', () => {
     input.dispatchEvent(new Event('input'));
     await flush();
     expect(view.confirm()?.disabled).toBe(false);
-    expect(view.confirm()?.textContent).toContain('Revoke 3');
+    expect(view.confirm()?.textContent).toContain('收回 3');
     view.unmount();
   });
 
@@ -198,13 +198,13 @@ describe('QuotaActionDialog', () => {
     await flush();
     expect(view.participants()).toBe('7');
     expect(view.delta()).toBeNull();
-    expect(view.confirm()?.textContent).toContain('Reset');
+    expect(view.confirm()?.textContent).toContain('确认重置');
 
     view.confirm()!.click();
     await flush();
     await flush();
 
-    expect(view.lastSummary.value).toContain('7 row(s) updated');
+    expect(view.lastSummary.value).toContain('已更新 7 人');
     const real = calls.find((c) => c.url.endsWith('/quota/reset'));
     expect(real).toBeDefined();
     // reset-daily should NOT send any body

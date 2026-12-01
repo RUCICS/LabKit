@@ -18,9 +18,9 @@ let copyResetTimer: ReturnType<typeof window.setTimeout> | null = null;
 let isMounted = true;
 
 const copyLabel = computed(() => {
-  if (copyStatus.value === 'copied') return 'Copied';
-  if (copyStatus.value === 'failed') return 'Copy failed';
-  return 'Copy key';
+  if (copyStatus.value === 'copied') return '已复制';
+  if (copyStatus.value === 'failed') return '复制失败';
+  return '复制公钥';
 });
 
 async function writeClipboard(text: string) {
@@ -75,119 +75,70 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="device-key-row">
-    <div class="device-key-row__copy">
-      <p class="device-key-row__title">{{ deviceKey.device_name }}</p>
-      <p class="device-key-row__subtitle device-key-row__mono">
-        {{ deviceKey.public_key }}
-      </p>
+  <div class="device-key">
+    <span class="device-key__icon" aria-hidden="true">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="12" height="8" rx="1.5" /><path d="M1 13.5h14" /></svg>
+    </span>
+    <div class="device-key__copy">
+      <p class="device-key__name">{{ deviceKey.device_name }}</p>
+      <p class="device-key__key mono" :title="deviceKey.public_key">{{ deviceKey.public_key }}</p>
     </div>
-
-    <div class="device-key-row__meta">
-      <span class="device-key-row__tag">Key {{ deviceKey.id }}</span>
-      <span class="device-key-row__tag">Created {{ createdAt }}</span>
-      <button class="device-key-row__copy-button" type="button" @click="copyKey">
-        {{ copyLabel }}
-      </button>
-    </div>
+    <span class="device-key__meta">{{ createdAt }} 添加</span>
+    <button class="button button--sm device-key__copy-button" type="button" @click="copyKey">
+      {{ copyLabel }}
+    </button>
   </div>
 </template>
 
 <style scoped>
-.device-key-row {
+.device-key {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 14px;
-  min-height: 44px;
-  padding: 12px 14px;
-  border: 1px solid var(--border-default);
-  border-radius: 10px;
-  background: var(--bg-elevated);
+  padding: 12px 16px;
 }
 
-.device-key-row__copy {
-  min-width: 0;
+.device-key__icon {
   display: grid;
-  gap: 4px;
-  flex: 1 1 14rem;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  border-radius: var(--radius);
+  background: var(--bg-muted);
+  color: var(--text-2);
 }
 
-.device-key-row__title,
-.device-key-row__subtitle {
-  margin: 0;
-}
-
-.device-key-row__title {
+.device-key__copy {
+  flex: 1;
   min-width: 0;
-  font-family: var(--font-mono);
-  font-size: 0.8rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 
-.device-key-row__subtitle {
-  min-width: 0;
-  color: var(--text-secondary);
-  font-size: 0.9rem;
-  line-height: 1.55;
+.device-key__name {
+  font-weight: 500;
 }
 
-.device-key-row__mono {
-  overflow-wrap: anywhere;
-  font-family: var(--font-mono);
-  color: var(--accent);
+.device-key__key {
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.device-key-row__meta {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+.device-key__meta {
+  color: var(--text-3);
+  font-size: 13px;
+  white-space: nowrap;
 }
 
-.device-key-row__tag {
-  color: var(--text-tertiary);
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+.device-key__copy-button {
+  min-width: 76px;
 }
 
-.device-key-row__copy-button {
-  min-height: 32px;
-  padding: 6px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--border-default);
-  background: transparent;
-  color: var(--text-tertiary);
-  cursor: pointer;
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.device-key-row__copy-button:hover {
-  color: var(--text-primary);
-  border-color: color-mix(in srgb, var(--accent) 30%, var(--border-default));
-}
-
-.device-key-row__copy-button:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-
-@media (max-width: 480px) {
-  .device-key-row__meta {
-    width: 100%;
-    margin-left: 0;
-    justify-content: flex-start;
+@media (max-width: 720px) {
+  .device-key__meta {
+    display: none;
   }
 }
 </style>
-

@@ -85,9 +85,9 @@ describe('LabEditDrawer', () => {
 
     const drawer = document.querySelector('[data-testid="lab-edit-drawer"]')!;
     expect(drawer).not.toBeNull();
-    expect(drawer.textContent).toContain('Edit: sorting');
+    expect(drawer.textContent).toContain('编辑实验');
     const saveBtn = Array.from(document.querySelectorAll('button')).find((b) =>
-      b.textContent?.trim() === 'Save changes'
+      b.textContent?.trim() === '保存修改'
     );
     expect(saveBtn).toBeDefined();
 
@@ -101,15 +101,15 @@ describe('LabEditDrawer', () => {
     await flush();
 
     const drawer = document.querySelector('[data-testid="lab-edit-drawer"]')!;
-    expect(drawer.textContent).toContain('New lab');
+    expect(drawer.textContent).toContain('新建实验');
     const createBtn = Array.from(document.querySelectorAll('button')).find((b) =>
-      b.textContent?.trim() === 'Create lab'
+      b.textContent?.trim() === '创建实验'
     );
     expect(createBtn).toBeDefined();
 
     // Lab ID input must be present (placeholder text)
     const inputs = Array.from(document.querySelectorAll('input[type="text"]')) as HTMLInputElement[];
-    const labIdInput = inputs.find((i) => i.placeholder?.includes('lab-2024'));
+    const labIdInput = inputs.find((i) => i.placeholder?.includes('perf-p1-edge'));
     expect(labIdInput).toBeDefined();
 
     app.unmount();
@@ -243,7 +243,7 @@ describe('LabEditDrawer', () => {
 
     // switch back to form
     const formTab = Array.from(document.querySelectorAll('.drawer__tab')).find((b) =>
-      b.textContent?.trim() === 'Form'
+      b.textContent?.trim() === '表单'
     ) as HTMLButtonElement;
     formTab.click();
     await flush();
@@ -272,7 +272,7 @@ describe('LabEditDrawer', () => {
     textarea.dispatchEvent(new Event('input'));
 
     const formTab = Array.from(document.querySelectorAll('.drawer__tab')).find((b) =>
-      b.textContent?.trim() === 'Form'
+      b.textContent?.trim() === '表单'
     ) as HTMLButtonElement;
     formTab.click();
     await flush();
@@ -295,7 +295,7 @@ describe('LabEditDrawer', () => {
     await flush();
 
     const saveBtn = Array.from(document.querySelectorAll('button')).find((b) =>
-      b.textContent?.trim() === 'Save changes'
+      b.textContent?.trim() === '保存修改'
     ) as HTMLButtonElement;
     saveBtn.click();
     await flush();
@@ -329,7 +329,7 @@ describe('LabEditDrawer', () => {
       const openInput = document.querySelectorAll<HTMLInputElement>('input[type="datetime-local"]')[1];
       expect(openInput.value).toBe('2026-03-10T08:00');
 
-      (Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Save changes') as HTMLButtonElement).click();
+      (Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.trim() === '保存修改') as HTMLButtonElement).click();
       await flush();
 
       const put = fetchMock.mock.calls.find(([, opts]) => (opts as RequestInit | undefined)?.method === 'PUT');
@@ -353,7 +353,7 @@ describe('LabEditDrawer', () => {
     const { app, el } = mountDrawer({ labId: null, open: true });
     await flush();
 
-    const idInput = document.querySelector('input[placeholder*="lab-2024"]') as HTMLInputElement;
+    const idInput = document.querySelector('input[placeholder*="perf-p1-edge"]') as HTMLInputElement;
     idInput.value = 'new-lab';
     idInput.dispatchEvent(new Event('input'));
 
@@ -366,7 +366,7 @@ describe('LabEditDrawer', () => {
     await flush();
 
     const createBtn = Array.from(document.querySelectorAll('button')).find((b) =>
-      b.textContent?.trim() === 'Create lab'
+      b.textContent?.trim() === '创建实验'
     ) as HTMLButtonElement;
     createBtn.click();
     await flush();
@@ -398,7 +398,7 @@ describe('LabEditDrawer', () => {
     await flush();
 
     const saveBtn = Array.from(document.querySelectorAll('button')).find((b) =>
-      b.textContent?.trim() === 'Save changes'
+      b.textContent?.trim() === '保存修改'
     ) as HTMLButtonElement;
     saveBtn.click();
     await flush();

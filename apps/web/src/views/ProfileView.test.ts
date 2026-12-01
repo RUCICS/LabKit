@@ -116,7 +116,7 @@ describe('AuthConfirmView', () => {
 
     expect(document.body.textContent).toContain('设备已授权');
     expect(document.body.textContent).toContain('2026001');
-    expect(document.body.textContent).toContain('你现在可以回到终端使用 LabKit');
+    expect(document.body.textContent).toContain('现在可以回到终端使用 LabKit');
     expect(document.body.textContent).toContain('页面将在 5 秒后关闭');
     expect(document.querySelector('svg')).not.toBeNull();
 
@@ -139,7 +139,7 @@ describe('AuthConfirmView', () => {
 
     const view = await mountView(AuthConfirmView, '/auth/confirm?mode=web-session');
 
-    expect(document.body.textContent).toContain('Browser session restored');
+    expect(document.body.textContent).toContain('浏览器会话已恢复');
     expect(document.body.textContent).toContain('页面将在 5 秒后关闭');
     expect(document.body.textContent).not.toContain('Student ID');
     expect(document.body.textContent).not.toContain('Key 11');
@@ -198,15 +198,15 @@ describe('ProfileView', () => {
     const view = await mountProfileView('/profile');
 
     const h1s = Array.from(document.querySelectorAll('h1')).map((node) => node.textContent?.trim());
-    expect(h1s).toEqual(['Profile']);
+    expect(h1s).toEqual(['个人设置']);
 
     const h2s = Array.from(document.querySelectorAll('h2')).map((node) => node.textContent?.trim());
-    expect(h2s).toEqual(expect.arrayContaining(['Identity', 'Devices', 'Activity']));
+    expect(h2s).toEqual(expect.arrayContaining(['昵称', '设备密钥', '最近提交']));
 
     expect(document.body.textContent).toContain('Laptop');
     expect(document.body.textContent).toContain('Phone');
     expect(document.body.textContent).toContain('sorting');
-    expect(document.body.textContent).toContain('Copy key');
+    expect(document.body.textContent).toContain('复制公钥');
     expect(document.body.textContent).not.toContain('已绑定设备与密钥指纹。');
     expect(fetchMock).toHaveBeenCalledWith('/api/profile', expect.objectContaining({ credentials: 'include' }));
     expect(fetchMock).toHaveBeenCalledWith('/api/keys', expect.objectContaining({ credentials: 'include' }));
@@ -258,7 +258,7 @@ describe('ProfileView', () => {
 
     const view = await mountProfileView('/profile');
 
-    expect(document.body.textContent).toContain('No keys are registered yet.');
+    expect(document.body.textContent).toContain('还没有授权过设备');
 
     view.unmount();
   });
@@ -307,9 +307,9 @@ describe('AdminQueueView', () => {
 
     const view = await mountAdminQueueView('/admin/labs/sorting/queue');
 
-    expect(document.body.textContent).toContain('Queue');
-    expect(document.body.textContent).toContain('running');
-    expect(document.body.textContent).toContain('queued');
+    expect(document.body.textContent).toContain('评测队列');
+    expect(document.body.textContent).toContain('评测中');
+    expect(document.body.textContent).toContain('排队中');
 
     view.unmount();
   });

@@ -31,6 +31,6 @@ describe('app smoke', () => {
     expect(shell).not.toBeNull();
     expect(appShell?.textContent).toContain('LabKit');
     // Signed out → the header offers sign-in.
-    expect(appShell?.textContent).toContain('Sign in');
+    expect(appShell?.textContent).toContain('登录');
   });
 });

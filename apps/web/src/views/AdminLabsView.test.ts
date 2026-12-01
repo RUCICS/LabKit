@@ -69,7 +69,7 @@ describe('AdminLabsView', () => {
 
     expect(document.body.textContent).toContain('Sorting Lab');
     const buttons = Array.from(document.querySelectorAll('button'));
-    expect(buttons.some((b) => b.textContent?.includes('Edit'))).toBe(true);
+    expect(buttons.some((b) => b.textContent?.includes('编辑'))).toBe(true);
     expect(document.body.innerHTML).toContain('/admin/labs/sorting/queue');
 
     app.unmount();
@@ -92,7 +92,7 @@ describe('AdminLabsView', () => {
     await flush();
 
     const newLabBtn = Array.from(document.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('New lab')
+      b.textContent?.includes('新建实验')
     );
     expect(newLabBtn).toBeDefined();
     newLabBtn!.click();
@@ -101,9 +101,9 @@ describe('AdminLabsView', () => {
     const drawer = document.querySelector('[data-testid="lab-edit-drawer"]');
     expect(drawer).not.toBeNull();
     // creation mode: shows "Create lab" save button, not "Save changes"
-    expect(drawer!.textContent).toContain('New lab');
+    expect(drawer!.textContent).toContain('新建实验');
     const createBtn = Array.from(document.querySelectorAll('button')).find((b) =>
-      b.textContent?.trim() === 'Create lab'
+      b.textContent?.trim() === '创建实验'
     );
     expect(createBtn).toBeDefined();
 
@@ -148,7 +148,7 @@ describe('AdminLabsView', () => {
     await flush();
 
     const editBtn = Array.from(document.querySelectorAll('button')).find((b) =>
-      b.textContent?.trim() === 'Edit'
+      b.textContent?.trim() === '编辑'
     );
     expect(editBtn).toBeDefined();
     editBtn!.click();

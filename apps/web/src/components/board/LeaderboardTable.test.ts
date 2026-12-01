@@ -18,12 +18,11 @@ async function mountTable(props: {
   }>;
   metrics: Array<{ id: string; name: string; sort: 'asc' | 'desc' }>;
   selectedMetricId: string;
-  rankAll?: boolean;
-  apiHint?: string;
+  metricUnits?: Record<string, string>;
 }) {
   const el = document.createElement('div');
   document.body.appendChild(el);
-  const app = createApp(LeaderboardTable, { rankAll: true, ...props });
+  const app = createApp(LeaderboardTable, { metricUnits: {}, ...props });
   app.mount(el);
   await flushPromises();
   return {
@@ -61,8 +60,7 @@ describe('LeaderboardTable', () => {
         { id: 'runtime_ms', name: 'Runtime', sort: 'desc' },
         { id: 'latency_ms', name: 'Latency', sort: 'asc' }
       ],
-      selectedMetricId: 'runtime_ms',
-      apiHint: 'GET /api/labs/sorting/board'
+      selectedMetricId: 'runtime_ms'
     });
 
     expect(document.body.textContent).toContain('Bob');
@@ -121,8 +119,7 @@ describe('LeaderboardTable', () => {
         { id: 'runtime_ms', name: 'Runtime', sort: 'desc' },
         { id: 'latency_ms', name: 'Latency', sort: 'asc' }
       ],
-      selectedMetricId: 'runtime_ms',
-      apiHint: 'GET /api/labs/sorting/board'
+      selectedMetricId: 'runtime_ms'
     });
 
     const rows = document.querySelectorAll('[data-testid="leaderboard-row"]');
@@ -140,6 +137,10 @@ describe('LeaderboardTable', () => {
     // Carol participates in runtime_ms; the API assigned her rank 2.
     expect(rows[3]?.textContent).toContain('2');
     expect(rows[3]?.classList.contains('board-table__row--unranked')).toBe(false);
+
+    // The track column names each row's track by its metric name.
+    expect(document.querySelector('thead')?.textContent).toContain('赛道');
+    expect(rows[1]?.textContent).toContain('Latency');
 
     view.unmount();
   });
@@ -161,12 +162,49 @@ describe('LeaderboardTable', () => {
         { id: 'runtime_ms', name: 'Runtime', sort: 'desc' },
         { id: 'latency_ms', name: 'Latency', sort: 'asc' }
       ],
-      selectedMetricId: 'runtime_ms',
-      apiHint: 'GET /api/labs/sorting/board'
+      selectedMetricId: 'runtime_ms'
     });
 
-    expect(document.body.textContent).not.toContain('Track');
+    expect(document.body.textContent).not.toContain('赛道');
     expect(document.body.textContent).toContain('Ada');
+
+    view.unmount();
+  });
+
+  it('keeps rows with the same nickname apart', async () => {
+    const view = await mountTable({
+      rows: [
+        { rank: 1, nickname: '匿名', scores: [{ metric_id: 'speedup', value: 9.5 }], updated_at: '2026-03-31T09:00:00Z' },
+        { rank: 2, nickname: '匿名', scores: [{ metric_id: 'speedup', value: 7 }], updated_at: '2026-03-31T09:00:00Z' }
+      ],
+      metrics: [{ id: 'speedup', name: 'Speedup', sort: 'desc' }],
+      selectedMetricId: 'speedup',
+      metricUnits: { speedup: 'x' }
+    });
+
+    const rows = document.querySelectorAll('[data-testid="leaderboard-row"]');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).toContain('9.50x');
+    // A whole number in a fractional column keeps the column's decimals.
+    expect(rows[1]?.textContent).toContain('7.00x');
+
+    view.unmount();
+  });
+
+  it('shows integer-only metrics without decimals', async () => {
+    const view = await mountTable({
+      rows: [
+        { rank: 1, nickname: 'Ada', scores: [{ metric_id: 'misses', value: 412 }], updated_at: '2026-03-31T09:00:00Z' },
+        { rank: 2, nickname: 'Bob', scores: [{ metric_id: 'misses', value: 1307 }], updated_at: '2026-03-31T09:00:00Z' }
+      ],
+      metrics: [{ id: 'misses', name: 'Misses', sort: 'asc' }],
+      selectedMetricId: 'misses'
+    });
+
+    const rows = document.querySelectorAll('[data-testid="leaderboard-row"]');
+    expect(rows[0]?.textContent).toContain('412');
+    expect(rows[1]?.textContent).toContain('1,307');
+    expect(rows[1]?.textContent).not.toContain('1,307.00');
 
     view.unmount();
   });

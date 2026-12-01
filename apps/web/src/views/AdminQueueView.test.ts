@@ -99,10 +99,10 @@ describe('AdminQueueView actions', () => {
 
     const view = await mountQueue();
     expect(document.body.textContent).not.toContain('队列状态、成绩导出与重评操作。');
-    expect(document.body.textContent).toContain('queued');
-    expect(document.body.textContent).toContain('running');
-    expect(document.body.textContent).toContain('2 jobs');
-    expect(document.body.textContent).toContain('1 running');
+    expect(document.body.textContent).toContain('排队中');
+    expect(document.body.textContent).toContain('评测中');
+    expect(document.body.textContent).toContain('最近 2 个任务');
+    expect(document.body.textContent).toContain('1 个运行中');
 
     const errorDetails = document.querySelector('[data-testid="job-job-2-error"]') as
       | HTMLDetailsElement
@@ -116,7 +116,7 @@ describe('AdminQueueView actions', () => {
     expect(errorDetails?.textContent).toContain('Timeout from worker');
 
     const button = Array.from(document.querySelectorAll('button')).find((candidate) =>
-      candidate.textContent?.includes('Reevaluate')
+      candidate.textContent?.includes('全部重新评测')
     ) as HTMLButtonElement | undefined;
 
     expect(button).toBeDefined();
@@ -130,7 +130,7 @@ describe('AdminQueueView actions', () => {
     expect(new Headers((init as RequestInit | undefined)?.headers).get('Authorization')).toBe(
       'Bearer secret'
     );
-    expect(document.body.textContent).toContain('Queued 2 re-evaluations');
+    expect(document.body.textContent).toContain('已加入 2 个重新评测任务');
 
     view.unmount();
   });
@@ -179,7 +179,7 @@ describe('AdminQueueView actions', () => {
     const view = await mountQueue();
     expect(document.body.textContent).not.toContain('队列状态、成绩导出与重评操作。');
     const button = Array.from(document.querySelectorAll('button')).find((candidate) =>
-      candidate.textContent?.includes('Export grades')
+      candidate.textContent?.includes('导出排行 CSV')
     ) as HTMLButtonElement | undefined;
 
     expect(button).toBeDefined();

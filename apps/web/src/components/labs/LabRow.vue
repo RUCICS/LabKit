@@ -1,145 +1,114 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { RouterLink } from 'vue-router';
 import StatusBadge from '../chrome/StatusBadge.vue';
-import RowLink from '../chrome/RowLink.vue';
 import type { PublicLab } from '../board/types';
-import { getLabCloseISO, getLabMetrics, getLabPhase, getLabSchedule, labPhaseLabel, metricTone } from '../../lib/labs';
+import { formatDate, formatDateTime, formatRemaining, getLabMetrics, getLabPhase, getLabSchedule, getLabSubmit } from '../../lib/labs';
 
 const props = defineProps<{
   lab: PublicLab;
-  to: string;
 }>();
 
-const phase = computed(() => getLabPhase(getLabSchedule(props.lab.manifest)));
+const schedule = computed(() => getLabSchedule(props.lab.manifest));
+const phase = computed(() => getLabPhase(schedule.value));
+const metrics = computed(() => getLabMetrics(props.lab.manifest).map((metric) => metric.name).join(' / '));
+const files = computed(() => getLabSubmit(props.lab.manifest).files.join(', '));
+const isTrackBased = computed(() => Boolean(props.lab.manifest?.Board?.Pick));
 
-const closeDate = computed(() => {
-  const close = Date.parse(getLabCloseISO(getLabSchedule(props.lab.manifest)));
-  if (Number.isNaN(close)) return 'TBD';
-  return new Intl.DateTimeFormat('en-US', { month: '2-digit', day: '2-digit' }).format(close);
+const when = computed(() => {
+  const { open, close } = schedule.value;
+  switch (phase.value) {
+    case 'upcoming':
+      return { main: `${formatDate(open)} 开放`, sub: `${formatDate(close)} 截止` };
+    case 'closed':
+      return { main: `${formatDate(close)} 已截止`, sub: '' };
+    default:
+      return { main: `${formatDateTime(close)} 截止`, sub: formatRemaining(close - Date.now()) };
+  }
 });
-
-const metrics = computed(() => getLabMetrics(props.lab.manifest));
-const visibleMetrics = computed(() => metrics.value.slice(0, 3));
-const overflowCount = computed(() => Math.max(0, metrics.value.length - visibleMetrics.value.length));
-
-function metricDot(index: number) {
-  return `lab-row__metric-dot--${metricTone(index)}`;
-}
 </script>
 
 <template>
-  <RowLink class="lab-row" :to="to" :aria-label="`Open ${lab.name}`">
-    <span class="lab-row__name">{{ lab.name }}</span>
-
-    <template #subtitle>
-      <span class="lab-row__subtitle">
-        <span class="lab-row__id">{{ lab.id }}</span>
-        <span class="lab-row__sep" aria-hidden="true">·</span>
-        <span class="lab-row__close">closes {{ closeDate }}</span>
-      </span>
-    </template>
-
-    <template #meta>
-      <span class="lab-row__meta">
-        <StatusBadge :label="labPhaseLabel(phase)" :tone="phase" />
-        <span class="lab-row__metrics">
-          <span
-            v-for="(metric, metricIndex) in visibleMetrics"
-            :key="metric.id"
-            class="lab-row__metric"
-          >
-            <span class="lab-row__metric-dot" :class="metricDot(metricIndex)" aria-hidden="true" />
-            {{ metric.name }}
-          </span>
-          <span v-if="overflowCount" class="lab-row__metric lab-row__metric--overflow">
-            +{{ overflowCount }}
-          </span>
-        </span>
-      </span>
-    </template>
-  </RowLink>
+  <RouterLink class="lab-row" :to="`/labs/${encodeURIComponent(lab.id)}/board`" :aria-label="`打开 ${lab.name}`">
+    <div class="lab-row__main">
+      <div class="lab-row__name">{{ lab.name }}</div>
+      <div class="lab-row__sub">
+        <span class="mono">{{ lab.id }}</span>
+        <span v-if="metrics">{{ metrics }}</span>
+        <span v-if="isTrackBased">赛道制</span>
+        <span v-if="files">提交 <span class="mono">{{ files }}</span></span>
+      </div>
+    </div>
+    <div class="lab-row__when">
+      <div>{{ when.main }}</div>
+      <div v-if="when.sub" class="muted">{{ when.sub }}</div>
+    </div>
+    <div class="lab-row__status"><StatusBadge :phase="phase" /></div>
+    <svg class="lab-row__chevron" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 3l5 5-5 5" /></svg>
+  </RouterLink>
 </template>
 
 <style scoped>
-.lab-row :deep(.row-link__title) {
-  text-transform: none;
-  letter-spacing: -0.01em;
-  font-size: 0.98rem;
+.lab-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 220px 80px 16px;
+  align-items: center;
+  gap: 24px;
+  margin: 0 -10px;
+  padding: 18px 10px;
+  border-radius: var(--radius-lg);
+  transition: background-color 120ms ease;
+}
+
+.lab-row:hover {
+  background: var(--bg-subtle);
 }
 
 .lab-row__name {
-  display: inline-block;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 600;
 }
 
-.lab-row__subtitle {
-  display: inline-flex;
-  align-items: baseline;
+.lab-row__sub {
+  display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  column-gap: 6px;
+  margin-top: 2px;
+  color: var(--text-3);
+  font-size: 13px;
 }
 
-.lab-row__id {
-  font-family: var(--font-mono);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+.lab-row__sub > * + *::before {
+  content: '·';
+  margin-right: 6px;
 }
 
-.lab-row__sep {
-  opacity: 0.55;
+.lab-row__when {
+  font-size: 13px;
 }
 
-.lab-row__meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
+.lab-row__chevron {
+  color: var(--text-3);
+  transition: transform 160ms var(--ease-out), color 160ms ease;
 }
 
-.lab-row__metrics {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+.lab-row:hover .lab-row__chevron {
+  color: var(--text);
+  transform: translateX(2px);
 }
 
-.lab-row__metric {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  border: 1px solid var(--border-default);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--bg-surface) 80%, transparent);
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: 0.7rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
+@media (max-width: 720px) {
+  .lab-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 6px;
+  }
 
-.lab-row__metric--overflow {
-  color: var(--text-tertiary);
-}
+  .lab-row__when {
+    grid-row: 2;
+  }
 
-.lab-row__metric-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-}
-
-.lab-row__metric-dot--amber {
-  background: var(--tone-amber);
-}
-
-.lab-row__metric-dot--cyan {
-  background: var(--tone-cyan);
-}
-
-.lab-row__metric-dot--purple {
-  background: var(--tone-purple);
+  .lab-row__chevron {
+    display: none;
+  }
 }
 </style>

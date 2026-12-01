@@ -28,41 +28,41 @@ const config = computed(() => {
   switch (props.action) {
     case 'reset-daily':
       return {
-        title: 'Reset daily quota',
+        title: '重置今日配额',
         destructive: true,
-        confirmLabel: 'Reset',
+        confirmLabel: '确认重置',
         endpoint: () => `/api/admin/labs/${encodeURIComponent(props.labId)}/quota/reset`,
         previewEndpoint: null as null | (() => string),
         previewPayload: null as null | object,
         applyPayload: () => ({} as Record<string, unknown>),
         description:
-          "Clears today's quota usage for everyone in this lab. Existing submissions stay in the audit log. Cannot be undone.",
+            '清空本实验所有人今天的已用次数。已有提交记录保留，操作不可撤销。',
         needsDelta: false,
       };
     case 'grant-bonus':
       return {
-        title: 'Grant bonus quota',
+        title: '发放额外次数',
         destructive: false,
-        confirmLabel: 'Apply',
+        confirmLabel: '确认发放',
         endpoint: () => `/api/admin/labs/${encodeURIComponent(props.labId)}/quota/bonus`,
         previewEndpoint: () => `/api/admin/labs/${encodeURIComponent(props.labId)}/quota/bonus`,
         previewPayload: { dry_run: true, delta: parseDelta() } as Record<string, unknown>,
         applyPayload: () => ({ delta: parseDelta() } as Record<string, unknown>),
         description:
-          'Adds the chosen amount to every participant’s bonus.remaining. Negative values reduce remaining bonus (floors at 0). 0 is not allowed.',
+          '给每位参与者的额外次数加上这个数。负数表示收回（最低到 0），不能为 0。',
         needsDelta: true,
       };
     case 'reset-bonus':
       return {
-        title: 'Reset bonus quota',
+        title: '清零额外次数',
         destructive: true,
-        confirmLabel: 'Reset',
+        confirmLabel: '确认重置',
         endpoint: () => `/api/admin/labs/${encodeURIComponent(props.labId)}/quota/bonus/reset`,
         previewEndpoint: () => `/api/admin/labs/${encodeURIComponent(props.labId)}/quota/bonus/reset`,
         previewPayload: { dry_run: true } as Record<string, unknown>,
         applyPayload: () => ({} as Record<string, unknown>),
         description:
-          'Sets bonus.remaining to 0 for every participant of this lab. Cannot be undone.',
+          '把本实验所有参与者的额外次数设为 0，操作不可撤销。',
         needsDelta: false,
       };
     default:
@@ -85,8 +85,8 @@ const confirmLabel = computed(() => {
   if (!config.value) return '';
   if (config.value.needsDelta) {
     const n = parseDelta();
-    if (n > 0) return `Grant +${n}`;
-    if (n < 0) return `Revoke ${Math.abs(n)}`;
+    if (n > 0) return `发放 +${n}`;
+    if (n < 0) return `收回 ${Math.abs(n)}`;
     return config.value.confirmLabel;
   }
   return config.value.confirmLabel;
@@ -134,13 +134,13 @@ async function runPreview() {
       body: JSON.stringify(payload),
     });
     if (!res.ok) {
-      previewError.value = await readAPIError(res, 'Preview failed');
+      previewError.value = await readAPIError(res, '人数预估失败');
       return;
     }
     const data = (await res.json()) as { lab_participants?: number };
     participants.value = data.lab_participants ?? null;
   } catch {
-    previewError.value = 'Preview failed';
+    previewError.value = '人数预估失败';
   } finally {
     previewLoading.value = false;
   }
@@ -158,13 +158,13 @@ async function previewParticipants() {
       body: JSON.stringify({ delta: 1, dry_run: true }),
     });
     if (!res.ok) {
-      previewError.value = await readAPIError(res, 'Preview failed');
+      previewError.value = await readAPIError(res, '人数预估失败');
       return;
     }
     const data = (await res.json()) as { lab_participants?: number };
     participants.value = data.lab_participants ?? null;
   } catch {
-    previewError.value = 'Preview failed';
+    previewError.value = '人数预估失败';
   } finally {
     previewLoading.value = false;
   }
@@ -188,13 +188,13 @@ async function apply() {
     }
     const res = await fetch(cfg.endpoint(), init);
     if (!res.ok) {
-      submitError.value = await readAPIError(res, 'Action failed');
+      submitError.value = await readAPIError(res, '操作失败');
       return;
     }
     const data = (await res.json()) as Record<string, unknown>;
     emit('done', summarize(cfg.title, data));
   } catch {
-    submitError.value = 'Network error';
+    submitError.value = '网络错误';
   } finally {
     submitting.value = false;
   }
@@ -203,9 +203,9 @@ async function apply() {
 function summarize(title: string, data: Record<string, unknown>): string {
   const affected = (data.users_affected ?? data.rows_affected) as number | undefined;
   if (typeof affected === 'number') {
-    return `${title}: ${affected} row(s) updated.`;
+    return `${title}：已更新 ${affected} 人。`;
   }
-  return `${title}: done.`;
+  return `${title}：已完成。`;
 }
 
 function onClose() {
@@ -218,18 +218,18 @@ function onClose() {
   <Transition name="dialog">
     <div
       v-if="isOpen && config"
-      class="dialog-overlay"
+      class="overlay dialog-overlay"
       data-testid="quota-action-dialog"
       @click.self="onClose"
     >
       <div class="dialog" role="dialog" aria-modal="true">
         <header class="dialog__head">
           <h2 class="dialog__title">{{ config.title }}</h2>
-          <button type="button" class="dialog__close" :disabled="submitting" @click="onClose">✕</button>
+          <button type="button" class="button button--ghost button--icon" aria-label="关闭" :disabled="submitting" @click="onClose">✕</button>
         </header>
 
         <dl class="dialog__meta">
-          <dt>Lab</dt>
+          <dt>实验</dt>
           <dd>
             <span>{{ labName }}</span>
             <code>{{ labId }}</code>
@@ -237,7 +237,7 @@ function onClose() {
         </dl>
 
         <div v-if="config.needsDelta" class="dialog__field">
-          <label class="dialog__field-label" for="delta-input">Each participant gets</label>
+          <label class="dialog__field-label" for="delta-input">每位参与者增加</label>
           <input
             id="delta-input"
             v-model="delta"
@@ -247,18 +247,15 @@ function onClose() {
             step="1"
             data-testid="delta-input"
           />
-          <p class="dialog__hint">
-            Negative values revoke bonus credits (floors at 0). Zero is not allowed.
-          </p>
         </div>
 
         <p :class="['dialog__desc', config.destructive ? 'dialog__desc--warn' : '']">
-          <span v-if="config.destructive" aria-hidden="true">⚠ </span>{{ config.description }}
+          {{ config.description }}
         </p>
 
         <div class="dialog__preview" data-testid="dialog-preview">
           <template v-if="previewLoading">
-            <span class="dialog__preview-label">Counting participants…</span>
+            <span class="dialog__preview-label">正在统计人数…</span>
           </template>
           <template v-else-if="previewError">
             <span class="dialog__preview-error">{{ previewError }}</span>
@@ -266,8 +263,8 @@ function onClose() {
           <template v-else-if="participants !== null">
             <span class="dialog__preview-count" data-testid="participant-count">{{ participants }}</span>
             <span class="dialog__preview-label">
-              participant{{ participants === 1 ? '' : 's' }} affected
-              <span class="dialog__preview-sub">(users with ≥ 1 submission to this lab)</span>
+              人受影响
+              <span class="dialog__preview-sub">（在本实验有过提交的人）</span>
             </span>
           </template>
         </div>
@@ -276,16 +273,16 @@ function onClose() {
 
         <footer class="dialog__foot">
           <button type="button" class="button button--secondary" :disabled="submitting" @click="onClose">
-            Cancel
+            取消
           </button>
           <button
             type="button"
-            :class="['button', config.destructive ? 'button--danger' : '']"
+            :class="['button', config.destructive ? 'button--danger' : 'button--primary']"
             :disabled="submitting || (config.needsDelta && !deltaValid)"
             data-testid="dialog-confirm"
             @click="apply"
           >
-            {{ submitting ? 'Working…' : confirmLabel }}
+            {{ submitting ? '处理中…' : confirmLabel }}
           </button>
         </footer>
       </div>
@@ -295,169 +292,121 @@ function onClose() {
 
 <style scoped>
 .dialog-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.55);
-  padding: 24px;
+  display: grid;
+  place-items: center;
+  padding: 16px;
 }
 
 .dialog {
-  width: 100%;
-  max-width: 440px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: 12px;
-  padding: 20px;
-  display: flex;
-  flex-direction: column;
+  width: min(460px, 100%);
+  display: grid;
   gap: 16px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+  padding: 22px 24px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg);
+  box-shadow: var(--shadow-lg);
 }
 
 .dialog__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
 }
 
 .dialog__title {
-  margin: 0;
-  font-size: 1.05rem;
-  font-weight: 700;
-}
-
-.dialog__close {
-  background: transparent;
-  border: 0;
-  color: var(--text-tertiary);
-  cursor: pointer;
-  font-size: 1rem;
-  padding: 4px 6px;
-}
-
-.dialog__close:hover:not(:disabled) {
-  color: var(--text-primary);
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .dialog__meta {
-  display: grid;
-  grid-template-columns: 60px 1fr;
-  gap: 4px 12px;
+  display: flex;
+  gap: 12px;
   margin: 0;
-  font-size: 0.78rem;
+  font-size: 13.5px;
 }
 
 .dialog__meta dt {
-  color: var(--text-tertiary);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-size: 0.7rem;
+  color: var(--text-3);
 }
 
 .dialog__meta dd {
-  margin: 0;
   display: flex;
-  flex-wrap: wrap;
   gap: 8px;
-  align-items: baseline;
 }
 
 .dialog__meta code {
-  color: var(--text-tertiary);
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
+  color: var(--text-3);
 }
 
 .dialog__field {
-  display: flex;
-  flex-direction: column;
+  display: grid;
   gap: 6px;
 }
 
 .dialog__field-label {
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--text-secondary);
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 500;
 }
 
 .dialog__input {
-  height: 36px;
-  padding: 0 10px;
-  border: 1px solid var(--border-default);
-  border-radius: 6px;
-  background: var(--bg-elevated);
-  color: var(--text-primary);
-  font-family: var(--font-mono);
-  font-size: 0.92rem;
   width: 120px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  font-family: var(--font-mono);
 }
 
 .dialog__input:focus {
   outline: none;
-  border-color: var(--border-strong);
+  border-color: var(--accent);
   box-shadow: var(--focus-ring);
 }
 
-.dialog__hint {
-  margin: 0;
-  font-size: 0.72rem;
-  color: var(--text-tertiary);
-}
-
 .dialog__desc {
-  margin: 0;
-  font-size: 0.82rem;
-  color: var(--text-secondary);
-  line-height: 1.5;
+  color: var(--text-2);
+  font-size: 13.5px;
 }
 
 .dialog__desc--warn {
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--danger-soft);
   color: var(--danger);
 }
 
 .dialog__preview {
-  padding: 12px;
-  border: 1px dashed var(--border-default);
-  border-radius: 8px;
   display: flex;
-  flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
-  min-height: 40px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--bg-subtle);
+  font-size: 13.5px;
 }
 
 .dialog__preview-count {
-  font-size: 1.3rem;
-  font-weight: 700;
-  color: var(--text-primary);
   font-family: var(--font-mono);
+  font-size: 20px;
+  font-weight: 650;
 }
 
 .dialog__preview-label {
-  color: var(--text-secondary);
-  font-size: 0.82rem;
+  color: var(--text-2);
 }
 
 .dialog__preview-sub {
-  display: block;
-  color: var(--text-tertiary);
-  font-size: 0.72rem;
+  color: var(--text-3);
+  font-size: 12.5px;
 }
 
-.dialog__preview-error {
-  color: var(--danger);
-  font-size: 0.82rem;
-}
-
+.dialog__preview-error,
 .dialog__error {
-  margin: 0;
   color: var(--danger);
-  font-size: 0.82rem;
+  font-size: 13px;
 }
 
 .dialog__foot {
@@ -466,25 +415,23 @@ function onClose() {
   gap: 8px;
 }
 
-.button--danger {
-  background: var(--danger);
-  border-color: var(--danger);
-  color: var(--text-primary);
-}
-
-.button--danger:hover:not(:disabled) {
-  background: var(--danger);
-  border-color: var(--danger);
-  filter: brightness(1.1);
-}
-
 .dialog-enter-active,
 .dialog-leave-active {
-  transition: opacity 120ms ease;
+  transition: opacity 180ms ease;
+}
+
+.dialog-enter-active .dialog,
+.dialog-leave-active .dialog {
+  transition: transform 220ms var(--ease-out);
 }
 
 .dialog-enter-from,
 .dialog-leave-to {
   opacity: 0;
+}
+
+.dialog-enter-from .dialog,
+.dialog-leave-to .dialog {
+  transform: scale(0.97) translateY(4px);
 }
 </style>
