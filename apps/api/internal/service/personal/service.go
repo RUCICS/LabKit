@@ -125,12 +125,12 @@ type RecentSubmission struct {
 }
 
 type UserProfile struct {
-	UserID         int64            `json:"user_id"`
-	StudentID      string           `json:"student_id"`
-	Nickname       string           `json:"nickname"`
-	Keys           []Key            `json:"keys"`
+	UserID         int64              `json:"user_id"`
+	StudentID      string             `json:"student_id"`
+	Nickname       string             `json:"nickname"`
+	Keys           []Key              `json:"keys"`
 	RecentActivity []RecentSubmission `json:"recent_activity,omitempty"`
-	RecentLabs     []string         `json:"recent_labs,omitempty"`
+	RecentLabs     []string           `json:"recent_labs,omitempty"`
 }
 
 func NewService(repo Repository) *Service {

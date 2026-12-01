@@ -188,14 +188,14 @@ func TestAdminHandlerResetLabQuota(t *testing.T) {
 }
 
 type fakeAdminService struct {
-	export       adminsvc.ExportGradesResult
-	reeval       adminsvc.ReevaluateResult
-	queue        adminsvc.QueueStatus
-	lab          adminsvc.GetLabResult
-	resetQuota   adminsvc.ResetLabQuotaResult
-	bonusResult  adminsvc.AdjustBonusQuotaResult
-	bonusDelta   int
-	bonusReset   bool
+	export      adminsvc.ExportGradesResult
+	reeval      adminsvc.ReevaluateResult
+	queue       adminsvc.QueueStatus
+	lab         adminsvc.GetLabResult
+	resetQuota  adminsvc.ResetLabQuotaResult
+	bonusResult adminsvc.AdjustBonusQuotaResult
+	bonusDelta  int
+	bonusReset  bool
 }
 
 func (f *fakeAdminService) ExportGrades(context.Context, string) (adminsvc.ExportGradesResult, error) {

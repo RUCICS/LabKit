@@ -5,9 +5,9 @@ import (
 	"os"
 	"strings"
 
-	"labkit.local/apps/cli/internal/ui"
 	"labkit.local/apps/cli/internal/commands"
 	"labkit.local/apps/cli/internal/config"
+	"labkit.local/apps/cli/internal/ui"
 
 	"github.com/spf13/cobra"
 )

@@ -306,4 +306,3 @@ func friendlyUpdateError(err error) error {
 	}
 	return err
 }
-

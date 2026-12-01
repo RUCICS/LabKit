@@ -250,8 +250,8 @@ func NewAuthCommand(deps *Dependencies) *cobra.Command {
 }
 
 type apiClient struct {
-	base *httpclient.Client
-	now  func() time.Time
+	base      *httpclient.Client
+	now       func() time.Time
 	apiPrefix string
 }
 

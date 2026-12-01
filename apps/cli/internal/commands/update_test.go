@@ -138,4 +138,3 @@ func TestLooksLikeSemver(t *testing.T) {
 		}
 	}
 }
-

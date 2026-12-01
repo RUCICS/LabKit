@@ -22,10 +22,10 @@ type LabsHandler struct {
 }
 
 type labResponse struct {
-	ID                string       `json:"id"`
-	Name              string       `json:"name"`
-	Manifest          v2Manifest   `json:"manifest"`
-	ManifestUpdatedAt time.Time    `json:"manifest_updated_at,omitempty"`
+	ID                string     `json:"id"`
+	Name              string     `json:"name"`
+	Manifest          v2Manifest `json:"manifest"`
+	ManifestUpdatedAt time.Time  `json:"manifest_updated_at,omitempty"`
 }
 
 type listLabsResponse struct {
@@ -180,4 +180,3 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
 }
-

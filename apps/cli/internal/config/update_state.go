@@ -48,4 +48,3 @@ func WriteUpdateState(dir string, s UpdateState) error {
 	data = append(data, '\n')
 	return os.WriteFile(UpdateStatePath(dir), data, 0o600)
 }
-

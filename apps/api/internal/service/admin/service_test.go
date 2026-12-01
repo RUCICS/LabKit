@@ -295,24 +295,24 @@ func TestGetLabMalformedManifest(t *testing.T) {
 }
 
 type adminTestRepo struct {
-	labs                 map[string]sqlc.Labs
-	leaderboard          map[string][]sqlc.Leaderboard
-	submissions          map[uuid.UUID]sqlc.Submissions
-	scores               map[uuid.UUID][]sqlc.Scores
-	profiles             map[string][]sqlc.LabProfiles
-	users                map[int64]sqlc.Users
-	queueJobs            map[string][]sqlc.ListRecentEvaluationJobsByLabRow
-	tx                   *adminTestTx
-	queueCalls           int
-	listLeaderboardCalls int
-	resetQuotaCallCount  int
-	lastResetLabID       string
-	participants         int64
-	bonusAffected        int64
-	bonusAdjustCalls     int
-	bonusResetCalls      int
-	lastBonusLabID       string
-	lastBonusDelta       int
+	labs                  map[string]sqlc.Labs
+	leaderboard           map[string][]sqlc.Leaderboard
+	submissions           map[uuid.UUID]sqlc.Submissions
+	scores                map[uuid.UUID][]sqlc.Scores
+	profiles              map[string][]sqlc.LabProfiles
+	users                 map[int64]sqlc.Users
+	queueJobs             map[string][]sqlc.ListRecentEvaluationJobsByLabRow
+	tx                    *adminTestTx
+	queueCalls            int
+	listLeaderboardCalls  int
+	resetQuotaCallCount   int
+	lastResetLabID        string
+	participants          int64
+	bonusAffected         int64
+	bonusAdjustCalls      int
+	bonusResetCalls       int
+	lastBonusLabID        string
+	lastBonusDelta        int
 	lastParticipantsLabID string
 }
 
@@ -519,7 +519,7 @@ func timestamptz(iso string) pgtype.Timestamptz {
 }
 
 type adminTestTx struct {
-	createdSubmissions     []sqlc.CreateSubmissionParams     // kept to detect accidental use
+	createdSubmissions     []sqlc.CreateSubmissionParams // kept to detect accidental use
 	createdFreeSubmissions []sqlc.CreateFreeSubmissionParams
 	createdJobs            []uuid.UUID
 	commitCalls            int

@@ -10,10 +10,10 @@ import (
 )
 
 type QuotaSummary struct {
-	Daily     int          `json:"daily"`
-	Used      int          `json:"used"`
-	Left      int          `json:"left"`
-	ResetHint string       `json:"reset_hint"`
+	Daily     int           `json:"daily"`
+	Used      int           `json:"used"`
+	Left      int           `json:"left"`
+	ResetHint string        `json:"reset_hint"`
 	Bonus     *BonusSummary `json:"bonus,omitempty"`
 }
 

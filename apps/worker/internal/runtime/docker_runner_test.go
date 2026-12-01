@@ -22,14 +22,14 @@ func TestDockerRunnerFollowsDocumentedLifecycle(t *testing.T) {
 	writeSubmissionFile(t, submissionDir, "alpha.txt", "a")
 
 	workspaceRoot := t.TempDir()
-		exec := &recordingExecutor{
-			steps: []execStep{
-				{stdout: []byte("container-123\n")},
-				{},
-				{stdout: []byte("{\"verdict\":\"build_failed\"}\n")},
-				{},
-			},
-		}
+	exec := &recordingExecutor{
+		steps: []execStep{
+			{stdout: []byte("container-123\n")},
+			{},
+			{stdout: []byte("{\"verdict\":\"build_failed\"}\n")},
+			{},
+		},
+	}
 	runner := DockerRunner{
 		exec:       exec,
 		Memory:     "512m",
@@ -47,9 +47,9 @@ func TestDockerRunnerFollowsDocumentedLifecycle(t *testing.T) {
 		t.Fatalf("Evaluate() error = %v", err)
 	}
 
-		if len(exec.calls) != 4 {
-			t.Fatalf("command count = %d, want 4", len(exec.calls))
-		}
+	if len(exec.calls) != 4 {
+		t.Fatalf("command count = %d, want 4", len(exec.calls))
+	}
 
 	assertCall(t, exec.calls[0], "docker", []string{
 		"create",
@@ -59,9 +59,9 @@ func TestDockerRunnerFollowsDocumentedLifecycle(t *testing.T) {
 		"registry.example.edu/lab-eval:2026sp",
 	})
 
-		assertCopyCall(t, exec.calls[1], workspaceRoot, "submission", "container-123:/")
-		assertCall(t, exec.calls[2], "docker", []string{"start", "-a", "container-123"})
-		assertCall(t, exec.calls[3], "docker", []string{"rm", "-f", "container-123"})
+	assertCopyCall(t, exec.calls[1], workspaceRoot, "submission", "container-123:/")
+	assertCall(t, exec.calls[2], "docker", []string{"start", "-a", "container-123"})
+	assertCall(t, exec.calls[3], "docker", []string{"rm", "-f", "container-123"})
 }
 
 func TestDockerRunnerPinsCoresAndPassesSecurityOptsWhenConfigured(t *testing.T) {
@@ -78,9 +78,9 @@ func TestDockerRunnerPinsCoresAndPassesSecurityOptsWhenConfigured(t *testing.T) 
 		},
 	}
 	runner := DockerRunner{
-		exec:       exec,
-		Memory:     "1g",
-		CPUs:       "4",
+		exec:         exec,
+		Memory:       "1g",
+		CPUs:         "4",
 		CPUSet:       "1,3,5,7",
 		SecurityOpts: []string{"seccomp=unconfined"},
 		Workspaces:   TempDirManager{Root: t.TempDir()},

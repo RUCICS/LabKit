@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+	"strings"
 	"testing"
 	"time"
-	"strings"
 
 	"labkit.local/packages/go/db/sqlc"
 	"labkit.local/packages/go/manifest"

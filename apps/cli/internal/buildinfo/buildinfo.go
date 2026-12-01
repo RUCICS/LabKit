@@ -62,4 +62,3 @@ func parseSemver(v string) (int, int, int, bool) {
 	}
 	return major, minor, patch, true
 }
-

@@ -43,10 +43,10 @@ type labResponse struct {
 // v2 lab payload uses a stable lowercase JSON contract. We convert it back into
 // manifest.PublicManifest so the rest of the CLI can remain unchanged.
 type v2LabResponse struct {
-	ID                string        `json:"id"`
-	Name              string        `json:"name"`
+	ID                string           `json:"id"`
+	Name              string           `json:"name"`
 	Manifest          v2PublicManifest `json:"manifest"`
-	ManifestUpdatedAt time.Time     `json:"manifest_updated_at,omitempty"`
+	ManifestUpdatedAt time.Time        `json:"manifest_updated_at,omitempty"`
 }
 
 type v2PublicManifest struct {
