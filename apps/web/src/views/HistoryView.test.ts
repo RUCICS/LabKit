@@ -137,7 +137,7 @@ describe('HistoryView', () => {
     await flushPromises();
     expect(historyCalls).toBe(1);
 
-    await vi.advanceTimersByTimeAsync(3000);
+    await vi.advanceTimersByTimeAsync(2000);
     await flushPromises();
     expect(historyCalls).toBe(2);
 
@@ -146,6 +146,59 @@ describe('HistoryView', () => {
     expect(historyCalls).toBe(2);
 
     view.unmount();
+  });
+
+  it('shows a running submission\'s progress and marks the tab when it finishes', async () => {
+    vi.useFakeTimers();
+    document.title = 'LabKit';
+    let historyCalls = 0;
+    const running = {
+      id: '44444444-4444-7444-8444-444444444444',
+      status: 'running',
+      created_at: '2026-12-01T10:00:00Z',
+      progress: {
+        state: 'running',
+        attempt: 2,
+        max_attempts: 3,
+        elapsed_seconds: 14,
+        typical_seconds: 28,
+        steps: [
+          { id: 'build', title: '编译', state: 'done' },
+          { id: 'check', title: '正确性检查', total: 12, done: 12, state: 'done' },
+          { id: 'timing', title: '性能测试', total: 15, done: 7, note: '倾斜', state: 'running' }
+        ]
+      }
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/labs/perf/problems/p1/history')) {
+        historyCalls++;
+        const item = historyCalls === 1 ? running : { ...running, status: 'done', verdict: 'scored', progress: undefined };
+        return jsonResponse({ submissions: [item], quota: { daily: 5, used: 1, left: 4, reset_hint: '' } });
+      }
+      return jsonResponse({ error: { message: 'not found' } }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const view = await mountHistory();
+    await flushPromises();
+    const card = document.querySelector('[data-testid="submission-progress"]');
+    expect(card?.textContent).toContain('评测中（第 2 次） · 已用时 14 秒，通常需要约 28 秒');
+    expect([...document.querySelectorAll('[data-testid="progress-step"]')].map((el) => el.textContent?.trim())).toEqual([
+      '✓ 编译',
+      '✓ 正确性检查 12/12',
+      '● 性能测试 7/15 · 倾斜'
+    ]);
+    expect(document.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('82');
+    expect(document.title).toBe('评测中 · p1');
+
+    await vi.advanceTimersByTimeAsync(2000);
+    await flushPromises();
+    expect(document.querySelector('[data-testid="submission-progress"]')).toBeNull();
+    expect(document.title).toBe('评测完成 · p1');
+
+    view.unmount();
+    expect(document.title).toBe('LabKit');
   });
 
   it('refetches an expanded detail once its submission finishes', async () => {

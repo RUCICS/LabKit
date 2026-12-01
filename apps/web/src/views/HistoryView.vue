@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 import VerdictBadge from '../components/chrome/VerdictBadge.vue';
+import SubmissionProgress from '../components/submit/SubmissionProgress.vue';
 import type { QuotaSummary } from '../components/board/types';
 import { readAPIError } from '../lib/http';
 import {
@@ -15,6 +16,7 @@ import {
   type Lab,
   type Problem
 } from '../lib/labs';
+import type { SubmissionProgress as Progress } from '../lib/progress';
 import { login } from '../lib/session';
 
 type Score = { metric_id: string; value: number };
@@ -27,6 +29,7 @@ type HistoryItem = {
   created_at: string;
   finished_at?: string;
   scores?: Score[];
+  progress?: Progress;
 };
 
 type SubmissionDetail = HistoryItem & {
@@ -95,13 +98,14 @@ function isPending(item: HistoryItem) {
 }
 
 function resultLine(item: HistoryItem) {
-  if (isPending(item)) return item.status === 'queued' ? '排队中，稍后开始评测…' : '正在评测，完成后自动更新…';
+  // A pending submission shows its progress under the row instead.
+  if (isPending(item)) return '';
   return item.message && item.message !== 'scored' ? item.message : '';
 }
 
 // While any submission is still being evaluated, re-fetch quietly so its
-// verdict shows up without a manual reload.
-const POLL_INTERVAL_MS = 3000;
+// progress, then its verdict, show up without a manual reload.
+const POLL_INTERVAL_MS = 2000;
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
 
 function stopPolling() {
@@ -240,7 +244,21 @@ async function fetchDetail(id: string) {
 
 watch(api, () => void loadHistory(), { immediate: true });
 
-onBeforeUnmount(stopPolling);
+// The tab title tells a student who switched away when the result is in.
+const pageTitle = document.title;
+const anyPending = computed(() => history.value.some(isPending));
+watch(anyPending, (pending, wasPending) => {
+  if (pending) {
+    document.title = `评测中 · ${props.problem.id}`;
+  } else if (wasPending) {
+    document.title = `评测完成 · ${props.problem.id}`;
+  }
+});
+
+onBeforeUnmount(() => {
+  stopPolling();
+  document.title = pageTitle;
+});
 </script>
 
 <template>
@@ -312,6 +330,7 @@ onBeforeUnmount(stopPolling);
             <span class="history-item__time num">{{ formatShortTime(item.created_at) }}</span>
             <svg class="chevron" :class="{ 'chevron--open': expandedId === item.id }" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 6l5 5 5-5" /></svg>
           </button>
+          <SubmissionProgress v-if="isPending(item) && item.progress" :progress="item.progress" />
 
           <div class="expand" :class="{ 'expand--open': expandedId === item.id }">
             <div class="expand__inner">

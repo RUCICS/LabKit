@@ -7,6 +7,7 @@ import type { QuotaSummary } from '../components/board/types';
 import { useLab } from '../composables/useLab';
 import { readAPIError } from '../lib/http';
 import { describeSchedule, labPath, problemAPI, problemPath, problemWindow } from '../lib/labs';
+import { queueBanner, type QueueSummary } from '../lib/progress';
 import { login } from '../lib/session';
 
 const props = defineProps<{
@@ -51,11 +52,27 @@ async function loadQuota() {
   }
 }
 
+/** The queue as it stands, so a student sees the wait before submitting. */
+const queue = ref<QueueSummary | null>(null);
+async function loadQueue() {
+  const response = await fetch('/api/queue');
+  if (!response.ok) {
+    throw new Error(await readAPIError(response, '评测队列加载失败'));
+  }
+  queue.value = (await response.json()) as QueueSummary;
+}
+const banner = computed(() => (queue.value ? queueBanner(queue.value) : ''));
+
 function onSubmitted(result: { id: string }) {
   void router.push({ path: `${base.value}/history`, query: { submitted: result.id } });
 }
 
 watch(() => [props.labId, props.problemId] as const, () => void loadQuota(), { immediate: true });
+// The banner is a courtesy: when the queue cannot be read, submitting still
+// works, so the page goes on without it.
+loadQueue().catch(() => {
+  queue.value = null;
+});
 </script>
 
 <template>
@@ -80,6 +97,7 @@ watch(() => [props.labId, props.problemId] as const, () => void loadQuota(), { i
       </p>
     </header>
 
+    <p v-if="state === 'ready' && banner" class="notice submit-view__queue" data-testid="queue-banner">{{ banner }}</p>
     <div v-if="state === 'loading'" class="with-aside" aria-busy="true">
       <div class="skeleton" style="height: 220px" />
       <div class="skeleton" style="height: 220px" />
@@ -133,6 +151,10 @@ watch(() => [props.labId, props.problemId] as const, () => void loadQuota(), { i
 </template>
 
 <style scoped>
+.submit-view__queue {
+  margin-bottom: 16px;
+}
+
 .submit-view {
   gap: 32px;
 }

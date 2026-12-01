@@ -90,6 +90,33 @@ describe('SubmitView', () => {
     view.unmount();
   });
 
+  it('shows the evaluation queue before submitting, and nothing when it is empty', async () => {
+    let queue = { queued: 11, running: 1, wait_seconds: 340 };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === '/api/labs/perf') return jsonResponse(perfLab);
+        if (url === '/api/queue') return jsonResponse(queue);
+        if (url === '/api/labs/perf/problems/p1/history') {
+          return jsonResponse({ submissions: [], quota: { daily: 10, used: 0, left: 10, reset_hint: '' } });
+        }
+        return jsonResponse({ error: { message: 'not found' } }, 404);
+      })
+    );
+
+    let view = await mountSubmit();
+    await flushPromises();
+    expect(document.querySelector('[data-testid="queue-banner"]')?.textContent).toBe('评测队列：12 个提交，预计等待 6 分钟');
+    view.unmount();
+
+    queue = { queued: 0, running: 1, wait_seconds: 0 };
+    view = await mountSubmit();
+    await flushPromises();
+    expect(document.querySelector('[data-testid="queue-banner"]')).toBeNull();
+    view.unmount();
+  });
+
   it('asks a signed-out visitor to sign in instead of showing the form', async () => {
     vi.stubGlobal(
       'fetch',
