@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.0.0](https://github.com/RUCICS/LabKit/compare/v0.1.6...v1.0.0) (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cli:** address problems within labs
+
+### Features
+
+* **cli:** address problems within labs ([58209a3](https://github.com/RUCICS/LabKit/commit/58209a34f1fa54d180f58f921e9903f81f39ff88))
+
 ## [0.1.6](https://github.com/RUCICS/LabKit/compare/v0.1.5...v0.1.6) (2026-05-14)
 
 
