@@ -172,9 +172,10 @@ EOF
 sign_submission() {
   local key_path="$1"
   local lab_id="$2"
-  local timestamp="$3"
-  local nonce="$4"
-  shift 4
+  local problem_id="$3"
+  local timestamp="$4"
+  local nonce="$5"
+  shift 5
   local helper_dir
   helper_dir="$(mktemp -d "$ROOT_DIR/apps/api/.e2e-sign-helper.XXXXXX")"
   cat >"$helper_dir/main.go" <<'EOF'
@@ -196,17 +197,17 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 6 {
-		panic("usage: signer <private-key-path> <lab-id> <timestamp> <nonce> <file> [<file>...]")
+	if len(os.Args) < 7 {
+		panic("usage: signer <private-key-path> <lab-id> <problem-id> <timestamp> <nonce> <file> [<file>...]")
 	}
 	privateKey := readPrivateKey(os.Args[1])
-	timestamp, err := time.Parse(time.RFC3339Nano, os.Args[3])
+	timestamp, err := time.Parse(time.RFC3339Nano, os.Args[4])
 	if err != nil {
 		panic(err)
 	}
-	files := make([]storage.ArtifactFile, 0, len(os.Args)-5)
-	fileNames := make([]string, 0, len(os.Args)-5)
-	for _, path := range os.Args[5:] {
+	files := make([]storage.ArtifactFile, 0, len(os.Args)-6)
+	fileNames := make([]string, 0, len(os.Args)-6)
+	for _, path := range os.Args[6:] {
 		content, err := os.ReadFile(path)
 		if err != nil {
 			panic(err)
@@ -220,13 +221,16 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	payload := auth.NewPayload(os.Args[2], timestamp, os.Args[4], fileNames).WithContentHash(contentHash)
+	payload := auth.NewPayload(os.Args[2], timestamp, os.Args[5], fileNames).
+		WithProblem(os.Args[3]).
+		WithContentHash(contentHash)
 	signingBytes, err := payload.SigningBytes()
 	if err != nil {
 		panic(err)
 	}
 	signature := ed25519.Sign(privateKey, signingBytes)
-	fmt.Printf("%s\n%s\n", contentHash, base64.StdEncoding.EncodeToString(signature))
+	fingerprint := auth.PublicKeyFingerprint(privateKey.Public().(ed25519.PublicKey))
+	fmt.Printf("%s\n%s\n%s\n", contentHash, base64.StdEncoding.EncodeToString(signature), fingerprint)
 }
 
 func readPrivateKey(path string) ed25519.PrivateKey {
@@ -251,7 +255,7 @@ func readPrivateKey(path string) ed25519.PrivateKey {
 EOF
 
   local out
-  if ! out="$(go run "$helper_dir" "$key_path" "$lab_id" "$timestamp" "$nonce" "$@")"; then
+  if ! out="$(go run "$helper_dir" "$key_path" "$lab_id" "$problem_id" "$timestamp" "$nonce" "$@")"; then
     rm -rf "$helper_dir"
     return 1
   fi
@@ -343,69 +347,92 @@ POLL_RESPONSE="$TMP_DIR/poll.json"
 curl -fsS -X POST "$BASE_URL/api/device/poll?device_code=$DEVICE_CODE" >"$POLL_RESPONSE"
 KEY_ID="$(json_get key_id < "$POLL_RESPONSE")"
 
-echo "==> signing and submitting artifact"
-TIMESTAMP="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-NONCE="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
-SIGN_OUTPUT="$(sign_submission "$PRIVATE_KEY" "$LAB_ID" "$TIMESTAMP" "$NONCE" "$TESTDATA_DIR/e2e-submission.json")"
-CONTENT_HASH="$(printf '%s\n' "$SIGN_OUTPUT" | sed -n '1p')"
-SIGNATURE="$(printf '%s\n' "$SIGN_OUTPUT" | sed -n '2p')"
-SUBMIT_RESPONSE="$TMP_DIR/submit.json"
-curl -fsS \
-  -X POST \
-  -H "X-LabKit-Key-ID: $KEY_ID" \
-  -H "X-LabKit-Timestamp: $TIMESTAMP" \
-  -H "X-LabKit-Nonce: $NONCE" \
-  -H "X-LabKit-Signature: $SIGNATURE" \
-  -F "files=@$TESTDATA_DIR/e2e-submission.json;type=application/json" \
-  "$BASE_URL/api/labs/$LAB_ID/submit" >"$SUBMIT_RESPONSE"
+submit_to_problem() {
+  local problem_id="$1"
+  local timestamp nonce sign_output content_hash signature fingerprint response actual_hash
+  timestamp="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+  nonce="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+  sign_output="$(sign_submission "$PRIVATE_KEY" "$LAB_ID" "$problem_id" "$timestamp" "$nonce" "$TESTDATA_DIR/e2e-submission.json")"
+  content_hash="$(printf '%s\n' "$sign_output" | sed -n '1p')"
+  signature="$(printf '%s\n' "$sign_output" | sed -n '2p')"
+  fingerprint="$(printf '%s\n' "$sign_output" | sed -n '3p')"
+  response="$TMP_DIR/submit-$problem_id.json"
+  curl -fsS \
+    -X POST \
+    -H "X-LabKit-Key-Fingerprint: $fingerprint" \
+    -H "X-LabKit-Timestamp: $timestamp" \
+    -H "X-LabKit-Nonce: $nonce" \
+    -H "X-LabKit-Signature: $signature" \
+    -F "files=@$TESTDATA_DIR/e2e-submission.json;type=application/json" \
+    "$BASE_URL/api/labs/$LAB_ID/problems/$problem_id/submit" >"$response"
+  actual_hash="$(json_get content_hash < "$response")"
+  if [[ "$actual_hash" != "$content_hash" ]]; then
+    echo "$problem_id: content hash mismatch: expected $content_hash, got $actual_hash" >&2
+    exit 1
+  fi
+}
 
-ACTUAL_HASH="$(json_get content_hash < "$SUBMIT_RESPONSE")"
-if [[ "$ACTUAL_HASH" != "$CONTENT_HASH" ]]; then
-  echo "content hash mismatch: expected $CONTENT_HASH, got $ACTUAL_HASH" >&2
-  exit 1
-fi
+echo "==> signing and submitting to both problems"
+submit_to_problem p1
+submit_to_problem p2
 
-echo "==> running worker"
-docker run --rm \
-  --network "$NETWORK_NAME" \
-  --user "$(id -u):$(id -g)" \
-  --group-add "$(stat -c '%g' /var/run/docker.sock)" \
-  -v "$ARTIFACT_ROOT:$CONTAINER_ARTIFACT_ROOT" \
-  -v /var/run/docker.sock:/var/run/docker.sock \
-  -e POSTGRES_HOST="postgres" \
-  -e POSTGRES_PORT="5432" \
-  -e POSTGRES_DB="$POSTGRES_DB" \
-  -e POSTGRES_USER="$POSTGRES_USER" \
-  -e POSTGRES_PASSWORD="$POSTGRES_PASSWORD" \
-  -e POSTGRES_SSLMODE="disable" \
-  -e LABKIT_ARTIFACT_ROOT="$CONTAINER_ARTIFACT_ROOT" \
-  -e LABKIT_WORKER_RUN_ONCE=true \
-  -e LABKIT_WORKER_ID="e2e-worker" \
-  "$WORKER_IMAGE"
+run_worker_once() {
+  docker run --rm \
+    --network "$NETWORK_NAME" \
+    --user "$(id -u):$(id -g)" \
+    --group-add "$(stat -c '%g' /var/run/docker.sock)" \
+    -v "$ARTIFACT_ROOT:$CONTAINER_ARTIFACT_ROOT" \
+    -v /var/run/docker.sock:/var/run/docker.sock \
+    -e POSTGRES_HOST="postgres" \
+    -e POSTGRES_PORT="5432" \
+    -e POSTGRES_DB="$POSTGRES_DB" \
+    -e POSTGRES_USER="$POSTGRES_USER" \
+    -e POSTGRES_PASSWORD="$POSTGRES_PASSWORD" \
+    -e POSTGRES_SSLMODE="disable" \
+    -e LABKIT_ARTIFACT_ROOT="$CONTAINER_ARTIFACT_ROOT" \
+    -e LABKIT_WORKER_RUN_ONCE=true \
+    -e LABKIT_WORKER_ID="e2e-worker" \
+    "$WORKER_IMAGE"
+}
 
-echo "==> verifying leaderboard"
-BOARD_RESPONSE="$TMP_DIR/board.json"
-curl -fsS "$BASE_URL/api/labs/$LAB_ID/board" >"$BOARD_RESPONSE"
-RANK="$(json_get rows.0.rank < "$BOARD_RESPONSE")"
-NICKNAME="$(json_get rows.0.nickname < "$BOARD_RESPONSE")"
-METRIC_ID="$(json_get rows.0.scores.0.metric_id < "$BOARD_RESPONSE")"
-METRIC_VALUE="$(json_get rows.0.scores.0.value < "$BOARD_RESPONSE")"
+echo "==> running worker for both submissions"
+run_worker_once
+run_worker_once
 
-if [[ "$RANK" != "1" ]]; then
-  echo "unexpected rank: $RANK" >&2
-  exit 1
-fi
-if [[ "$NICKNAME" != "匿名" ]]; then
-  echo "unexpected nickname: $NICKNAME" >&2
-  exit 1
-fi
-if [[ "$METRIC_ID" != "score" ]]; then
-  echo "unexpected metric id: $METRIC_ID" >&2
-  exit 1
-fi
-if [[ "$METRIC_VALUE" != "97.5" ]]; then
-  echo "unexpected metric value: $METRIC_VALUE" >&2
-  exit 1
-fi
+verify_board() {
+  local problem_id="$1"
+  local board="$TMP_DIR/board-$problem_id.json"
+  curl -fsS "$BASE_URL/api/labs/$LAB_ID/problems/$problem_id/board" >"$board"
+  local rank nickname metric_id metric_value count
+  count="$(python3 -c 'import json,sys; print(len(json.load(sys.stdin)["rows"]))' < "$board")"
+  rank="$(json_get rows.0.rank < "$board")"
+  nickname="$(json_get rows.0.nickname < "$board")"
+  metric_id="$(json_get rows.0.scores.0.metric_id < "$board")"
+  metric_value="$(json_get rows.0.scores.0.value < "$board")"
+  if [[ "$count" != "1" ]]; then
+    echo "$problem_id: unexpected row count: $count" >&2
+    exit 1
+  fi
+  if [[ "$rank" != "1" ]]; then
+    echo "$problem_id: unexpected rank: $rank" >&2
+    exit 1
+  fi
+  if [[ "$nickname" != "匿名" ]]; then
+    echo "$problem_id: unexpected nickname: $nickname" >&2
+    exit 1
+  fi
+  if [[ "$metric_id" != "score" ]]; then
+    echo "$problem_id: unexpected metric id: $metric_id" >&2
+    exit 1
+  fi
+  if [[ "$metric_value" != "97.5" ]]; then
+    echo "$problem_id: unexpected metric value: $metric_value" >&2
+    exit 1
+  fi
+}
+
+echo "==> verifying both leaderboards"
+verify_board p1
+verify_board p2
 
 echo "happy path verification passed"

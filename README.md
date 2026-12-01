@@ -6,7 +6,7 @@ LabKit is a single-course ICS lab leaderboard platform with a Go API, Go CLI, Go
 
 - `apps/api`: HTTP API for device authorization, labs, submissions, leaderboard, history, keys, and admin endpoints.
 - `apps/worker`: background worker for evaluator jobs. The default worker path now runs the real Docker evaluator runtime; the old dev-fake path remains only as an explicit opt-in debug mode.
-- `apps/cli`: Cobra-based CLI for `auth`, `submit`, `board`, `history`, `nick`, `track`, `keys`, and `revoke`.
+- `apps/cli`: Cobra-based CLI for `auth`, `labs`, `submit`, `board`, `history`, `nick`, `track`, `keys`, and `revoke`.
 - `apps/web`: Vue 3 + Vite UI for lab list, leaderboard, auth confirmation, key inventory, and admin lab/queue views.
 - `packages/go/*`: shared Go packages for manifests, auth/signing, DB access, job queue primitives, evaluator parsing, and domain types.
 - `db/`: PostgreSQL migrations and sqlc query definitions.
@@ -44,7 +44,7 @@ Default local entry points:
 - Admin: `http://localhost:8080/admin?token=dev-admin-token`
 - Health: `http://localhost:8080/healthz`
 
-The default examples above follow [deploy/.env.example](/home/starrydream/ICS2/LabKit/deploy/.env.example). If your local [deploy/.env](/home/starrydream/ICS2/LabKit/deploy/.env) uses a different `LABKIT_HTTP_PORT` such as `8083`, use that port consistently for web, admin, CLI, and auth commands.
+The default examples above follow [deploy/.env.example](deploy/.env.example). If your local [deploy/.env](deploy/.env) uses a different `LABKIT_HTTP_PORT` such as `8083`, use that port consistently for web, admin, CLI, and auth commands.
 
 Stop the stack:
 
@@ -54,7 +54,7 @@ bash scripts/dev-down.sh
 
 ## Production Deploy
 
-For a real domain and school OAuth callback, start from [deploy/.env.prod.example](/home/starrydream/ICS2/LabKit/deploy/.env.prod.example):
+For a real domain and school OAuth callback, start from [deploy/.env.prod.example](deploy/.env.prod.example):
 
 ```bash
 cp deploy/.env.prod.example deploy/.env
@@ -86,23 +86,20 @@ The school-side OAuth application must register the same HTTPS callback URL. Cad
 ## Local Admin Flow
 
 1. Open `http://localhost:8080/admin?token=dev-admin-token`
-2. Paste a lab manifest into the manifest editor
-3. Use `Register lab` to create a new lab
-4. Open `Queue` for that lab to inspect jobs, export grades, or trigger re-evaluation
+2. Import a lab manifest. One file describes a whole lab and all of its problems; see [lab-authoring.md](docs/reference/lab-authoring.md).
+3. Each problem row has its queue, ranking export, re-evaluation and quota actions; the lab row has config editing and final grades.
 
-The admin SPA now covers:
+The admin SPA covers:
 
-- lab registration
-- lab manifest updates
-- queue inspection
-- grade export
-- re-evaluation
+- lab import and whole-lab manifest updates (form or TOML)
+- per-problem queue inspection, ranking export, re-evaluation and quota adjustments
+- per-lab final grade import and publishing
 
 ## CLI Quickstart
 
 详细 CLI 文档：
 
-- [LabKit CLI 使用说明](/home/starrydream/ICS2/LabKit/docs/reference/cli.md)
+- [LabKit CLI 使用说明](docs/reference/cli.md)
 
 Build or run the CLI directly:
 
@@ -129,11 +126,13 @@ go run ./apps/cli/cmd/labkit --server-url http://localhost:8080 auth --no-encryp
 go run ./apps/cli/cmd/labkit --server-url http://localhost:8080 keys
 go run ./apps/cli/cmd/labkit --server-url http://localhost:8080 revoke 1
 
-go run ./apps/cli/cmd/labkit --server-url http://localhost:8080 --lab sorting board
-go run ./apps/cli/cmd/labkit --server-url http://localhost:8080 --lab sorting submit main.c README.md
-go run ./apps/cli/cmd/labkit --server-url http://localhost:8080 --lab sorting history
-go run ./apps/cli/cmd/labkit --server-url http://localhost:8080 --lab sorting nick alice
-go run ./apps/cli/cmd/labkit --server-url http://localhost:8080 --lab sorting track runtime_ms
+go run ./apps/cli/cmd/labkit --server-url http://localhost:8080 labs
+go run ./apps/cli/cmd/labkit --server-url http://localhost:8080 --lab perflab board
+go run ./apps/cli/cmd/labkit --server-url http://localhost:8080 --lab perflab/p1 board
+go run ./apps/cli/cmd/labkit --server-url http://localhost:8080 --lab perflab/p1 submit kernel.c
+go run ./apps/cli/cmd/labkit --server-url http://localhost:8080 --lab perflab/p1 history
+go run ./apps/cli/cmd/labkit --server-url http://localhost:8080 nick alice
+go run ./apps/cli/cmd/labkit --server-url http://localhost:8080 --lab perflab/p1 track runtime_ms
 ```
 
 Current submit ergonomics:
@@ -141,7 +140,7 @@ Current submit ergonomics:
 - `submit` now does a signed precheck before upload. If the archive hash matches your latest submission, meaning it is the same as your latest submission, interactive TTY mode shows an in-place soft confirm: `Enter` continues, `n` or `no` cancels.
 - Non-interactive `submit` does not block on duplicate content. It prints a short warning and continues.
 - `submit`, authenticated `board`, and `history` now surface a personal quota summary, for example `Quota  2 left today · 1/3 used`.
-- `quota.daily` is enforced against the API's configured quota timezone via `LABKIT_QUOTA_TIMEZONE`, which defaults to `Asia/Shanghai`.
+- `quota.daily` is per problem and is enforced against the API's configured quota timezone via `LABKIT_QUOTA_TIMEZONE`, which defaults to `Asia/Shanghai`.
 - New submissions reserve quota immediately as `pending`; evaluator results later settle them to `charged` or `free`. `error` is always free, and `quota.free` covers verdicts such as `build_failed` when declared by the lab manifest.
 
 CLI config now uses TOML:
@@ -161,24 +160,30 @@ key_fingerprint = "SHA256:..."
 encrypted = false
 ```
 
-Recommended local project config:
+Recommended project config, shipped at the root of the starter pack:
 
 ```toml
 # .labkit/config.toml
 server_url = "http://localhost:8080"
-lab = "sorting"
+lab = "perflab"
+
+[problems.p1]
+dir = "levels/L1_locality"
+
+[problems.p2]
+dir = "levels/L2_redundancy"
 ```
 
-With that file in the repo, you can run the lab-scoped commands without repeating `--server-url` and `--lab`:
+Inside a mapped problem directory the CLI knows the problem, and `submit` collects the problem's files itself:
 
 ```bash
-go run ./apps/cli/cmd/labkit auth
+cd levels/L1_locality
+go run ./apps/cli/cmd/labkit submit
 go run ./apps/cli/cmd/labkit board
-go run ./apps/cli/cmd/labkit submit main.c README.md
 go run ./apps/cli/cmd/labkit history
-go run ./apps/cli/cmd/labkit nick alice
-go run ./apps/cli/cmd/labkit track runtime_ms
 ```
+
+At the root, name the problem (`labkit submit p2`) or run `labkit board` for the lab overview. See [cli.md](docs/reference/cli.md) for the full resolution rules.
 
 Override priority is:
 
@@ -224,11 +229,11 @@ After the bind succeeds, the `labkit auth` process in terminal A will finish and
 
 Further references:
 
-- [LabKit CLI 使用说明](/home/starrydream/ICS2/LabKit/docs/reference/cli.md)
-- [本地认证与 Admin 鉴权说明](/home/starrydream/ICS2/LabKit/docs/reference/local-auth.md)
-- [Lab 编写与 Evaluator 协议说明](/home/starrydream/ICS2/LabKit/docs/reference/lab-authoring.md)
-- [示例 manifest](/home/starrydream/ICS2/LabKit/examples/labs/local-smoke.lab.toml)
-- [示例 evaluator](/home/starrydream/ICS2/LabKit/examples/evaluator/local-smoke/evaluator.py)
+- [LabKit CLI 使用说明](docs/reference/cli.md)
+- [本地认证与 Admin 鉴权说明](docs/reference/local-auth.md)
+- [Lab 编写与 Evaluator 协议说明](docs/reference/lab-authoring.md)
+- [示例 manifest](examples/labs/local-smoke.lab.toml)
+- [示例 evaluator](examples/evaluator/local-smoke/evaluator.py)
 
 ## Verification
 
@@ -244,7 +249,7 @@ Further references:
 - The API is the integration point for browser and CLI clients.
 - `deploy/docker-compose.yml` now builds and runs the real API, worker, web, migration, PostgreSQL, and Caddy services.
 - The worker default path uses the real Docker evaluator runtime; `LABKIT_WORKER_DEV_FAKE_EVALUATION=true` remains available only for explicit debugging.
-- The frontend covers public boards, web-login and device auth confirmation, a submission page (`/labs/<id>/history`) where signed-in students can submit and follow their results, and the admin surfaces.
+- The frontend covers public boards, web-login and device auth confirmation, lab overviews (`/labs/<lab>`), per-problem pages (`/labs/<lab>/<problem>` for the description, `/board`, `/history`, `/submit`) where signed-in students can submit and follow their results, and the admin surfaces.
 
 ## Verification Snapshot
 

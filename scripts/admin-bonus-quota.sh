@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Grant, revoke, or reset bonus submission quota for all participants of a lab.
+# Grant, revoke, or reset bonus submission quota for all participants of one
+# problem of a lab. Bonus quota is spent per problem, like the daily quota.
 #
 # Examples:
-#   scripts/admin-bonus-quota.sh --project colab-2026-p2 --add 5
-#   scripts/admin-bonus-quota.sh --project colab-2026-p2 --add -2
-#   scripts/admin-bonus-quota.sh --project colab-2026-p2 --reset
+#   scripts/admin-bonus-quota.sh --lab perflab --problem p1 --add 5
+#   scripts/admin-bonus-quota.sh --lab perflab --problem p1 --add -2
+#   scripts/admin-bonus-quota.sh --lab perflab --problem p1 --reset
 #
 # Environment:
 #   LABKIT_API_URL     defaults to http://localhost:8080
@@ -13,27 +14,30 @@
 
 set -euo pipefail
 
-PROJECT=""
+LAB=""
+PROBLEM=""
 DELTA=""
 RESET=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --project)
-      PROJECT="$2"; shift 2 ;;
+    --lab)
+      LAB="$2"; shift 2 ;;
+    --problem)
+      PROBLEM="$2"; shift 2 ;;
     --add)
       DELTA="$2"; shift 2 ;;
     --reset)
       RESET=1; shift ;;
     -h|--help)
-      sed -n '2,12p' "$0"; exit 0 ;;
+      sed -n '2,13p' "$0"; exit 0 ;;
     *)
       echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 
-if [[ -z "$PROJECT" ]]; then
-  echo "error: --project is required" >&2
+if [[ -z "$LAB" || -z "$PROBLEM" ]]; then
+  echo "error: --lab and --problem are required" >&2
   exit 2
 fi
 if [[ $RESET -eq 0 && -z "$DELTA" ]]; then
@@ -60,18 +64,20 @@ if [[ -z "$TOKEN" ]]; then
   exit 2
 fi
 
+TARGET="$LAB/$PROBLEM"
+BASE="$API_URL/api/admin/labs/$LAB/problems/$PROBLEM/quota/bonus"
 if [[ $RESET -eq 1 ]]; then
-  ACTION="reset bonus quota to 0 for ALL users in '$PROJECT'"
-  ENDPOINT="$API_URL/api/admin/labs/$PROJECT/quota/bonus/reset"
+  ACTION="reset bonus quota to 0 for ALL users in '$TARGET'"
+  ENDPOINT="$BASE/reset"
   PREVIEW_PAYLOAD='{"dry_run": true}'
   APPLY_PAYLOAD=''
 else
   if [[ "$DELTA" -gt 0 ]]; then
-    ACTION="grant +$DELTA bonus quota to every user in '$PROJECT'"
+    ACTION="grant +$DELTA bonus quota to every user in '$TARGET'"
   else
-    ACTION="remove ${DELTA#-} bonus quota from every user in '$PROJECT' (floor at 0)"
+    ACTION="remove ${DELTA#-} bonus quota from every user in '$TARGET' (floor at 0)"
   fi
-  ENDPOINT="$API_URL/api/admin/labs/$PROJECT/quota/bonus"
+  ENDPOINT="$BASE"
   PREVIEW_PAYLOAD="{\"delta\": $DELTA, \"dry_run\": true}"
   APPLY_PAYLOAD="{\"delta\": $DELTA}"
 fi
@@ -81,11 +87,11 @@ PREVIEW=$(curl -fsS -X POST \
   -H "Content-Type: application/json" \
   -d "$PREVIEW_PAYLOAD" \
   "$ENDPOINT")
-PARTICIPANTS=$(echo "$PREVIEW" | grep -oE '"lab_participants":[ ]*[0-9]+' | head -1 | grep -oE '[0-9]+' || echo "?")
+PARTICIPANTS=$(echo "$PREVIEW" | grep -oE '"problem_participants":[ ]*[0-9]+' | head -1 | grep -oE '[0-9]+' || echo "?")
 
 echo "Plan: $ACTION."
 echo "Target: $ENDPOINT"
-echo "Lab participants (users with at least one submission): $PARTICIPANTS"
+echo "Problem participants (users with at least one submission): $PARTICIPANTS"
 echo "Preview response: $PREVIEW"
 if [[ "${ASSUME_YES:-0}" != "1" ]]; then
   read -r -p "Proceed? [y/N] " ANS

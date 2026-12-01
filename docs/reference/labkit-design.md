@@ -1,5 +1,8 @@
 # LabKit：ICS 课程打榜式 Lab 通用基础设施
 
+> **已被取代**：实验 / 题目两级结构（一个实验含多道题目、单一 `/api` 前缀）见 [docs/plans/2026-12-01-lab-problem-split-design.md](../plans/2026-12-01-lab-problem-split-design.md)。本文是更早的历史设计，与当前实现不一致处以新文档为准。
+
+
 ## 1. 概述
 
 ### 1.1 定位与边界

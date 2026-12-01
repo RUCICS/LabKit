@@ -40,7 +40,7 @@ CLI 登录走设备授权模型：
 建议把身份信息和项目默认值分开：
 
 - 全局配置里保留多 server keyring
-- 项目配置里保留 `server_url`、`lab`
+- 项目配置里保留 `server_url`、`lab`，以及题目到目录的映射 `[problems.<id>] dir`
 
 示例：
 
@@ -55,10 +55,15 @@ encrypted = false
 ```
 
 ```toml
-# .labkit/config.toml
+# .labkit/config.toml（放在材料包根目录）
 server_url = "http://localhost:8083"
 lab = "local-smoke"
+
+[problems.smoke]
+dir = "."
 ```
+
+`dir` 相对于 `.labkit/` 所在目录。在映射的目录里运行命令时，CLI 自动知道是哪道题；也可以显式写 `labkit submit smoke` 或 `--lab local-smoke/smoke`。
 
 之后这些命令都走签名请求，不再依赖学校 OAuth token：
 
@@ -225,9 +230,9 @@ curl -X POST http://localhost:8083/api/dev/device/bind \
 如果你已经在仓库里放了 `.labkit/config.toml`，后续命令通常可以直接写成：
 
 ```bash
-go run ./apps/cli/cmd/labkit submit submission.json
-go run ./apps/cli/cmd/labkit board
-go run ./apps/cli/cmd/labkit history
+go run ./apps/cli/cmd/labkit submit smoke
+go run ./apps/cli/cmd/labkit board smoke
+go run ./apps/cli/cmd/labkit history smoke
 ```
 
 ### 5.3 这条本地捷径的限制

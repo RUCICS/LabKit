@@ -5,7 +5,7 @@
 LabKit 的命令行工具统一叫 `labkit`。它主要解决两类问题：
 
 - 在本地把当前设备绑定到你的课程账号
-- 围绕某个 lab 完成提交、看榜、查历史、改昵称、切换赛道等日常操作
+- 围绕某个实验（lab）里的某道题目（problem）完成提交、看榜、查历史、切换赛道等日常操作
 
 如果你只是想先跑起来，可以先看下面这段最短流程：
 
@@ -16,14 +16,15 @@ go run ./apps/cli/cmd/labkit --help
 # 首次认证
 go run ./apps/cli/cmd/labkit --server-url http://localhost:8083 auth --no-encrypt
 
-# 进入某个 lab 后查看排行榜
+# 看实验概览（每道题我的排名、今日剩余次数）
 go run ./apps/cli/cmd/labkit --server-url http://localhost:8083 --lab local-smoke board
 
-# 提交文件
-go run ./apps/cli/cmd/labkit --server-url http://localhost:8083 --lab local-smoke submit submission.json
+# 看某道题的排行榜、提交文件
+go run ./apps/cli/cmd/labkit --server-url http://localhost:8083 --lab local-smoke/smoke board
+go run ./apps/cli/cmd/labkit --server-url http://localhost:8083 --lab local-smoke/smoke submit submission.json
 ```
 
-如果你已经在项目根目录写好了 `.labkit/config.toml`，很多命令就可以省掉 `--server-url` 和 `--lab`。
+如果材料包根目录已经有 `.labkit/config.toml`，就可以省掉 `--server-url` 和 `--lab`；在题目目录里连题号都不用写。
 
 ## 1. CLI 能做什么
 
@@ -33,11 +34,12 @@ go run ./apps/cli/cmd/labkit --server-url http://localhost:8083 --lab local-smok
 - `keys`：查看当前 server 上已绑定的设备密钥
 - `revoke <key-id>`：撤销某个已绑定密钥
 - `web [path]`：用 CLI 身份打开网页端会话
-- `board`：查看排行榜
-- `submit <files...>`：提交作业文件
-- `history [submission-id]`：查看提交历史，或查看某次提交详情
-- `nick <name>`：修改排行榜昵称
-- `track <metric_id>`：选择当前赛道
+- `labs`：列出所有实验和它们的题目（查 ID 用）
+- `board [problem]`：查看某道题的排行榜；没确定题目时显示实验概览
+- `submit [problem] [files...]`：提交；不给文件时按题目配置自动收集
+- `history [problem] [submission-id]`：查看提交历史，或查看某次提交详情
+- `nick <name>`：修改排行榜昵称（全局，所有实验通用）
+- `track [problem] <metric_id>`：选择某道题的赛道
 - `completion`：生成 shell 自动补全脚本
 
 ## 2. 运行方式
@@ -99,25 +101,42 @@ encrypted = false
 .labkit/config.toml
 ```
 
-CLI 会从当前目录开始，向上查找最近的 `.labkit/config.toml`。这个文件建议只放项目级默认值，例如：
+CLI 会从当前目录开始，向上查找最近的 `.labkit/config.toml`。它由助教放在材料包根目录，内容是：
 
 - `server_url`
-- `lab`
+- `lab`：实验 ID
+- `[problems.<id>] dir`：每道题对应的目录（相对于 `.labkit/` 所在目录）
 
 示例：
 
 ```toml
-# .labkit/config.toml
-server_url = "http://localhost:8083"
-lab = "local-smoke"
+# perflab/.labkit/config.toml
+server_url = "https://lab.ics.example"
+lab = "perflab"
+
+[problems.p1]
+dir = "levels/L1_locality"
+
+[problems.p2]
+dir = "levels/L2_redundancy"
 ```
 
-有了它之后，你在这个仓库或它的子目录里就可以直接运行：
+规则：
+
+- `dir` 必须是项目内的相对路径，不能是绝对路径、不能含 `..`；两道题不能映射到同一个目录。
+- 有 `[problems]` 就必须有 `lab`；写错的键直接报错。
+- 只写 `lab`、不写映射也可以，这时每条命令都要显式给出题目。
+
+有了它之后：
 
 ```bash
-go run ./apps/cli/cmd/labkit board
-go run ./apps/cli/cmd/labkit submit submission.json
-go run ./apps/cli/cmd/labkit history
+cd perflab/levels/L1_locality
+labkit submit            # 提交 p1，文件按 manifest 自动收集
+labkit board             # p1 的排行榜
+
+cd perflab
+labkit board             # 实验概览
+labkit submit p2         # 在根目录提交 p2
 ```
 
 ### 3.3 环境变量和命令行参数
@@ -131,7 +150,7 @@ go run ./apps/cli/cmd/labkit history
 
 - `--config-dir`：指定配置目录
 - `--server-url`：指定 server
-- `--lab`：指定当前 lab
+- `--lab`：指定实验，或实验加题目：`--lab perflab`、`--lab perflab/p1`
 
 ### 3.4 覆盖优先级
 
@@ -139,11 +158,17 @@ go run ./apps/cli/cmd/labkit history
 
 - `server_url` 的优先级是：`--server-url` > `LABKIT_SERVER_URL` > `.labkit/config.toml` > 全局 `default_server_url` > 内建默认值 `http://localhost:8080`
 - `lab` 的优先级是：`--lab` > `.labkit/config.toml`
+- 题目按这个顺序确定，都没有就不猜：
+  1. `--lab perflab/p1`
+  2. 命令里写的题目：`labkit submit p1`、`labkit board p1`、`labkit history p1`、`labkit track p1 <metric>`
+  3. 当前目录在某个 `[problems.<id>] dir` 里面（任意深度，取最深的映射）
+  4. 都没有：`board` 显示实验概览，其它命令报错并列出可选题目
+- `--lab` 指定的题和命令里写的题不一致时直接报错；`--lab` 换成了别的实验时，配置里的目录映射不生效
 - 身份信息始终来自全局配置，不从项目配置里读取
 
 这意味着：
 
-- 你可以在仓库里固定某个 lab 的默认 `server_url` 和 `lab`
+- 你可以在材料包里固定默认 `server_url`、`lab` 和题目目录
 - 你也可以临时用 `--server-url` 或 `--lab` 覆盖它
 - `keys`、`revoke`、`web`、需要签名的 `submit` / `history` / `nick` / `track` 依赖的仍然是全局身份状态
 
@@ -151,18 +176,18 @@ go run ./apps/cli/cmd/labkit history
 
 第一次接入某个 lab 时，建议按下面的顺序来：
 
-1. 在项目根目录写 `.labkit/config.toml`
+1. 下载材料包（根目录已带 `.labkit/config.toml`）
 2. 运行 `labkit auth` 完成设备绑定
-3. 先用 `labkit board` 看看当前榜单和 metric
-4. 按 manifest 要求准备好提交文件
-5. 用 `labkit submit <files...>` 发起提交
+3. 在根目录 `labkit board` 看实验概览
+4. 进入题目目录写代码
+5. 在题目目录里 `labkit submit` 提交
 6. 用 `labkit history` 回看结果，必要时再用 `labkit history <submission-id>` 看详情
 
-如果只是日常使用，通常就是三条命令轮换：
+日常在题目目录里通常就是三条命令轮换：
 
 ```bash
 labkit board
-labkit submit <files...>
+labkit submit
 labkit history
 ```
 
@@ -252,123 +277,97 @@ labkit web /labs/local-smoke
 
 CLI 会先向服务端申请一次性网页登录 ticket，再尝试自动打开浏览器。如果自动打开失败，它会把 URL 打印出来，供你手动访问。
 
-### 5.5 `labkit board`
+### 5.5 `labkit labs`
 
-用途：查看当前 lab 的排行榜。
-
-基本用法：
+用途：列出你能看到的所有实验和题目（ID、名称、状态、截止时间），方便查 `--lab` 该写什么。
 
 ```bash
-labkit board
-labkit board --by runtime_ms
+labkit labs
 ```
 
-默认情况下，排行榜按 lab 当前默认 metric 排序；如果你传了 `--by`，就按指定 metric 查看。
+### 5.6 `labkit board [problem]`
 
-这个命令有两个使用模式：
-
-- 未认证也能访问公开排行榜
-- 已认证时会优先走签名请求，服务端可以返回“当前用户所在行”以及个人 quota 信息
-
-如果项目里没配置 lab，运行时会报：
-
-```text
-lab id is required; pass --lab or set lab in .labkit/config.toml
-```
-
-### 5.6 `labkit submit <files...>`
-
-用途：提交当前 lab 要求的文件。
-
-基本用法：
+用途：查看某道题的排行榜；没确定题目时显示实验概览。
 
 ```bash
-labkit submit main.c README.md
-labkit submit submission.json
-labkit submit main.c README.md --detach
-labkit submit main.c README.md --no-wait
+labkit board               # 在题目目录里：本题排行榜；在根目录：实验概览
+labkit board p1
+labkit board p1 --by runtime_ms
 ```
 
-这是 CLI 里最重要的命令。它的行为可以分成几步：
+- 排行榜默认按本题的 `rank_by` 排序；`--by` 换成别的指标。`--by` 必须配合确定的题目。
+- 实验概览列出每道题的名称、状态、我的名次 / 上榜人数、我的成绩和今日剩余次数。
+- 未认证也能看公开排行榜；已认证时走签名请求，会标出你所在的行和你的次数。签名被拒（例如密钥被撤销）时退回公开视图并给出提示。
 
-1. 读取 lab manifest
-2. 按 manifest 的 `[submit].files` 严格校验你传入的文件名
-3. 本地打包并计算提交内容哈希
-4. 发起签名 precheck，拿到 quota 信息和最近一次提交的 hash 提示
-5. 正式上传文件
-6. 默认持续轮询，直到这次提交进入终态
-7. 输出结果块、分数和 quota 摘要
+### 5.7 `labkit submit [problem] [files...]`
 
-文件校验是严格的：
+用途：提交某道题。
 
-- 缺文件会直接报错
-- 多传文件会直接报错
-- 同名重复文件会直接报错
-- 校验依据是文件名，不是相对路径
+```bash
+labkit submit                    # 在题目目录里，文件自动收集
+labkit submit p1                 # 在任意目录，按映射去 p1 的目录收集文件
+labkit submit p1 kernel.c        # 显式给文件
+labkit submit kernel.c           # 在题目目录里显式给文件
+labkit submit p1 --detach
+```
 
-关于等待行为：
+第一个参数只有在它恰好是本实验的题目 ID 时才被当成题目，否则当成文件（`./p1` 这样的路径永远是文件）。
 
-- 默认会等待评测完成
-- `--detach` 和 `--no-wait` 都表示“提交后立刻退出，不等结果”
-- 如果你在等待过程中按 `Ctrl+C`，提交仍会继续在服务端运行；之后可以用 `labkit history` 或 `labkit board` 再看
+不给文件时：
 
-关于重复提交提示：
+- 按服务器上本题 `submit.files` 的列表，从本题映射的目录里收集（即使你在它更深的子目录里，也从映射的目录收集）。
+- 缺哪个文件就报哪个文件和目录。
+- 题目没有目录映射时直接报错，提示你补映射或显式给文件，不会去当前目录乱找。
 
-- 如果本次归档 hash 和你最近一次提交完全一致，交互式终端会给你一个软确认
-- 直接按回车表示继续提交
-- 输入 `n` 或 `no` 表示取消
-- 非交互环境不会阻塞，只会打印一条 warning 然后继续提交
+之后的流程：
 
-### 5.7 `labkit history [submission-id]`
+1. 按本题 `submit.files` 严格校验文件名（缺文件、多文件、重名都会报错；校验依据是文件名，不是路径）
+2. 本地打包并计算内容哈希
+3. 签名 precheck，拿到本题的次数信息和最近一次提交的哈希
+4. 正式上传（签名里带实验和题目，换题重放会被拒绝）
+5. 默认等待评测结束，输出结果、分数和次数摘要
 
-用途：查看当前 lab 的提交历史，或者查看单次提交详情。
+等待行为：
 
-基本用法：
+- `--detach` 和 `--no-wait` 都表示提交后立刻退出
+- 等待中按 `Ctrl+C` 不会取消提交；之后用 `labkit history` 或 `labkit board` 再看
+
+重复提交提示：
+
+- 本次内容和你在这道题上的最近一次提交完全一致时，交互式终端会软确认：回车继续，`n` / `no` 取消
+- 非交互环境只打印 warning 并继续
+
+每日次数按题目分别计算。
+
+### 5.8 `labkit history [problem] [submission-id]`
+
+用途：查看某道题的提交历史，或单次提交详情。
 
 ```bash
 labkit history
-labkit history sub_123456
+labkit history p1
+labkit history p1 sub_123456
+labkit history sub_123456        # 在题目目录里
 ```
 
-不带参数时，会列出你在当前 lab 下的历史提交记录；带 `submission-id` 时，会直接拉这次提交的详情，包括：
+只有一个参数时：是本实验题目 ID 就当题目，否则当提交 ID。这个命令必须先 `auth`。
 
-- 当前状态
-- verdict
-- 运行时长
-- 分数
-- 详细说明
+### 5.9 `labkit nick <name>` 与 `labkit track [problem] <metric_id>`
 
-这个命令必须先 `auth`。
-
-### 5.8 `labkit nick <name>`
-
-用途：修改你在当前 lab 排行榜上的昵称。
-
-基本用法：
+`nick` 修改你的全局昵称，所有实验的排行榜都显示它：
 
 ```bash
 labkit nick alice
 ```
 
-这个命令必须先 `auth`，也必须能确定当前 lab。
-
-### 5.9 `labkit track <metric_id>`
-
-用途：声明你当前主打的赛道。
-
-基本用法：
+`track` 选择某道题的赛道：
 
 ```bash
-labkit track throughput
-labkit track runtime_ms
+labkit track throughput          # 在题目目录里
+labkit track p1 throughput
 ```
 
-它有两个前提：
-
-- 当前 lab 的 manifest 里 `[board].pick = true`
-- 你传入的 `metric_id` 必须是 manifest 里已声明的 metric
-
-如果 lab 没开启赛道选择，CLI 会直接报 `track selection is disabled`。
+前提是本题的 `[problem.board].pick = true`，且指标在本题里声明过；否则报 `track selection is disabled` 或无效赛道。
 
 ### 5.10 `labkit completion`
 
@@ -396,10 +395,15 @@ labkit completion zsh
 
 ### 6.2 `lab id is required; pass --lab or set lab in .labkit/config.toml`
 
-说明当前命令需要知道你在操作哪个 lab。解决方式通常是：
+说明当前命令需要知道你在操作哪个实验。传 `--lab <lab-id>`，或在材料包根目录运行（它带 `.labkit/config.toml`）。
 
-- 传 `--lab <lab-id>`
-- 在项目根目录写 `.labkit/config.toml`
+### 6.2.1 `no problem selected for lab ...`
+
+实验确定了，但不知道是哪道题。错误信息会列出可选题目；按提示写 `labkit submit <problem>`、`--lab <lab>/<problem>`，或进入题目目录再运行。
+
+### 6.2.2 `CLI 版本过旧，请运行 labkit update`
+
+服务端已经升级到实验 / 题目两级结构，旧版 CLI 用的接口已移除。运行 `labkit update`。
 
 ### 6.3 `key id is required; run auth first`
 
@@ -420,6 +424,7 @@ labkit auth
 ```bash
 labkit web /profile
 labkit web /labs/local-smoke
+labkit web /labs/local-smoke/smoke/board
 ```
 
 不要写成：
@@ -430,28 +435,19 @@ labkit web https://example.com/profile
 
 ## 7. 一套更顺手的日常配置
 
-如果你经常在某个 lab 仓库里工作，最省事的方式是：
-
-先在仓库根目录放一个 `.labkit/config.toml`：
-
-```toml
-server_url = "http://localhost:8083"
-lab = "local-smoke"
-```
-
-然后只做一次认证：
+材料包根目录放一份 `.labkit/config.toml`（见 3.2），只做一次认证：
 
 ```bash
-go run ./apps/cli/cmd/labkit auth --no-encrypt
+labkit auth
 ```
 
-之后日常就可以直接写：
+之后在题目目录里：
 
 ```bash
-go run ./apps/cli/cmd/labkit board
-go run ./apps/cli/cmd/labkit submit submission.json
-go run ./apps/cli/cmd/labkit history
-go run ./apps/cli/cmd/labkit web
+labkit board
+labkit submit
+labkit history
+labkit web
 ```
 
-这也是当前仓库最推荐的 CLI 使用方式。
+在根目录：`labkit board` 看实验概览，`labkit submit p2` 交某道题。

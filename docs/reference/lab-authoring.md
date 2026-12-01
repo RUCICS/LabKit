@@ -11,67 +11,113 @@
 
 仓库里提供了一套最小示例：
 
-- manifest: [local-smoke.lab.toml](/home/starrydream/ICS2/LabKit/examples/labs/local-smoke.lab.toml)
-- evaluator Dockerfile: [Dockerfile](/home/starrydream/ICS2/LabKit/examples/evaluator/local-smoke/Dockerfile)
-- evaluator 脚本: [evaluator.py](/home/starrydream/ICS2/LabKit/examples/evaluator/local-smoke/evaluator.py)
+- manifest: [local-smoke.lab.toml](../../examples/labs/local-smoke.lab.toml)
+- evaluator Dockerfile: [Dockerfile](../../examples/evaluator/local-smoke/Dockerfile)
+- evaluator 脚本: [evaluator.py](../../examples/evaluator/local-smoke/evaluator.py)
 
 这套示例约定学生提交一个 `submission.json`，内容里带一个 `score` 数字。evaluator 读取它，然后输出一条合法的 `scored` JSON 结果。
 
-## 2. Manifest 里最重要的字段
+## 2. Manifest：一个文件描述一个实验
 
-一个最小 manifest 至少要把下面这些段写清楚：
-
-### 2.1 `[lab]`
-
-- `id`: lab 的稳定 ID
-- `name`: 展示名称
-
-### 2.2 `[submit]`
-
-- `files`: 学生允许上传的文件名列表
-- `max_size`: 提交包总大小限制
-
-Platform 会严格按 `files` 校验。worker 在评测前也只会把这些文件复制进评测容器。
-
-### 2.3 `[eval]`
-
-- `image`: evaluator 镜像名
-- `timeout`: 评测超时秒数
-
-这里的 `image` 必须是 worker 所在宿主机 Docker 能直接找到的镜像名，例如：
+一个实验（Lab）可以包含多道题目（Problem）。一个 TOML 文件描述整个实验：实验本身的信息和默认时间，加上每道题的提交、评测、次数和排行规则。后台导入和编辑都以整个文件为单位。
 
 ```toml
-[eval]
-image = "labkit-local-smoke:latest"
-timeout = 30
+[lab]
+id = "perflab"
+name = "Perf Lab"
+description = """
+## 实验简介
+……（Markdown，显示在实验概览页）
+"""
+
+[schedule]                 # 所有题目的默认时间
+visible = 2026-12-01T00:00:00+08:00
+open    = 2026-12-02T00:00:00+08:00
+close   = 2026-12-21T23:59:00+08:00
+
+[[problem]]
+id = "p1"
+name = "Edge Detection"
+description = "本题要求……"   # 可选，Markdown，显示在「题目说明」
+
+[problem.submit]
+files = ["kernel.c"]
+max_size = "256KB"
+
+[problem.eval]
+image = "labkit-perf-p1:2026"
+timeout = 120
+
+[problem.quota]
+daily = 10
+free = ["build_failed"]
+
+[[problem.metric]]
+id = "speedup"
+name = "Speedup"
+sort = "desc"
+unit = "x"
+
+[problem.board]
+rank_by = "speedup"
+
+[[problem]]
+id = "p2"
+name = "Range Query"
+# … 同上 …
+
+[problem.schedule]         # 可选：本题单独的开放/截止时间
+open = 2026-12-09T00:00:00+08:00
 ```
 
-### 2.4 `[[metric]]`
+### 2.1 `[lab]` 与 `[schedule]`
 
-每个 metric 都要声明：
+- `id`：实验的稳定 ID，URL 安全（字母、数字、`-`、`_`）。
+- `name`：展示名称。
+- `description`：可选，Markdown（不允许内嵌 HTML）。
+- `[schedule]`：`open`、`close` 必填；`visible` 可选，缺省等于 `open`。实验在 `visible` 之前对学生不可见。
 
-- `id`
-- `name`
-- `sort`
+### 2.2 `[[problem]]`
 
-其中 `id` 必须和 evaluator 输出 JSON 里的 `scores` key 严格一致。
+- `id`：在实验内唯一、URL 安全；不能是 `grade` 或 `board`（网页路径保留字）。
+- `name`、`description`：同上。
+- 题目在文件里的顺序就是网页上 P1、P2… 的顺序。
 
-### 2.5 `[board]`
+### 2.3 `[problem.submit]`
 
-- `rank_by`: 排行榜默认排序 metric
-- `pick`: 当前是否允许学生声明赛道
+- `files`：学生允许上传的文件名列表。平台严格按它校验，worker 也只把这些文件复制进评测容器。
+- `max_size`：单个文件大小上限，缺省 `1MB`。
 
-单指标 lab 一般直接设 `pick = false`。
+### 2.4 `[problem.eval]`
 
-### 2.6 `[schedule]`
+- `image`：evaluator 镜像名，必须是 worker 所在宿主机 Docker 能直接找到的镜像。
+- `timeout`：评测超时秒数，缺省 300。
 
-至少要有：
+### 2.5 `[problem.quota]`
 
-- `visible`
-- `open`
-- `close`
+- `daily`：每人每天在这道题上的提交次数，必须大于 0。次数按题目分别计算。
+- `free`：哪些结果不扣次数，可选 `build_failed`、`rejected`。
 
-本地测试时可以直接给一个很宽的时间窗。
+### 2.6 `[[problem.metric]]`
+
+每个指标都要声明 `id`、`sort`（`asc` 越小越好 / `desc` 越大越好），可选 `name`、`unit`。`id` 必须和 evaluator 输出 JSON 里的 `scores` key 严格一致。
+
+### 2.7 `[problem.board]`
+
+- `rank_by`：排行榜默认排序指标，缺省为第一个指标。
+- `pick`：是否允许学生选赛道（按某个指标参与排名）。
+- `rank_all`：开启赛道时，是否给所有人排名次。
+
+### 2.8 `[problem.schedule]`
+
+可选。只能覆盖 `open` 和/或 `close`，没写的继承实验的 `[schedule]`；`visible` 只能写在实验上。覆盖后仍要满足 `visible ≤ open ≤ close`。
+
+### 2.9 更新已有实验
+
+- 可以新增题目。
+- 已有提交的题目不能删除；没有提交的可以删。
+- 已有题目的结构不能改：`submit.files`、`submit.max_size`、指标的 `id` 和 `sort`、`board.rank_by`。名称、说明、镜像、超时、次数、时间都可以改。
+- 写错的键会被直接拒绝（例如把 `visible` 写进 `[problem.schedule]`），不会被悄悄忽略。
 
 ## 3. Evaluator 镜像应该怎么写
 
@@ -123,7 +169,7 @@ docker build -t labkit-local-smoke:latest examples/evaluator/local-smoke
 如果 manifest 写的是：
 
 ```toml
-[submit]
+[problem.submit]
 files = ["submission.json"]
 ```
 
@@ -169,14 +215,14 @@ files = ["submission.json"]
 而且 `scores` 必须：
 
 - 不为空
-- key 和 manifest 的 `[[metric]].id` 完全一致
+- key 和本题 `[[problem.metric]].id` 完全一致
 - 不能缺 key
 - 不能多 key
 
 例如 manifest 只有一个 metric：
 
 ```toml
-[[metric]]
+[[problem.metric]]
 id = "score"
 name = "Score"
 sort = "desc"
@@ -218,7 +264,7 @@ sort = "desc"
 
 ## 8. 一个最小 evaluator 脚本长什么样
 
-示例脚本见 [evaluator.py](/home/starrydream/ICS2/LabKit/examples/evaluator/local-smoke/evaluator.py)。
+示例脚本见 [evaluator.py](../../examples/evaluator/local-smoke/evaluator.py)。
 
 它做的事情很简单：
 
@@ -251,7 +297,7 @@ bash scripts/dev-up.sh
 http://localhost:8083/admin?token=dev-admin-token
 ```
 
-然后把 [local-smoke.lab.toml](/home/starrydream/ICS2/LabKit/examples/labs/local-smoke.lab.toml) 的内容贴进去注册。
+然后把 [local-smoke.lab.toml](../../examples/labs/local-smoke.lab.toml) 的内容贴进去注册。
 
 ### 9.4 准备一个本地提交文件
 
@@ -268,12 +314,12 @@ http://localhost:8083/admin?token=dev-admin-token
 
 ### 9.5 完成一次本地 auth
 
-按 [local-auth.md](/home/starrydream/ICS2/LabKit/docs/reference/local-auth.md) 里的 dev bind 步骤先把 CLI 绑定好。
+按 [local-auth.md](local-auth.md) 里的 dev bind 步骤先把 CLI 绑定好。
 
 ### 9.6 提交
 
 ```bash
-go run ./apps/cli/cmd/labkit --server-url http://localhost:8083 --lab local-smoke submit submission.json
+go run ./apps/cli/cmd/labkit --server-url http://localhost:8083 --lab local-smoke/smoke submit submission.json
 ```
 
 然后你可以：
@@ -293,4 +339,4 @@ go run ./apps/cli/cmd/labkit --server-url http://localhost:8083 --lab local-smok
 - 评测缓存
 - 外部数据集
 
-它的目的只是让你把“manifest -> register -> submit -> worker -> leaderboard”这条链路本地跑通。
+它的目的只是让你把“manifest -> register -> submit -> worker -> leaderboard”这条链路本地跑通。多题目的写法见第 2 节。
