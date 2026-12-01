@@ -156,9 +156,9 @@ func (s *Service) RegisterLab(ctx context.Context, rawManifest []byte) (Lab, err
 	return s.loadView(ctx, s.repo, parsed.Lab.ID)
 }
 
-// UpdateLab replaces a lab's manifest. Existing problems must keep their
-// structure (files, size limit, metrics, ranking metric) because stored
-// submissions and scores depend on it. New problems may be added; a problem
+// UpdateLab replaces a lab's manifest. Problems with submissions must keep
+// their structure (files, size limit, metrics, ranking metric) because
+// stored submissions and scores depend on it. New problems may be added; a problem
 // may be removed only while it has no submissions.
 func (s *Service) UpdateLab(ctx context.Context, id string, rawManifest []byte) (Lab, error) {
 	parsed, err := parseManifest(rawManifest)
@@ -216,8 +216,16 @@ func (s *Service) UpdateLab(ctx context.Context, id string, rawManifest []byte) 
 				}
 				continue
 			}
+			// Stored submissions, scores and rankings depend on a problem's
+			// structure; one nobody has submitted to can still change.
 			if reason := structureChange(old, next); reason != "" {
-				return fmt.Errorf("%w: problem %q: %s", ErrStructuralUpdate, next.ID, reason)
+				has, err := tx.ProblemHasSubmissions(ctx, sqlc.ProblemHasSubmissionsParams{LabID: id, ProblemID: old.ID})
+				if err != nil {
+					return err
+				}
+				if has {
+					return fmt.Errorf("%w: problem %q: %s", ErrStructuralUpdate, next.ID, reason)
+				}
 			}
 			stored, err := json.Marshal(next)
 			if err != nil {

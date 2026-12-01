@@ -232,7 +232,7 @@ func TestUpdateLabRemovesProblemWithoutSubmissions(t *testing.T) {
 	}
 }
 
-func TestUpdateLabRejectsStructuralChangeNamingProblem(t *testing.T) {
+func TestUpdateLabRejectsStructuralChangeToProblemWithSubmissions(t *testing.T) {
 	cases := []struct {
 		name   string
 		mutate func(*problemSpec)
@@ -248,6 +248,7 @@ func TestUpdateLabRejectsStructuralChangeNamingProblem(t *testing.T) {
 			repo := newFakeRepository()
 			svc := newTestService(repo, testNow)
 			mustRegister(t, svc, perfLab())
+			repo.hasSubmissions[problemKey{"perflab", "p2"}] = true
 			before := repo.snapshot()
 
 			p2 := defaultProblem("p2")
@@ -265,6 +266,26 @@ func TestUpdateLabRejectsStructuralChangeNamingProblem(t *testing.T) {
 				t.Fatal("rejected update changed stored rows")
 			}
 		})
+	}
+}
+
+func TestUpdateLabAllowsStructuralChangeBeforeAnySubmission(t *testing.T) {
+	repo := newFakeRepository()
+	svc := newTestService(repo, testNow)
+	mustRegister(t, svc, perfLab())
+
+	p2 := defaultProblem("p2")
+	p2.Files = `["main.c", "extra.c"]`
+	p2.RankBy = "mem_kb"
+	if _, err := svc.UpdateLab(context.Background(), "perflab", []byte(labTOML("perflab", "Perf Lab", "2026-03-30T00:00:00Z", defaultProblem("p1"), p2))); err != nil {
+		t.Fatalf("UpdateLab() error = %v; a problem nobody submitted to may change structure", err)
+	}
+	stored, err := manifest.DecodeProblem(repo.problems[problemKey{"perflab", "p2"}].Manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Board.RankBy != "mem_kb" || len(stored.Submit.Files) != 2 {
+		t.Fatalf("stored p2 = rank_by %q files %v, want the new structure", stored.Board.RankBy, stored.Submit.Files)
 	}
 }
 

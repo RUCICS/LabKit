@@ -129,7 +129,7 @@ kind = "pass"
 
 - 可以新增题目。
 - 已有提交的题目不能删除；没有提交的可以删。
-- 已有题目的结构不能改：`submit.files`、`submit.max_size`、指标的 `id`、`sort` 和 `kind`、`board.rank_by`。名称、说明、镜像、超时、次数、时间都可以改。
+- 已有提交的题目结构不能改：`submit.files`、`submit.max_size`、指标的 `id`、`sort` 和 `kind`、`board.rank_by`。还没有提交的题目可以改。名称、说明、镜像、超时、次数、时间、材料任何时候都可以改。
 - 写错的键会被直接拒绝（例如把 `visible` 写进 `[problem.schedule]`），不会被悄悄忽略。
 
 ### 2.10 `materials`：给学生下载的文件
