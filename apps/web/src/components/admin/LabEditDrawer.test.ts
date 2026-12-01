@@ -286,7 +286,7 @@ describe('LabEditDrawer', () => {
   });
 
   it('sends PUT request when saving an existing lab in form mode', async () => {
-    const fetchMock = vi.fn(async (url: string) => {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
       if (url.includes('/api/admin/labs/sorting') && !url.includes('PUT')) return jsonResponse(labDetail);
       return jsonResponse({ id: 'sorting', name: 'Sorting Lab', manifest: labDetail.manifest });
     });
@@ -314,10 +314,8 @@ describe('LabEditDrawer', () => {
   it('saves the schedule unchanged when the browser is not in UTC', async () => {
     // datetime-local shows wall-clock time; a UTC display parsed back as
     // local time used to shift every saved schedule by the zone offset.
-    // Vitest runs in Node; the app's tsconfig carries no Node types.
-    const env = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
-    const originalTZ = env.TZ;
-    env.TZ = 'Asia/Shanghai';
+    const originalTZ = process.env.TZ;
+    process.env.TZ = 'Asia/Shanghai';
     try {
       const fetchMock = vi.fn(async (_url: string, opts?: RequestInit) =>
         opts?.method === 'PUT' ? jsonResponse({ id: 'sorting' }) : jsonResponse(labDetail)
@@ -340,13 +338,13 @@ describe('LabEditDrawer', () => {
       el.remove();
     } finally {
       // Assigning undefined to an env var stores the string "undefined".
-      if (originalTZ === undefined) delete env.TZ;
-      else env.TZ = originalTZ;
+      if (originalTZ === undefined) delete process.env.TZ;
+      else process.env.TZ = originalTZ;
     }
   });
 
   it('sends POST request when creating a new lab in form mode', async () => {
-    const fetchMock = vi.fn(async () =>
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
       jsonResponse({ id: 'new-lab', name: 'New Lab', manifest: {} }, 201)
     );
     vi.stubGlobal('fetch', fetchMock);
@@ -383,7 +381,7 @@ describe('LabEditDrawer', () => {
   });
 
   it('sends raw TOML body when saving in TOML mode', async () => {
-    const fetchMock = vi.fn(async (url: string) => {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
       if (url.includes('/api/admin/labs/sorting')) return jsonResponse(labDetail);
       return jsonResponse({ id: 'sorting' });
     });

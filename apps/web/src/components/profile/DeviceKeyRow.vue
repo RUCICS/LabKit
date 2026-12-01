@@ -14,7 +14,7 @@ const props = defineProps<{
 }>();
 
 const copyStatus = ref<'idle' | 'copied' | 'failed'>('idle');
-let copyResetTimer: ReturnType<typeof window.setTimeout> | null = null;
+let copyResetTimer: number | null = null;
 let isMounted = true;
 
 const copyLabel = computed(() => {

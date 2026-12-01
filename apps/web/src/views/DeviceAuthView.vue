@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, ref, type ComponentPublicInstance } from 'vue';
 
 const rawQueryCode = (new URLSearchParams(window.location.search).get('user_code') ?? '')
   .replace(/[^a-zA-Z0-9]/g, '')
@@ -22,7 +22,7 @@ const formattedCode = computed(() => {
 });
 
 function setInputRef(index: number) {
-  return (el: Element | null) => {
+  return (el: Element | ComponentPublicInstance | null) => {
     if (el instanceof HTMLInputElement) {
       inputs.value[index] = el;
     }

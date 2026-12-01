@@ -316,7 +316,7 @@ describe('AdminQueueView', () => {
 
   it('reads the admin token from browser storage for queue fetches', async () => {
     window.sessionStorage.setItem('labkit_admin_token', 'secret');
-    const fetchMock = vi.fn(async () =>
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
       jsonResponse({
         lab_id: 'sorting',
         jobs: []
