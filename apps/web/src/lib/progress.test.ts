@@ -30,7 +30,7 @@ describe('submission progress wording', () => {
 
   it('describes a queued submission and how far back it is', () => {
     const p: SubmissionProgress = { state: 'queued', attempt: 1, max_attempts: 3, ahead: 7, wait_seconds: 170 };
-    expect(progressHeadline(p)).toBe('排队中');
+    expect(progressHeadline(p)).toBe('');
     expect(queueLine(p)).toBe('前方 7 个提交，预计 3 分钟后开始');
     expect(queueLine({ ...p, wait_seconds: undefined })).toBe('前方 7 个提交');
     expect(queueLine({ ...p, ahead: 0, wait_seconds: 0 })).toBe('即将开始');
@@ -42,13 +42,13 @@ describe('submission progress wording', () => {
     const p: SubmissionProgress = { state: 'queued', attempt: 2, max_attempts: 3, ahead: 0 };
     expect(progressHeadline(p)).toBe('重新评测（第 2 次）');
     expect(retryNote(p)).toBe('上次评测因系统故障中断，已自动重新评测，不计入提交次数。');
-    expect(progressHeadline({ ...p, state: 'running', elapsed_seconds: 5 })).toBe('评测中（第 2 次） · 已用时 5 秒');
+    expect(progressHeadline({ ...p, state: 'running', elapsed_seconds: 5 })).toBe('重新评测（第 2 次） · 已用时 5 秒');
   });
 
   it('describes a running evaluation and its steps', () => {
     const p: SubmissionProgress = { state: 'running', attempt: 1, max_attempts: 3, elapsed_seconds: 14, typical_seconds: 28, steps };
-    expect(progressHeadline(p)).toBe('评测中 · 已用时 14 秒，通常需要约 28 秒');
-    expect(progressHeadline({ ...p, typical_seconds: undefined })).toBe('评测中 · 已用时 14 秒');
+    expect(progressHeadline(p)).toBe('已用时 14 秒，通常需要约 28 秒');
+    expect(progressHeadline({ ...p, typical_seconds: undefined })).toBe('已用时 14 秒');
     expect(steps!.map((step) => stepLabel(step, p))).toEqual(['编译', '正确性检查 12/12', '性能测试 7/15 · 倾斜']);
     expect(stepLabel(steps![2], { ...p, exclusive: 'waiting' })).toBe('性能测试：排队中');
     // Two steps done and the third 7/15 of the way: (1 + 1 + 7/15) / 3.

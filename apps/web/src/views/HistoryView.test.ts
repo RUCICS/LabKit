@@ -183,7 +183,7 @@ describe('HistoryView', () => {
     const view = await mountHistory();
     await flushPromises();
     const card = document.querySelector('[data-testid="submission-progress"]');
-    expect(card?.textContent).toContain('评测中（第 2 次） · 已用时 14 秒，通常需要约 28 秒');
+    expect(card?.textContent).toContain('重新评测（第 2 次） · 已用时 14 秒，通常需要约 28 秒');
     expect([...document.querySelectorAll('[data-testid="progress-step"]')].map((el) => el.textContent?.trim())).toEqual([
       '✓ 编译',
       '✓ 正确性检查 12/12',

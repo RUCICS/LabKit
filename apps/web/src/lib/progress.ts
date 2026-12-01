@@ -45,16 +45,20 @@ export function formatElapsed(seconds: number): string {
   return rest === 0 ? `${whole / 60} 分` : `${Math.floor(whole / 60)} 分 ${rest} 秒`;
 }
 
+/**
+ * The card's first line. The status badge beside it already says queued or
+ * running, so the line adds only what the badge does not: a re-evaluation,
+ * and how long a running one has taken.
+ */
 export function progressHeadline(p: SubmissionProgress): string {
-  if (p.state === 'queued') {
-    return p.attempt > 1 ? `重新评测（第 ${p.attempt} 次）` : '排队中';
+  const parts: string[] = [];
+  if (p.attempt > 1) parts.push(`重新评测（第 ${p.attempt} 次）`);
+  if (p.state === 'running' && p.elapsed_seconds !== undefined) {
+    let elapsed = `已用时 ${formatElapsed(p.elapsed_seconds)}`;
+    if (p.typical_seconds !== undefined) elapsed += `，通常需要约 ${formatEstimate(p.typical_seconds)}`;
+    parts.push(elapsed);
   }
-  let line = p.attempt > 1 ? `评测中（第 ${p.attempt} 次）` : '评测中';
-  if (p.elapsed_seconds !== undefined) {
-    line += ` · 已用时 ${formatElapsed(p.elapsed_seconds)}`;
-    if (p.typical_seconds !== undefined) line += `，通常需要约 ${formatEstimate(p.typical_seconds)}`;
-  }
-  return line;
+  return parts.join(' · ');
 }
 
 export function retryNote(p: SubmissionProgress): string {

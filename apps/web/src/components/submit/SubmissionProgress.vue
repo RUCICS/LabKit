@@ -19,7 +19,7 @@ const MARKS = { done: '✓', running: '●', pending: '○' } as const;
 
 <template>
   <div class="submission-progress" data-testid="submission-progress" aria-live="polite">
-    <p class="submission-progress__head">{{ progressHeadline(progress) }}</p>
+    <p v-if="progressHeadline(progress)" class="submission-progress__head">{{ progressHeadline(progress) }}</p>
     <p v-if="retryNote(progress)" class="submission-progress__line muted">{{ retryNote(progress) }}</p>
     <p v-if="queueLine(progress)" class="submission-progress__line">{{ queueLine(progress) }}</p>
     <ol v-if="progress.state === 'running' && progress.steps?.length" class="submission-progress__steps">
@@ -50,7 +50,7 @@ const MARKS = { done: '✓', running: '●', pending: '○' } as const;
 .submission-progress {
   display: grid;
   gap: 6px;
-  padding: 10px 14px 14px 14px;
+  padding: 0 14px 14px;
   font-size: 13.5px;
 }
 
