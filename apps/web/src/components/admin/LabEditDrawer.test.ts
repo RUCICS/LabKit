@@ -165,6 +165,26 @@ describe('LabEditDrawer', () => {
     view.unmount();
   });
 
+  it('sets a late window and removes it again when the field is cleared', async () => {
+    const calls = stubAPI();
+    const view = mountDrawer('perflab');
+    await flush();
+
+    const change = async (value: string) => {
+      const input = drawer().querySelector('[data-testid="lab-late-close"]') as HTMLInputElement;
+      input.value = value;
+      input.dispatchEvent(new Event('change'));
+      await nextTick();
+      await save();
+      return JSON.parse(String(writes(calls).at(-1)!.init!.body)).schedule;
+    };
+
+    expect((await change('2026-12-28T23:59')).late_close).toBe(new Date('2026-12-28T23:59').toISOString());
+    expect(await change('')).not.toHaveProperty('late_close');
+
+    view.unmount();
+  });
+
   it('edits the whole file as TOML and saves the text as written', async () => {
     const calls = stubAPI();
     const view = mountDrawer('perflab');

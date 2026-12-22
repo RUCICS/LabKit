@@ -28,10 +28,10 @@ func TestAdminRoutesExportRankingAsCSV(t *testing.T) {
 			LabID:     "perflab",
 			ProblemID: "p1",
 			Filename:  "perflab-p1-ranking.csv",
-			Columns:   []string{"student_id", "rank", "nickname", "track", "throughput", "latency"},
+			Columns:   []string{"student_id", "rank", "nickname", "track", "late", "submitted_at", "throughput", "latency"},
 			Rows: []adminsvc.ExportRankingRow{
-				{StudentID: "20260001", Rank: 1, Nickname: "Ada", Track: "throughput", Scores: []string{"120", "31"}},
-				{StudentID: "20260002", Rank: 2, Nickname: "Bob", Track: "latency", Scores: []string{"90", "44"}},
+				{StudentID: "20260001", Rank: 1, Nickname: "Ada", Track: "throughput", SubmittedAt: time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC), Scores: []string{"120", "31"}},
+				{StudentID: "20260002", Nickname: "Bob", Track: "latency", Late: true, SubmittedAt: time.Date(2026, 12, 24, 8, 0, 0, 0, time.UTC), Scores: []string{"90", "44"}},
 			},
 		},
 	}
@@ -48,7 +48,7 @@ func TestAdminRoutesExportRankingAsCSV(t *testing.T) {
 	if got := rr.Header().Get("Content-Disposition"); !strings.Contains(got, `attachment; filename="perflab-p1-ranking.csv"`) {
 		t.Fatalf("content disposition = %q, want attachment filename", got)
 	}
-	want := "student_id,rank,nickname,track,throughput,latency\n20260001,1,Ada,throughput,120,31\n20260002,2,Bob,latency,90,44\n"
+	want := "student_id,rank,nickname,track,late,submitted_at,throughput,latency\n20260001,1,Ada,throughput,false,2026-12-20T08:00:00Z,120,31\n20260002,,Bob,latency,true,2026-12-24T08:00:00Z,90,44\n"
 	if got := rr.Body.String(); got != want {
 		t.Fatalf("body = %q, want %q", got, want)
 	}

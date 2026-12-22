@@ -101,10 +101,12 @@ type EvalInfo struct {
 	Timeout int `json:"timeout"`
 }
 
-// Window is a problem's effective open/close time.
+// Window is a problem's effective schedule. LateClose is present only when
+// late submissions are accepted after Close.
 type Window struct {
-	Open  time.Time `json:"open"`
-	Close time.Time `json:"close"`
+	Open      time.Time `json:"open"`
+	Close     time.Time `json:"close"`
+	LateClose time.Time `json:"late_close,omitzero"`
 }
 
 // LabManifest is the complete, editable manifest of a lab, for admins.
@@ -345,6 +347,10 @@ func View(row sqlc.Labs, m *manifest.LabManifest, now time.Time) Lab {
 	for i := range m.Problems {
 		p := m.Problems[i].Public()
 		eff := m.Schedule.For(&p)
+		window := Window{Open: eff.Open, Close: eff.Close}
+		if eff.LateClose.After(eff.Close) {
+			window.LateClose = eff.LateClose
+		}
 		lab.Problems[i] = Problem{
 			ID:               p.ID,
 			Name:             p.Name,
@@ -355,7 +361,7 @@ func View(row sqlc.Labs, m *manifest.LabManifest, now time.Time) Lab {
 			Quota:            p.Quota,
 			Metrics:          p.Metrics,
 			Board:            p.Board,
-			Schedule:         Window{Open: eff.Open, Close: eff.Close},
+			Schedule:         window,
 			ScheduleOverride: p.Schedule,
 			Phase:            eff.PhaseAt(now),
 		}

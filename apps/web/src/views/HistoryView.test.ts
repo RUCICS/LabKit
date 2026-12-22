@@ -116,6 +116,21 @@ describe('HistoryView', () => {
     view.unmount();
   });
 
+  it('marks late submissions and keeps their best apart from the on-time best', async () => {
+    const item = (id: string, value: number, late?: boolean) => ({
+      id, late, status: 'done', verdict: 'scored', created_at: '2026-03-31T10:00:00Z', scores: [{ metric_id: 'speedup', value }]
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ submissions: [item('c', 4, true), item('b', 2.5), item('a', 2)] })));
+
+    const view = await mountHistory();
+
+    expect(document.body.textContent?.replace(/\s+/g, ' ')).toMatch(/· 最佳 2\.5\d*x.*· 补交最佳 4(\.0+)?x/);
+    const rows = Array.from(document.querySelectorAll('[data-testid="history-item"]'));
+    expect(rows.map((row) => row.querySelector('[data-testid="late-tag"]') !== null)).toEqual([true, false, false]);
+    expect(rows.map((row) => row.querySelector('.history-item__best') !== null)).toEqual([true, true, false]);
+    view.unmount();
+  });
+
   it('polls until pending submissions finish', async () => {
     vi.useFakeTimers();
     let historyCalls = 0;

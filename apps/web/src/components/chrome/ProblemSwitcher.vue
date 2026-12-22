@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
-import { formatDate, labPath, problemPath, problemWindow, type Lab, type Problem } from '../../lib/labs';
+import { formatDate, labPath, problemPath, lateEnd, problemWindow, type Lab, type Problem } from '../../lib/labs';
 
 const props = defineProps<{
   lab: Lab;
@@ -17,6 +17,8 @@ function statusLine(problem: Problem) {
   switch (problem.phase) {
     case 'upcoming':
       return `${formatDate(window.open)}开放`;
+    case 'late':
+      return `补交中 · ${formatDate(lateEnd(window))}结束`;
     case 'closed':
       return `已结束 · ${formatDate(window.close)}截止`;
     default:

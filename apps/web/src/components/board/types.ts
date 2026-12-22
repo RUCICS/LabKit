@@ -43,4 +43,6 @@ export interface LeaderboardBoard {
   metrics: LeaderboardMetric[];
   rows: LeaderboardRow[];
   quota?: QuotaSummary;
+  /** The viewer's best late result; it holds no place among `rows`. */
+  late_scores?: LeaderboardScore[];
 }

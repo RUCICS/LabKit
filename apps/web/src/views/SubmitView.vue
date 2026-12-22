@@ -6,7 +6,7 @@ import SubmitPanel from '../components/submit/SubmitPanel.vue';
 import type { QuotaSummary } from '../components/board/types';
 import { useLab } from '../composables/useLab';
 import { readAPIError } from '../lib/http';
-import { describeSchedule, labPath, problemAPI, problemPath, problemWindow } from '../lib/labs';
+import { acceptsSubmissions, describeSchedule, formatDateTime, labPath, problemAPI, problemPath, problemWindow } from '../lib/labs';
 import { queueBanner, type QueueSummary } from '../lib/progress';
 import { login } from '../lib/session';
 
@@ -88,7 +88,7 @@ loadQueue().catch(() => {
         <span aria-hidden="true">/</span>
         <span>提交</span>
       </nav>
-      <h1 class="page-header__title">提交新版本</h1>
+      <h1 class="page-header__title">{{ problem?.phase === 'late' ? '补交' : '提交新版本' }}</h1>
       <p class="page-header__desc">
         <template v-if="lab && problem">
           {{ problem.id }} · {{ problem.name }} · {{ describeSchedule(problem.phase, problemWindow(problem)) }}
@@ -98,6 +98,9 @@ loadQueue().catch(() => {
     </header>
 
     <p v-if="state === 'ready' && banner" class="notice submit-view__queue" data-testid="queue-banner">{{ banner }}</p>
+    <p v-if="state === 'ready' && problem?.phase === 'late'" class="notice submit-view__queue" data-testid="late-notice">
+      这道题已于 {{ formatDateTime(problemWindow(problem).close) }} 截止。现在提交会记为补交：照常评测，但不进入排行榜。
+    </p>
     <div v-if="state === 'loading'" class="with-aside" aria-busy="true">
       <div class="skeleton" style="height: 220px" />
       <div class="skeleton" style="height: 220px" />
@@ -123,7 +126,7 @@ loadQueue().catch(() => {
         :problem-id="problemId"
         :files="problem.submit.files"
         :max-size="problem.submit.max_size"
-        :open="problem.phase === 'open'"
+        :open="acceptsSubmissions(problem)"
         :quota="quota"
         @submitted="onSubmitted"
       />

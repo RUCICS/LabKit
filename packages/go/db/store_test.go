@@ -58,6 +58,8 @@ func TestGeneratedQueriesExposeKeyHelpers(t *testing.T) {
 		"CreateScore",
 		"UpsertLeaderboardEntry",
 		"ListLeaderboardByProblem",
+		"ListLateScoresByUserProblem",
+		"ListSubmittedAtByProblem",
 		"ListLeaderboardByProblemAndMetricAsc",
 		"ListLeaderboardByProblemAndMetricDesc",
 		"GetBonusQuota",

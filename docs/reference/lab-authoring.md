@@ -34,6 +34,7 @@ description = """
 visible = 2026-12-01T00:00:00+08:00
 open    = 2026-12-02T00:00:00+08:00
 close   = 2026-12-21T23:59:00+08:00
+late_close = 2026-12-28T23:59:00+08:00   # 可选：补交截止
 
 [[problem]]
 id = "p1"
@@ -66,7 +67,7 @@ id = "p2"
 name = "Range Query"
 # … 同上 …
 
-[problem.schedule]         # 可选：本题单独的开放/截止时间
+[problem.schedule]         # 可选：本题单独的开放/截止/补交截止时间
 open = 2026-12-09T00:00:00+08:00
 ```
 
@@ -75,7 +76,7 @@ open = 2026-12-09T00:00:00+08:00
 - `id`：实验的稳定 ID，URL 安全（字母、数字、`-`、`_`）。
 - `name`：展示名称。
 - `description`：可选，Markdown（不允许内嵌 HTML）。
-- `[schedule]`：`open`、`close` 必填；`visible` 可选，缺省等于 `open`。实验在 `visible` 之前对学生不可见。
+- `[schedule]`：`open`、`close` 必填；`visible` 可选，缺省等于 `open`。实验在 `visible` 之前对学生不可见。`late_close` 可选，见 2.8.1。
 
 ### 2.2 `[[problem]]`
 
@@ -123,7 +124,17 @@ kind = "pass"
 
 ### 2.8 `[problem.schedule]`
 
-可选。只能覆盖 `open` 和/或 `close`，没写的继承实验的 `[schedule]`；`visible` 只能写在实验上。覆盖后仍要满足 `visible ≤ open ≤ close`。
+可选。只能覆盖 `open`、`close`、`late_close`，没写的继承实验的 `[schedule]`；`visible` 只能写在实验上。覆盖后仍要满足 `visible ≤ open ≤ close ≤ late_close`。
+
+#### 2.8.1 补交（`late_close`）
+
+设置了 `late_close` 后，`close` 到 `late_close` 之间仍可提交，记为补交。不写就不接受补交。
+
+- 评测和每日次数与正常提交相同。
+- 是否补交在收到提交时确定并写进记录。截止前交、截止后才评完的仍算按时；之后再改时间，已有提交的标记不变。重新评测会保留原来的标记和提交时间。
+- 补交不进排行榜。每人每题的按时成绩和补交成绩各留最好的一份，互不覆盖。
+- 导出的排名 CSV 有 `late` 和 `submitted_at` 两列。按时成绩在前；补交成绩在后，`rank` 为空。同一个人可能有两行，按学号合并前要先看 `late`。平台不算折扣，需要扣分时在导入总评前自己算。
+- 某道题不接受补交时，在它的 `[problem.schedule]` 里把 `late_close` 写成和它的 `close` 相同。
 
 ### 2.9 更新已有实验
 

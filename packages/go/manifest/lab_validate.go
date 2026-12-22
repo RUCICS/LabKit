@@ -69,10 +69,16 @@ func (m *LabManifest) Validate() error {
 		if eff.Visible.After(eff.Open) {
 			add("%s: open must not be before schedule.visible", label)
 		}
+		if !eff.LateClose.IsZero() && eff.LateClose.Before(eff.Close) {
+			add("%s: late_close must not be before close (set it equal to close for no late submissions)", label)
+		}
 	}
 
 	if !m.Schedule.Open.IsZero() && !m.Schedule.Close.IsZero() && m.Schedule.Open.After(m.Schedule.Close) {
 		add("schedule.open must be before or equal to schedule.close")
+	}
+	if !m.Schedule.LateClose.IsZero() && m.Schedule.LateClose.Before(m.Schedule.Close) {
+		add("schedule.late_close must not be before schedule.close")
 	}
 	if !m.Schedule.Visible.IsZero() && !m.Schedule.Open.IsZero() && m.Schedule.Visible.After(m.Schedule.Open) {
 		add("schedule.visible must be before or equal to schedule.open")

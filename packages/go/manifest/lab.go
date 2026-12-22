@@ -30,18 +30,23 @@ type LabInfo struct {
 }
 
 // Schedule is the lab-wide time window. Problems inherit it unless they
-// override open or close.
+// override open, close or late_close.
 type Schedule struct {
 	Visible time.Time `toml:"visible" json:"visible"`
 	Open    time.Time `toml:"open" json:"open"`
 	Close   time.Time `toml:"close" json:"close"`
+	// LateClose ends the late window that follows close. Submissions in it
+	// are evaluated but recorded as late and kept off the leaderboard. Zero,
+	// or equal to close, means no late submissions.
+	LateClose time.Time `toml:"late_close" json:"late_close,omitzero"`
 }
 
 // ProblemSchedule overrides the lab schedule for one problem. A zero time
 // inherits the lab value. Visibility is lab-wide and cannot be overridden.
 type ProblemSchedule struct {
-	Open  time.Time `toml:"open" json:"open,omitzero"`
-	Close time.Time `toml:"close" json:"close,omitzero"`
+	Open      time.Time `toml:"open" json:"open,omitzero"`
+	Close     time.Time `toml:"close" json:"close,omitzero"`
+	LateClose time.Time `toml:"late_close" json:"late_close,omitzero"`
 }
 
 // Problem is one ranked task inside a lab.
@@ -71,6 +76,7 @@ type Phase string
 const (
 	PhaseUpcoming Phase = "upcoming"
 	PhaseOpen     Phase = "open"
+	PhaseLate     Phase = "late"
 	PhaseClosed   Phase = "closed"
 )
 
@@ -187,19 +193,24 @@ func (s Schedule) For(p *Problem) Schedule {
 	if !p.Schedule.Close.IsZero() {
 		out.Close = p.Schedule.Close
 	}
+	if !p.Schedule.LateClose.IsZero() {
+		out.LateClose = p.Schedule.LateClose
+	}
 	return out
 }
 
-// PhaseAt reports whether the window is upcoming, open or closed at now.
-// Open and close are both inclusive.
+// PhaseAt reports whether the window is upcoming, open, late or closed at now.
+// Open, close and late_close are all inclusive.
 func (s Schedule) PhaseAt(now time.Time) Phase {
 	switch {
 	case now.Before(s.Open):
 		return PhaseUpcoming
-	case now.After(s.Close):
-		return PhaseClosed
-	default:
+	case !now.After(s.Close):
 		return PhaseOpen
+	case !now.After(s.LateClose):
+		return PhaseLate
+	default:
+		return PhaseClosed
 	}
 }
 
@@ -208,18 +219,22 @@ func (s Schedule) VisibleAt(now time.Time) bool {
 	return !now.Before(s.Visible)
 }
 
-// PhaseAt summarizes the lab: open while any problem is open, upcoming while
-// every problem that is not open has yet to open, closed once every problem
-// has closed.
+// PhaseAt summarizes the lab by the most active of its problems: open, then
+// late, then upcoming, and closed once every problem has closed.
 func (m *LabManifest) PhaseAt(now time.Time) Phase {
-	anyUpcoming := false
+	anyLate, anyUpcoming := false, false
 	for i := range m.Problems {
 		switch m.Schedule.For(&m.Problems[i]).PhaseAt(now) {
 		case PhaseOpen:
 			return PhaseOpen
+		case PhaseLate:
+			anyLate = true
 		case PhaseUpcoming:
 			anyUpcoming = true
 		}
+	}
+	if anyLate {
+		return PhaseLate
 	}
 	if anyUpcoming {
 		return PhaseUpcoming

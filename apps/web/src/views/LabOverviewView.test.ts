@@ -95,6 +95,36 @@ describe('LabOverviewView', () => {
     view.unmount();
   });
 
+  it('shows late windows and a result handed in late', async () => {
+    const pass = [{ id: 'passed', name: '通过', sort: 'desc' as const, unit: '', kind: 'pass' as const }];
+    const schedule = { open: '2026-01-01T00:00:00Z', close: '2026-06-01T00:00:00Z' };
+    const late = { ...schedule, late_close: '2099-06-01T00:00:00Z' };
+    const view = await mountOverview(
+      perfLab({
+        phase: 'late',
+        problems: [
+          makeProblem({ id: 'w1', phase: 'late', schedule: late, metrics: pass, board: { rank_by: 'passed', pick: false, rank_all: null } }),
+          makeProblem({ id: 'p1', phase: 'late', schedule: late }),
+          makeProblem({ id: 'p3', phase: 'closed', schedule })
+        ],
+        viewer: {
+          problems: [
+            { problem_id: 'w1', ranked: 0, late_score: { metric_id: 'passed', value: 1 } },
+            { problem_id: 'p1', ranked: 2, late_score: { metric_id: 'runtime_ms', value: 9 } },
+            { problem_id: 'p3', ranked: 2 }
+          ]
+        }
+      })
+    );
+
+    const ranks = problemRows().map((row) => row.querySelector('[data-testid="overview-rank"]')?.textContent?.trim());
+    expect(ranks).toEqual(['补交通过', '已补交', '未上榜']);
+    const windows = document.querySelectorAll('[data-testid="late-window"]');
+    expect(windows).toHaveLength(1);
+    expect(windows[0].textContent).toContain('w1、p1');
+    view.unmount();
+  });
+
   it('shows no standing to a signed-out visitor', async () => {
     const view = await mountOverview(perfLab());
 

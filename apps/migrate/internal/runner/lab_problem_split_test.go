@@ -52,7 +52,7 @@ func TestLabProblemSplitCarriesVersion14Data(t *testing.T) {
 	if err := r.Up(ctx); err != nil {
 		t.Fatalf("Up() error = %v", err)
 	}
-	assertVersion(t, ctx, r, 15)
+	assertVersion(t, ctx, r, 17)
 
 	q := sqlc.New(env.pool)
 	for _, want := range []*manifest.LabManifest{wantSortingLab(t), wantHeapLab(t)} {
@@ -159,7 +159,7 @@ func TestLabProblemSplitDownRestoresSingleProblemLabs(t *testing.T) {
 	if err := r.Up(ctx); err != nil {
 		t.Fatalf("Up() after Down error = %v", err)
 	}
-	assertVersion(t, ctx, r, 15)
+	assertVersion(t, ctx, r, 17)
 	if _, got, err := dbpkg.LoadLab(ctx, sqlc.New(env.pool), "sorting"); err != nil || !reflect.DeepEqual(got, wantSortingLab(t)) {
 		t.Fatalf("LoadLab(sorting) after down and up = %+v, %v", got, err)
 	}

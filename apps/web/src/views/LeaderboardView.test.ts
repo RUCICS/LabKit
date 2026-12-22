@@ -239,6 +239,27 @@ describe('LeaderboardView', () => {
     view.unmount();
   });
 
+  it('shows a late result beside the rank the on-time result holds', async () => {
+    await signIn(true);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).endsWith('/history')) return json({ submissions: [] });
+        const payload = board('runtime_ms', { late_scores: [{ metric_id: 'runtime_ms', value: 70 }] });
+        payload.rows[1].current_user = true;
+        return json(payload);
+      })
+    );
+
+    const view = await mountBoard();
+
+    const panel = document.querySelector('[data-testid="my-standing"]')?.textContent ?? '';
+    expect(panel).toContain('88.25ms');
+    expect(panel).toContain('距第 1 名');
+    expect(document.querySelector('[data-testid="late-score"]')?.textContent).toMatch(/补交成绩\s*70/);
+    view.unmount();
+  });
+
   it('shows the leader their margin over second place', async () => {
     await signIn(true);
     vi.stubGlobal(

@@ -367,3 +367,57 @@ func TestPassMetricDefaultsToRankingPassedFirst(t *testing.T) {
 		t.Fatalf("metric = %+v, want kind pass with sort desc", metric)
 	}
 }
+
+// perfLabWithLate adds a late window ending on 2026-12-28 to the lab; p2Late
+// is appended to p2's schedule override.
+func perfLabWithLate(t *testing.T, p2Late string) (*LabManifest, error) {
+	t.Helper()
+	return parsePerfLab(t, func(s string) string {
+		s = strings.Replace(s, "[schedule]\n", "[schedule]\nlate_close = 2026-12-28T23:59:00+08:00\n", 1)
+		return s + p2Late
+	})
+}
+
+func TestLateWindowFollowsClose(t *testing.T) {
+	// p2 opts out by ending its late window at its own close.
+	m, err := perfLabWithLate(t, "close = 2026-12-20T00:00:00+08:00\nlate_close = 2026-12-20T00:00:00+08:00\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p1, p2 := m.Schedule.For(m.Problem("p1")), m.Schedule.For(m.Problem("p2"))
+	afterClose := m.Schedule.Close.Add(time.Second)
+	cases := []struct {
+		name     string
+		schedule Schedule
+		at       time.Time
+		want     Phase
+	}{
+		{"p1 at close", p1, p1.Close, PhaseOpen},
+		{"p1 just after close", p1, afterClose, PhaseLate},
+		{"p1 at late_close", p1, p1.LateClose, PhaseLate},
+		{"p1 after late_close", p1, p1.LateClose.Add(time.Second), PhaseClosed},
+		{"p2 just after close", p2, p2.Close.Add(time.Second), PhaseClosed},
+	}
+	for _, tc := range cases {
+		if got := tc.schedule.PhaseAt(tc.at); got != tc.want {
+			t.Errorf("%s: PhaseAt = %s, want %s", tc.name, got, tc.want)
+		}
+	}
+	if got := m.PhaseAt(afterClose); got != PhaseLate {
+		t.Errorf("lab phase with one problem late = %s, want late", got)
+	}
+}
+
+func TestLateCloseMustNotBeBeforeClose(t *testing.T) {
+	// p2 closes after the late window it inherits.
+	_, err := perfLabWithLate(t, "close = 2027-01-05T00:00:00+08:00\n")
+	if err == nil || !strings.Contains(err.Error(), `problem "p2": late_close must not be before close`) {
+		t.Fatalf("error = %v, want p2 late_close rejection", err)
+	}
+	_, err = parsePerfLab(t, func(s string) string {
+		return strings.Replace(s, "[schedule]\n", "[schedule]\nlate_close = 2026-12-03T00:00:00+08:00\n", 1)
+	})
+	if err == nil || !strings.Contains(err.Error(), "schedule.late_close must not be before schedule.close") {
+		t.Fatalf("error = %v, want schedule.late_close rejection", err)
+	}
+}

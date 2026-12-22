@@ -90,6 +90,29 @@ describe('SubmitView', () => {
     view.unmount();
   });
 
+  it('accepts late work and says it stays off the leaderboard', async () => {
+    const late = makeProblem({
+      id: 'p1',
+      phase: 'late',
+      schedule: { open: '2026-01-01T00:00:00Z', close: '2026-06-01T00:00:00Z', late_close: '2099-06-01T00:00:00Z' }
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === '/api/labs/perf') return jsonResponse(makeLab({ id: 'perf', phase: 'late', problems: [late] }));
+        if (url === '/api/labs/perf/problems/p1/history') return jsonResponse({ submissions: [] });
+        throw new Error(`unexpected fetch ${url}`);
+      })
+    );
+
+    const view = await mountSubmit();
+
+    expect(document.querySelector('[data-testid="late-notice"]')?.textContent).toContain('不进入排行榜');
+    expect(document.querySelector('[data-testid="submit-panel"] form')).not.toBeNull();
+    view.unmount();
+  });
+
   it('shows the evaluation queue before submitting, and nothing when it is empty', async () => {
     let queue = { queued: 11, running: 1, wait_seconds: 340 };
     vi.stubGlobal(

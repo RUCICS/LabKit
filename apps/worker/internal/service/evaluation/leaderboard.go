@@ -11,7 +11,8 @@ import (
 	"labkit.local/packages/go/manifest"
 )
 
-// refreshLeaderboard keeps each user's best submission on the board: a new
+// refreshLeaderboard keeps each user's best submission, on-time and late ones
+// apart so that late work never replaces an on-time result: a new
 // result replaces the entry only when it is strictly better on the ranking
 // metric, so trying something that turns out slower never costs a place.
 // On a tie the earlier entry stays, so the entry's time is when that score
@@ -26,6 +27,7 @@ func refreshLeaderboard(ctx context.Context, tx Tx, submission sqlc.Submissions,
 		LabID:     submission.LabID,
 		ProblemID: submission.ProblemID,
 		MetricID:  metric.ID,
+		Late:      submission.Late,
 	})
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
@@ -43,6 +45,7 @@ func refreshLeaderboard(ctx context.Context, tx Tx, submission sqlc.Submissions,
 		LabID:        submission.LabID,
 		ProblemID:    submission.ProblemID,
 		SubmissionID: submission.ID,
+		Late:         submission.Late,
 	})
 	return err
 }

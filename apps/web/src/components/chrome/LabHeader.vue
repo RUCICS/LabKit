@@ -5,6 +5,7 @@ import ProblemSwitcher from './ProblemSwitcher.vue';
 import StatusBadge from './StatusBadge.vue';
 import SlidingTabs from './SlidingTabs.vue';
 import {
+  acceptsSubmissions,
   describeSchedule,
   formatDate,
   formatDateTime,
@@ -37,6 +38,7 @@ const scheduleLine = computed(() => {
   if (props.problemId === undefined) {
     const span = labSpan(lab);
     const count = `${lab.problems.length} 道题`;
+    if (lab.phase === 'late') return `${describeSchedule('late', span)} · ${count}`;
     if (lab.phase === 'closed') return `${formatDate(span.close)} 已截止 · ${count}`;
     return `${formatDate(span.open)} 开放 · ${formatDateTime(span.close)} 截止 · ${count}`;
   }
@@ -90,12 +92,12 @@ const tabs = computed(() => {
     </div>
 
     <RouterLink
-      v-if="problemId !== undefined && problem?.phase === 'open'"
+      v-if="problemId !== undefined && problem && acceptsSubmissions(problem)"
       :to="`${problemPath(labId, problemId)}/submit`"
       class="button button--primary lab-header__submit"
       data-testid="submit-link"
     >
-      提交新版本
+      {{ problem.phase === 'late' ? '补交' : '提交新版本' }}
     </RouterLink>
 
     <p class="lab-header__meta">{{ scheduleLine }}&nbsp;</p>

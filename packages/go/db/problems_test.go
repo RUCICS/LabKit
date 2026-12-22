@@ -160,6 +160,60 @@ func TestLeaderboardIsPerProblem(t *testing.T) {
 	}
 }
 
+func TestLateLeaderboardEntryStaysApart(t *testing.T) {
+	ctx := context.Background()
+	pool := openTestPool(t, ctx)
+	resetTestDatabase(t, ctx, pool)
+	store := New(pool)
+
+	key := sqlc.GetLeaderboardMetricValueParams{UserID: 1, LabID: "lab-1", ProblemID: "p-1", MetricID: "runtime_ms"}
+	for _, late := range []bool{false, true} {
+		s, err := store.CreateSubmission(ctx, sqlc.CreateSubmissionParams{
+			UserID: 1, LabID: "lab-1", ProblemID: "p-1", KeyID: pgtype.Int8{Int64: 1, Valid: true},
+			ArtifactKey: "a", ContentHash: "h", Status: "done", Source: "cli", Late: late,
+		})
+		if err != nil {
+			t.Fatalf("CreateSubmission() error = %v", err)
+		}
+		if s.Late != late || !s.SubmittedAt.Valid {
+			t.Fatalf("submission late = %v submitted_at = %v, want %v and a time", s.Late, s.SubmittedAt, late)
+		}
+		value := float32(10)
+		if late {
+			value = 99
+		}
+		if err := store.CreateScore(ctx, sqlc.CreateScoreParams{SubmissionID: s.ID, MetricID: "runtime_ms", Value: value}); err != nil {
+			t.Fatalf("CreateScore() error = %v", err)
+		}
+		if _, err := store.UpsertLeaderboardEntry(ctx, sqlc.UpsertLeaderboardEntryParams{
+			UserID: 1, LabID: "lab-1", ProblemID: "p-1", SubmissionID: s.ID, Late: late,
+		}); err != nil {
+			t.Fatalf("UpsertLeaderboardEntry() error = %v", err)
+		}
+		key.Late = late
+		if got, err := store.GetLeaderboardMetricValue(ctx, key); err != nil || got != value {
+			t.Fatalf("GetLeaderboardMetricValue(late=%v) = %v, %v, want %v", late, got, err, value)
+		}
+	}
+
+	ranked, err := store.ListLeaderboardByProblemAndMetricDesc(ctx, sqlc.ListLeaderboardByProblemAndMetricDescParams{LabID: "lab-1", ProblemID: "p-1", MetricID: "runtime_ms"})
+	if err != nil || len(ranked) != 1 || ranked[0].Value != 10 {
+		t.Fatalf("ranked = %+v, %v, want only the on-time entry", ranked, err)
+	}
+	all, err := store.ListLeaderboardByProblem(ctx, sqlc.ListLeaderboardByProblemParams{LabID: "lab-1", ProblemID: "p-1"})
+	if err != nil || len(all) != 2 {
+		t.Fatalf("all entries = %+v, %v, want both", all, err)
+	}
+	scores, err := store.ListLateScoresByUserProblem(ctx, sqlc.ListLateScoresByUserProblemParams{UserID: 1, LabID: "lab-1", ProblemID: "p-1"})
+	if err != nil || len(scores) != 1 || scores[0].Value != 99 {
+		t.Fatalf("late scores = %+v, %v, want 99", scores, err)
+	}
+	times, err := store.ListSubmittedAtByProblem(ctx, sqlc.ListSubmittedAtByProblemParams{LabID: "lab-1", ProblemID: "p-1"})
+	if err != nil || len(times) != 2 {
+		t.Fatalf("submission times = %+v, %v, want both", times, err)
+	}
+}
+
 func TestCountSubmissionQuotaUsageIsPerProblem(t *testing.T) {
 	ctx := context.Background()
 	pool := openTestPool(t, ctx)

@@ -69,6 +69,8 @@ type problemView struct {
 type problemWindow struct {
 	Open  time.Time `json:"open"`
 	Close time.Time `json:"close"`
+	// LateClose is zero when no late submissions are accepted.
+	LateClose time.Time `json:"late_close,omitzero"`
 }
 
 type labViewer struct {
@@ -151,6 +153,7 @@ type historyResponse struct {
 type historyItemResponse struct {
 	ID         string     `json:"id"`
 	Status     string     `json:"status"`
+	Late       bool       `json:"late,omitempty"`
 	Verdict    string     `json:"verdict,omitempty"`
 	Message    string     `json:"message,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
@@ -175,6 +178,7 @@ type submissionResponse struct {
 	Status      string                `json:"status"`
 	ArtifactKey string                `json:"artifact_key,omitempty"`
 	ContentHash string                `json:"content_hash,omitempty"`
+	Late        bool                  `json:"late,omitempty"`
 	Quota       *quotaSummaryResponse `json:"quota,omitempty"`
 }
 
@@ -435,7 +439,10 @@ func runSubmit(ctx context.Context, deps *Dependencies, args []string, detach, n
 				return err
 			}
 		}
-		return renderSubmissionSummary(deps.Out, submission, "", "")
+		if err := renderSubmissionSummary(deps.Out, submission, "", ""); err != nil {
+			return err
+		}
+		return renderLateNotice(deps.Out, submission)
 	}
 
 	waitCtx, stop := submitInterruptContext(ctx)
@@ -520,7 +527,10 @@ func runSubmit(ctx context.Context, deps *Dependencies, args []string, detach, n
 		return err
 	}
 
-	return renderSubmissionFinal(deps.Out, lab.problemTitle(*problem), problem.Metrics, detail)
+	if err := renderSubmissionFinal(deps.Out, lab.problemTitle(*problem), problem.Metrics, detail); err != nil {
+		return err
+	}
+	return renderLateNotice(deps.Out, submission)
 }
 
 func runBoard(ctx context.Context, deps *Dependencies, args []string, by string) error {
@@ -1336,12 +1346,15 @@ func renderHistory(out io.Writer, binaryName, title, problemID string, history h
 			verdictStr = theme.MutedStyle.Render("—")
 		}
 
-		submittedStr := ui.RelativeTime(item.CreatedAt, now)
+		submittedStr := theme.MutedStyle.Render(ui.RelativeTime(item.CreatedAt, now))
+		if item.Late {
+			submittedStr += theme.WarningStyle.Render(" · late")
+		}
 
 		row := ui.PadRight(theme.ValueStyle.Render(item.ID), idW) + gap +
 			ui.PadRight(statusStr, statusW) + gap +
 			ui.PadRight(verdictStr, verdictW) + gap +
-			theme.MutedStyle.Render(submittedStr)
+			submittedStr
 
 		if _, err := fmt.Fprintln(out, "  "+row); err != nil {
 			return err
@@ -1491,6 +1504,19 @@ func renderSubmissionSummary(out io.Writer, submission submissionResponse, verdi
 		return err
 	}
 	return renderQuotaSummary(out, submission.Quota, "")
+}
+
+// renderLateNotice tells the user a submission was made after the deadline.
+func renderLateNotice(out io.Writer, submission submissionResponse) error {
+	if !submission.Late {
+		return nil
+	}
+	if out == nil {
+		out = io.Discard
+	}
+	theme := ui.DefaultTheme()
+	_, err := fmt.Fprintln(out, "  "+theme.WarningStyle.Render("Recorded as a late submission; it does not appear on the leaderboard."))
+	return err
 }
 
 func renderQuotaSummary(out io.Writer, quota *quotaSummaryResponse, freeVerdict string) error {

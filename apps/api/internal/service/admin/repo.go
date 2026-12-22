@@ -54,6 +54,10 @@ func (r *repo) ListScoresByProblem(ctx context.Context, ref submissions.ProblemR
 	return r.store.ListScoresByProblem(ctx, sqlc.ListScoresByProblemParams{LabID: ref.LabID, ProblemID: ref.ProblemID})
 }
 
+func (r *repo) ListSubmittedAtByProblem(ctx context.Context, ref submissions.ProblemRef) ([]sqlc.ListSubmittedAtByProblemRow, error) {
+	return r.store.ListSubmittedAtByProblem(ctx, sqlc.ListSubmittedAtByProblemParams{LabID: ref.LabID, ProblemID: ref.ProblemID})
+}
+
 func (r *repo) ListRecentEvaluationJobsByProblem(ctx context.Context, ref submissions.ProblemRef, limit int32) ([]sqlc.ListRecentEvaluationJobsByProblemRow, error) {
 	return r.store.ListRecentEvaluationJobsByProblem(ctx, sqlc.ListRecentEvaluationJobsByProblemParams{
 		LabID:     ref.LabID,

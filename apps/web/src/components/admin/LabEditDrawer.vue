@@ -61,7 +61,7 @@ let requestSeq = 0;
 const title = computed(() => (props.labId ? form.value.lab.name || props.labId : '导入实验'));
 
 function uiFor(problem: ManifestProblem, expanded: boolean): ProblemUI {
-  return { key: nextKey++, expanded, schedule: problem.schedule.open || problem.schedule.close ? 'custom' : 'inherit' };
+  return { key: nextKey++, expanded, schedule: Object.keys(problem.schedule).length > 0 ? 'custom' : 'inherit' };
 }
 
 function setManifest(manifest: LabManifest, expandFirst: boolean) {
@@ -89,12 +89,19 @@ function fromLocalInput(event: Event) {
   return local ? new Date(local).toISOString() : '';
 }
 
-function setProblemTime(problem: ManifestProblem, key: 'open' | 'close', event: Event) {
+function setProblemTime(problem: ManifestProblem, key: 'open' | 'close' | 'late_close', event: Event) {
   const value = fromLocalInput(event);
   const next = { ...problem.schedule };
   if (value) next[key] = value;
   else delete next[key];
   problem.schedule = next;
+}
+
+/** Empty removes the late window instead of saving an empty time. */
+function setLabLateClose(event: Event) {
+  const { late_close: _, ...rest } = form.value.schedule;
+  const value = fromLocalInput(event);
+  form.value.schedule = value ? { ...rest, late_close: value } : rest;
 }
 
 function shortTime(iso: string) {
@@ -109,11 +116,9 @@ function splitList(event: Event) {
 }
 
 function overrideTag(problem: ManifestProblem) {
-  const { open, close } = problem.schedule;
-  if (open && close) return '开放与截止单独设置';
-  if (open) return '开放单独设置';
-  if (close) return '截止单独设置';
-  return '';
+  const { open, close, late_close: lateClose } = problem.schedule;
+  const parts = [open && '开放', close && '截止', lateClose && '补交'].filter(Boolean);
+  return parts.length ? `${parts.join('与')}单独设置` : '';
 }
 
 function setScheduleMode(index: number, next: ScheduleMode) {
@@ -295,7 +300,7 @@ async function save() {
 
             <section class="edit__section">
               <p class="edit__section-title">默认时间 <small class="muted">题目未单独设置时沿用</small></p>
-              <div class="edit__grid edit__grid--3">
+              <div class="edit__grid edit__grid--2">
                 <label class="field">
                   <span>可见</span>
                   <input type="datetime-local" :value="toLocalInput(form.schedule.visible)" @change="form.schedule.visible = fromLocalInput($event)" />
@@ -307,6 +312,10 @@ async function save() {
                 <label class="field">
                   <span>截止</span>
                   <input type="datetime-local" :value="toLocalInput(form.schedule.close)" @change="form.schedule.close = fromLocalInput($event)" />
+                </label>
+                <label class="field">
+                  <span>补交截止 <small class="muted">留空不接受补交</small></span>
+                  <input type="datetime-local" :value="toLocalInput(form.schedule.late_close)" data-testid="lab-late-close" @change="setLabLateClose" />
                 </label>
               </div>
             </section>
@@ -423,6 +432,10 @@ async function save() {
                             <span>截止 <small class="muted">留空沿用 {{ form.schedule.close ? shortTime(form.schedule.close) : '实验' }}</small></span>
                             <input type="datetime-local" :value="toLocalInput(problem.schedule.close)" @change="setProblemTime(problem, 'close', $event)" />
                           </label>
+                          <label class="field">
+                            <span>补交截止 <small class="muted">留空沿用{{ form.schedule.late_close ? ` ${shortTime(form.schedule.late_close)}` : '实验' }}；与截止相同则不接受补交</small></span>
+                            <input type="datetime-local" :value="toLocalInput(problem.schedule.late_close)" @change="setProblemTime(problem, 'late_close', $event)" />
+                          </label>
                         </div>
                       </div>
 
@@ -524,10 +537,6 @@ async function save() {
 
 .edit__grid--2 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.edit__grid--3 {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .group {
@@ -633,8 +642,7 @@ async function save() {
 }
 
 @media (max-width: 720px) {
-  .edit__grid--2,
-  .edit__grid--3 {
+  .edit__grid--2 {
     grid-template-columns: minmax(0, 1fr);
   }
 

@@ -1,7 +1,7 @@
 import type { LeaderboardMetricSort, QuotaSummary } from '../components/board/types';
 
 /** Where a lab or problem stands in its schedule; the API computes it. */
-export type LabPhase = 'upcoming' | 'open' | 'closed';
+export type LabPhase = 'upcoming' | 'open' | 'late' | 'closed';
 
 export interface LabMetric {
   id: string;
@@ -25,9 +25,14 @@ export interface Problem {
   metrics: LabMetric[];
   board: { rank_by: string; pick: boolean; rank_all: boolean | null };
   /** The effective window: the problem's overrides on top of the lab schedule. */
-  schedule: { open: string; close: string };
+  schedule: {
+    open: string;
+    close: string;
+    /** Until when late submissions are accepted; missing when they are not. */
+    late_close?: string;
+  };
   /** Only what the problem sets itself; a missing key inherits the lab. */
-  schedule_override: { open?: string; close?: string };
+  schedule_override: { open?: string; close?: string; late_close?: string };
   phase: LabPhase;
 }
 
@@ -38,6 +43,8 @@ export interface Standing {
   rank?: number;
   ranked: number;
   score?: { metric_id: string; value: number };
+  /** The viewer's best late result, which holds no place on the board. */
+  late_score?: { metric_id: string; value: number };
   quota?: QuotaSummary;
 }
 
@@ -47,7 +54,7 @@ export interface Lab {
   description: string;
   /** Files students can download for the whole lab. */
   materials: string[];
-  schedule: { visible: string; open: string; close: string };
+  schedule: { visible: string; open: string; close: string; late_close?: string };
   phase: LabPhase;
   visible: boolean;
   problems: Problem[];
@@ -59,21 +66,38 @@ export interface Lab {
 export interface TimeWindow {
   open: number;
   close: number;
+  /** End of the late window after `close`, or null when there is none. */
+  lateClose: number | null;
 }
 
 export function problemWindow(problem: Problem): TimeWindow {
-  return { open: Date.parse(problem.schedule.open), close: Date.parse(problem.schedule.close) };
+  const { open, close, late_close: lateClose } = problem.schedule;
+  return { open: Date.parse(open), close: Date.parse(close), lateClose: lateClose ? Date.parse(lateClose) : null };
+}
+
+/** The end of a window in phase "late", which the API always sends with it. */
+export function lateEnd(window: TimeWindow) {
+  if (window.lateClose === null) throw new Error('phase is late but the schedule has no late_close');
+  return window.lateClose;
+}
+
+/** Late submissions are accepted too; they are only recorded differently. */
+export function acceptsSubmissions(problem: Problem) {
+  return problem.phase === 'open' || problem.phase === 'late';
 }
 
 /**
  * The span a lab actually runs: from the earliest problem opening to the
  * latest problem closing. Problem overrides can reach past the lab default.
+ * `lateClose` is when the last late window ends.
  */
 export function labSpan(lab: Lab): TimeWindow {
   const windows = lab.problems.map(problemWindow);
+  const lateCloses = windows.map((window) => window.lateClose).filter((value) => value !== null);
   return {
     open: Math.min(...windows.map((window) => window.open)),
-    close: Math.max(...windows.map((window) => window.close))
+    close: Math.max(...windows.map((window) => window.close)),
+    lateClose: lateCloses.length ? Math.max(...lateCloses) : null
   };
 }
 
@@ -108,6 +132,8 @@ export function labPhaseLabel(phase: LabPhase) {
   switch (phase) {
     case 'upcoming':
       return '未开始';
+    case 'late':
+      return '补交中';
     case 'closed':
       return '已结束';
     default:
@@ -119,6 +145,8 @@ export function labPhaseTone(phase: LabPhase) {
   switch (phase) {
     case 'open':
       return 'success';
+    case 'late':
+      return 'warning';
     case 'upcoming':
       return 'accent';
     default:
@@ -132,6 +160,10 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export function describeSchedule(phase: LabPhase, window: TimeWindow, now = Date.now()) {
   if (phase === 'upcoming') {
     return `${formatDate(window.open)} 开放`;
+  }
+  if (phase === 'late') {
+    const end = lateEnd(window);
+    return `${formatDate(window.close)} 已截止 · 补交至 ${formatDateTime(end)} · ${formatRemaining(end - now)}`;
   }
   if (phase === 'closed') {
     return `${formatDate(window.close)} 已截止`;

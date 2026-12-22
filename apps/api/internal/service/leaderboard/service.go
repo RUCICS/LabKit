@@ -28,6 +28,7 @@ type Repository interface {
 	dbpkg.LabReader
 	ListLeaderboardByProblemAndMetricAsc(context.Context, sqlc.ListLeaderboardByProblemAndMetricAscParams) ([]sqlc.ListLeaderboardByProblemAndMetricAscRow, error)
 	ListLeaderboardByProblemAndMetricDesc(context.Context, sqlc.ListLeaderboardByProblemAndMetricDescParams) ([]sqlc.ListLeaderboardByProblemAndMetricDescRow, error)
+	ListLateScoresByUserProblem(context.Context, sqlc.ListLateScoresByUserProblemParams) ([]sqlc.Scores, error)
 	ListScoresByProblem(context.Context, sqlc.ListScoresByProblemParams) ([]sqlc.Scores, error)
 	ListProblemProfilesByProblem(context.Context, sqlc.ListProblemProfilesByProblemParams) ([]sqlc.ProblemProfiles, error)
 	CountSubmissionQuotaUsage(context.Context, int64, submissionsvc.ProblemRef, time.Time, time.Time) (int64, error)
@@ -47,6 +48,9 @@ type Board struct {
 	Metrics        []BoardMetric               `json:"metrics"`
 	Rows           []BoardRow                  `json:"rows"`
 	Quota          *submissionsvc.QuotaSummary `json:"quota,omitempty"`
+	// LateScores are the viewer's best late result, which holds no place on
+	// the board.
+	LateScores []BoardScore `json:"late_scores,omitempty"`
 }
 
 type BoardMetric struct {
@@ -87,6 +91,7 @@ type Standing struct {
 	Rank      int                         `json:"rank,omitempty"`
 	Ranked    int                         `json:"ranked"`
 	Score     *BoardScore                 `json:"score,omitempty"`
+	LateScore *BoardScore                 `json:"late_score,omitempty"`
 	Quota     *submissionsvc.QuotaSummary `json:"quota,omitempty"`
 }
 
@@ -114,6 +119,9 @@ func (s *Service) Standings(ctx context.Context, labID string, viewerUserID int6
 				score := BoardScore{MetricID: board.SelectedMetric, Value: metricValueFor(row.Scores, board.SelectedMetric)}
 				standing.Score = &score
 			}
+		}
+		if len(board.LateScores) > 0 {
+			standing.LateScore = &BoardScore{MetricID: board.SelectedMetric, Value: metricValueFor(board.LateScores, board.SelectedMetric)}
 		}
 		out = append(out, standing)
 	}
@@ -253,6 +261,17 @@ func (s *Service) boardFor(ctx context.Context, ref submissionsvc.ProblemRef, pa
 		board.Rows = append(board.Rows, rows[i].row)
 	}
 	if viewerUserID != 0 {
+		late, err := s.repo.ListLateScoresByUserProblem(ctx, sqlc.ListLateScoresByUserProblemParams{
+			UserID:    viewerUserID,
+			LabID:     ref.LabID,
+			ProblemID: ref.ProblemID,
+		})
+		if err != nil {
+			return Board{}, err
+		}
+		if len(late) > 0 {
+			board.LateScores = scoresForMetrics(parsed.Metrics, late)
+		}
 		windowStart, windowEnd := submissionsvc.QuotaWindowForTime(s.nowUTC(), s.quotaLocationOrDefault())
 		used, err := s.repo.CountSubmissionQuotaUsage(ctx, viewerUserID, ref, windowStart, windowEnd)
 		if err != nil {

@@ -57,7 +57,7 @@ func renderPhase(theme ui.Theme, phase string) string {
 	switch phase {
 	case "open":
 		return theme.SuccessStyle.Render(phase)
-	case "upcoming":
+	case "upcoming", "late":
 		return theme.WarningStyle.Render(phase)
 	default:
 		return theme.MutedStyle.Render(phase)
@@ -94,6 +94,9 @@ func renderLabs(out io.Writer, binaryName string, labs []labView) error {
 				ui.PadRight(problem.Name, nameW) + gap +
 				ui.PadRight(renderPhase(theme, problem.Phase), len("upcoming")) + gap +
 				theme.MutedStyle.Render("closes "+formatDeadline(problem.Schedule.Close))
+			if !problem.Schedule.LateClose.IsZero() {
+				row += theme.MutedStyle.Render(" · late until " + formatDeadline(problem.Schedule.LateClose))
+			}
 			if _, err := fmt.Fprintln(out, "    "+row); err != nil {
 				return err
 			}

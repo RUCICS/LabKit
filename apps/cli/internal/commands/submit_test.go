@@ -346,6 +346,28 @@ func TestRenderHistoryShowsColoredStatusAndRelativeTime(t *testing.T) {
 	}
 }
 
+func TestLateSubmissionsAreLabelled(t *testing.T) {
+	var buf bytes.Buffer
+	history := historyResponse{Submissions: []historyItemResponse{
+		{ID: "abc", Status: "done", Verdict: "scored", Late: true, CreatedAt: time.Now().Add(-time.Hour)},
+		{ID: "def", Status: "done", Verdict: "scored", CreatedAt: time.Now().Add(-2 * time.Hour)},
+	}}
+	if err := renderHistory(&buf, "labkit", "Sorting", "sort", history); err != nil {
+		t.Fatalf("renderHistory() error = %v", err)
+	}
+	if got := strings.Count(stripANSIForTest(buf.String()), "ago · late"); got != 1 {
+		t.Fatalf("late labels = %d in %q, want 1", got, buf.String())
+	}
+
+	buf.Reset()
+	if err := renderLateNotice(&buf, submissionResponse{}); err != nil || buf.Len() != 0 {
+		t.Fatalf("on-time notice = %q, %v, want none", buf.String(), err)
+	}
+	if err := renderLateNotice(&buf, submissionResponse{Late: true}); err != nil || !strings.Contains(buf.String(), "late submission") {
+		t.Fatalf("late notice = %q, %v", buf.String(), err)
+	}
+}
+
 func TestRenderHistoryShowsFullSubmissionID(t *testing.T) {
 	var buf bytes.Buffer
 	submissionID := "11111111-1111-7111-8111-111111111111"

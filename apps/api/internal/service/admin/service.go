@@ -33,6 +33,7 @@ type Repository interface {
 	ListLeaderboardByProblem(context.Context, submissions.ProblemRef) ([]sqlc.Leaderboard, error)
 	ListProblemProfilesByProblem(context.Context, submissions.ProblemRef) ([]sqlc.ProblemProfiles, error)
 	ListScoresByProblem(context.Context, submissions.ProblemRef) ([]sqlc.Scores, error)
+	ListSubmittedAtByProblem(context.Context, submissions.ProblemRef) ([]sqlc.ListSubmittedAtByProblemRow, error)
 	ListRecentEvaluationJobsByProblem(context.Context, submissions.ProblemRef, int32) ([]sqlc.ListRecentEvaluationJobsByProblemRow, error)
 	AdminResetProblemQuotaToday(context.Context, submissions.ProblemRef, time.Time) (int64, error)
 	CountProblemParticipants(context.Context, submissions.ProblemRef) (int64, error)
@@ -63,12 +64,16 @@ type ExportRankingResult struct {
 	Rows      []ExportRankingRow `json:"rows"`
 }
 
+// ExportRankingRow is one user's best on-time or best late submission. Late
+// rows have no rank: they are off the board.
 type ExportRankingRow struct {
-	StudentID string   `json:"student_id"`
-	Rank      int      `json:"rank"`
-	Nickname  string   `json:"nickname"`
-	Track     string   `json:"track"`
-	Scores    []string `json:"scores"`
+	StudentID   string    `json:"student_id"`
+	Rank        int       `json:"rank,omitempty"`
+	Nickname    string    `json:"nickname"`
+	Track       string    `json:"track"`
+	Late        bool      `json:"late"`
+	SubmittedAt time.Time `json:"submitted_at"`
+	Scores      []string  `json:"scores"`
 }
 
 type ReevaluateResult struct {
@@ -207,8 +212,9 @@ func (s *Service) ResetBonusQuota(ctx context.Context, ref submissions.ProblemRe
 	return result, nil
 }
 
-// ExportRanking returns one problem's ranking with every metric, for
-// grading outside LabKit.
+// ExportRanking returns one problem's ranking with every metric, followed by
+// the best late submission of each user who has one, for grading outside
+// LabKit. A user with both an on-time and a late result has two rows.
 func (s *Service) ExportRanking(ctx context.Context, ref submissions.ProblemRef) (ExportRankingResult, error) {
 	parsed, err := s.loadProblem(ctx, ref)
 	if err != nil {
@@ -221,6 +227,14 @@ func (s *Service) ExportRanking(ctx context.Context, ref submissions.ProblemRef)
 	rankMetric, err := resolveMetric(parsed, parsed.Board.RankBy)
 	if err != nil {
 		return ExportRankingResult{}, err
+	}
+	submittedRows, err := s.repo.ListSubmittedAtByProblem(ctx, ref)
+	if err != nil {
+		return ExportRankingResult{}, err
+	}
+	submittedAt := make(map[uuid.UUID]time.Time, len(submittedRows))
+	for _, row := range submittedRows {
+		submittedAt[row.ID] = row.SubmittedAt.Time.In(s.quotaLocationOrDefault())
 	}
 
 	exportRows := make([]gradeRow, 0, len(rows))
@@ -243,10 +257,12 @@ func (s *Service) ExportRanking(ctx context.Context, ref submissions.ProblemRef)
 			}
 		}
 		exportRow := ExportRankingRow{
-			StudentID: usersByID[row.UserID].StudentID,
-			Nickname:  "匿名",
-			Track:     "",
-			Scores:    make([]string, 0, len(parsed.Metrics)),
+			StudentID:   usersByID[row.UserID].StudentID,
+			Nickname:    "匿名",
+			Track:       "",
+			Late:        row.Late,
+			SubmittedAt: submittedAt[row.SubmissionID],
+			Scores:      make([]string, 0, len(parsed.Metrics)),
 		}
 		if nickname := strings.TrimSpace(usersByID[row.UserID].Nickname); nickname != "" {
 			exportRow.Nickname = nickname
@@ -278,7 +294,9 @@ func (s *Service) ExportRanking(ctx context.Context, ref submissions.ProblemRef)
 		Rows:      make([]ExportRankingRow, 0, len(exportRows)),
 	}
 	for i := range exportRows {
-		exportRows[i].row.Rank = i + 1
+		if !exportRows[i].row.Late {
+			exportRows[i].row.Rank = i + 1
+		}
 		result.Rows = append(result.Rows, exportRows[i].row)
 	}
 	return result, nil
@@ -318,6 +336,8 @@ func (s *Service) Reevaluate(ctx context.Context, ref submissions.ProblemRef) (R
 			ProblemID:   submission.ProblemID,
 			KeyID:       submission.KeyID,
 			Source:      submission.Source,
+			Late:        submission.Late,
+			SubmittedAt: submission.SubmittedAt,
 			ArtifactKey: submission.ArtifactKey,
 			ContentHash: submission.ContentHash,
 			Status:      "queued",
@@ -442,6 +462,9 @@ func sortGradeRows(rows []gradeRow) {
 	sort.SliceStable(rows, func(i, j int) bool {
 		left := rows[i]
 		right := rows[j]
+		if left.row.Late != right.row.Late {
+			return !left.row.Late
+		}
 		if left.sortValue != right.sortValue {
 			return left.sortValue > right.sortValue
 		}
@@ -465,7 +488,7 @@ func scoreText(value float32) string {
 }
 
 func gradeColumns(metrics []manifest.MetricSection) []string {
-	columns := []string{"student_id", "rank", "nickname", "track"}
+	columns := []string{"student_id", "rank", "nickname", "track", "late", "submitted_at"}
 	for _, metric := range metrics {
 		columns = append(columns, metric.ID)
 	}

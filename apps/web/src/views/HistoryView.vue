@@ -6,6 +6,7 @@ import SubmissionProgress from '../components/submit/SubmissionProgress.vue';
 import type { QuotaSummary } from '../components/board/types';
 import { readAPIError } from '../lib/http';
 import {
+  acceptsSubmissions,
   formatQuotaSummary,
   formatScore,
   formatShortTime,
@@ -24,6 +25,8 @@ type Score = { metric_id: string; value: number };
 type HistoryItem = {
   id: string;
   status: string;
+  /** Submitted after the deadline. */
+  late?: boolean;
   verdict?: string;
   message?: string;
   created_at: string;
@@ -61,15 +64,25 @@ const api = computed(() => problemAPI(props.lab.id, props.problem.id));
 const metrics = computed(() => props.problem.metrics);
 const primaryMetric = computed(() => rankMetric(props.problem));
 
-const best = computed(() => {
+/** The best score among on-time or among late submissions; the two are kept apart. */
+function bestOf(late: boolean) {
   const metric = primaryMetric.value;
   if (!metric) return null;
   const values = history.value
+    .filter((item) => (item.late === true) === late)
     .map((item) => item.scores?.find((score) => score.metric_id === metric.id)?.value)
     .filter((value): value is number => typeof value === 'number');
   if (!values.length) return null;
   return metric.sort === 'asc' ? Math.min(...values) : Math.max(...values);
-});
+}
+
+const best = computed(() => bestOf(false));
+const lateBest = computed(() => bestOf(true));
+
+function isBest(item: HistoryItem) {
+  const value = item.late ? lateBest.value : best.value;
+  return value !== null && item.scores?.some((score) => score.metric_id === primaryMetric.value?.id && score.value === value);
+}
 
 const decimalsByMetric = computed(() => {
   const values = new Map<string, number[]>();
@@ -281,11 +294,11 @@ onBeforeUnmount(() => {
         在网页上提交，或在终端里运行 <code>labkit submit {{ problem.id }}</code>（<RouterLink to="/cli">安装命令行工具</RouterLink>）。
       </p>
       <RouterLink
-        v-if="problem.phase === 'open'"
+        v-if="acceptsSubmissions(problem)"
         :to="`${problemPath(lab.id, problem.id)}/submit`"
         class="button button--primary"
       >
-        提交新版本
+        {{ problem.phase === 'late' ? '补交' : '提交新版本' }}
       </RouterLink>
     </section>
 
@@ -293,7 +306,8 @@ onBeforeUnmount(() => {
       <div class="toolbar">
         <span>
           共 {{ history.length }} 次<template v-if="best !== null && primaryMetric">
-            · 最佳 <b class="num">{{ formatMetric(primaryMetric.id, best) }}{{ primaryMetric.unit }}</b></template>
+            · 最佳 <b class="num">{{ formatMetric(primaryMetric.id, best) }}{{ primaryMetric.unit }}</b></template><template v-if="lateBest !== null && primaryMetric">
+            · 补交最佳 <b class="num">{{ formatMetric(primaryMetric.id, lateBest) }}{{ primaryMetric.unit }}</b></template>
         </span>
         <span class="muted">
           {{ formatQuotaSummary(quota) }}<template v-if="quota?.bonus?.remaining"> · 额外 {{ quota.bonus.remaining }} 次</template>
@@ -317,12 +331,13 @@ onBeforeUnmount(() => {
           >
             <VerdictBadge :value="item.verdict || item.status" />
             <span class="history-item__result">
+              <span v-if="item.late" class="tag history-item__late" data-testid="late-tag">补交</span>
               <template v-if="item.scores?.length">
                 <span v-for="score in item.scores" :key="score.metric_id" class="history-item__score">
                   {{ metricLabel(score.metric_id) }}
                   <b class="num">{{ formatMetric(score.metric_id, score.value) }}{{ metricUnit(score.metric_id) }}</b>
                 </span>
-                <span v-if="best !== null && primaryMetric && item.scores.some((s) => s.metric_id === primaryMetric!.id && s.value === best)" class="history-item__best">最佳</span>
+                <span v-if="isBest(item)" class="history-item__best">最佳</span>
               </template>
               <span v-else class="history-item__message" :class="{ mono: item.verdict === 'build_failed' }">{{ resultLine(item) }}</span>
             </span>
@@ -443,6 +458,10 @@ onBeforeUnmount(() => {
   gap: 16px;
   min-width: 0;
   color: var(--text-2);
+}
+
+.history-item__late {
+  flex: none;
 }
 
 .history-item__score b {

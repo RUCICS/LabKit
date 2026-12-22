@@ -563,6 +563,43 @@ func TestPersistScoredSubmissionsKeepOneLeaderboardEntryPerProblem(t *testing.T)
 	}
 }
 
+func TestPersistKeepsLateResultsApartFromOnTimeOnes(t *testing.T) {
+	repo := newFakeRepository()
+	svc := newTestService(repo)
+	problem := testManifest(t)
+	onTime := seededSubmission("77777777-7777-7777-8777-777777777701", 7, "sorting", "merge-sort")
+	late := seededSubmission("77777777-7777-7777-8777-777777777702", 7, "sorting", "merge-sort")
+	late.Late = true
+	slowerLate := seededSubmission("77777777-7777-7777-8777-777777777703", 7, "sorting", "merge-sort")
+	slowerLate.Late = true
+
+	for _, s := range []struct {
+		submission sqlc.Submissions
+		throughput float64
+	}{{onTime, 1}, {late, 5}, {slowerLate, 3}} {
+		if err := svc.Persist(context.Background(), PersistInput{
+			Manifest:   problem,
+			Submission: s.submission,
+			Result: evaluator.Result{
+				Verdict: evaluator.VerdictScored,
+				Scores:  map[string]float64{"throughput": s.throughput, "latency": 1},
+			},
+			FinishedAt: repo.now,
+		}); err != nil {
+			t.Fatalf("Persist() error = %v", err)
+		}
+	}
+
+	key := leaderboardKey{userID: 7, labID: "sorting", problemID: "merge-sort"}
+	if got := repo.leaderboard[key].SubmissionID; got != onTime.ID {
+		t.Fatalf("on-time entry = %v, want %v although the late result is better", got, onTime.ID)
+	}
+	key.late = true
+	if got := repo.leaderboard[key].SubmissionID; got != late.ID {
+		t.Fatalf("late entry = %v, want the best late submission %v", got, late.ID)
+	}
+}
+
 func TestMarkRunningUpdatesSubmissionStatusAndStartedAt(t *testing.T) {
 	repo := newFakeRepository()
 	svc := newTestService(repo)
@@ -649,6 +686,7 @@ type leaderboardKey struct {
 	userID    int64
 	labID     string
 	problemID string
+	late      bool
 }
 
 type bonusKey struct {
@@ -764,7 +802,7 @@ func (tx *fakeTx) CreateScore(_ context.Context, arg sqlc.CreateScoreParams) err
 }
 
 func (tx *fakeTx) GetLeaderboardMetricValue(_ context.Context, arg sqlc.GetLeaderboardMetricValueParams) (float32, error) {
-	entry, ok := tx.repo.leaderboard[leaderboardKey{userID: arg.UserID, labID: arg.LabID, problemID: arg.ProblemID}]
+	entry, ok := tx.repo.leaderboard[leaderboardKey{userID: arg.UserID, labID: arg.LabID, problemID: arg.ProblemID, late: arg.Late}]
 	if !ok {
 		return 0, pgx.ErrNoRows
 	}
@@ -784,9 +822,10 @@ func (tx *fakeTx) UpsertLeaderboardEntry(_ context.Context, arg sqlc.UpsertLeade
 		LabID:        arg.LabID,
 		ProblemID:    arg.ProblemID,
 		SubmissionID: arg.SubmissionID,
+		Late:         arg.Late,
 		UpdatedAt:    pgtype.Timestamptz{Time: tx.repo.now, Valid: true},
 	}
-	tx.repo.leaderboard[leaderboardKey{userID: arg.UserID, labID: arg.LabID, problemID: arg.ProblemID}] = entry
+	tx.repo.leaderboard[leaderboardKey{userID: arg.UserID, labID: arg.LabID, problemID: arg.ProblemID, late: arg.Late}] = entry
 	return entry, nil
 }
 

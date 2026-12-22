@@ -4,11 +4,12 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 import StatusBadge from '../components/chrome/StatusBadge.vue';
 import {
+  acceptsSubmissions,
   formatDate,
   formatDateTime,
   labPath,
   problemPath,
-  problemWindow,
+  lateEnd, problemWindow,
   rankingMetric,
   type Lab,
   type Problem,
@@ -35,6 +36,17 @@ onMounted(measureDescription);
 watch(description, measureDescription);
 const labOpen = computed(() => Date.parse(props.lab.schedule.open));
 const labClose = computed(() => Date.parse(props.lab.schedule.close));
+/** Late windows by when they end, so problems that share one share a line. */
+const lateWindows = computed(() => {
+  const byEnd = new Map<number, string[]>();
+  for (const problem of props.lab.problems) {
+    const { lateClose } = problemWindow(problem);
+    if (lateClose !== null) byEnd.set(lateClose, [...(byEnd.get(lateClose) ?? []), problem.id]);
+  }
+  return [...byEnd]
+    .sort(([a], [b]) => a - b)
+    .map(([end, ids]) => ({ end, ids: ids.length === props.lab.problems.length ? '' : ids.join('、') }));
+});
 
 const rows = computed(() =>
   props.lab.problems.map((problem) => {
@@ -55,6 +67,8 @@ function whenLine(problem: Problem) {
   switch (problem.phase) {
     case 'upcoming':
       return `${formatDate(window.open)}开放`;
+    case 'late':
+      return `补交至${formatDate(lateEnd(window))}`;
     case 'closed':
       return `${formatDate(window.close)}已截止`;
     default:
@@ -73,9 +87,11 @@ function rankCell(problem: Problem, standing: Standing | null) {
   // A pass problem is done or not; its board order is just who passed first.
   if (rankingMetric(problem)?.kind === 'pass') {
     if (standing.score?.value === 1) return { value: '已通过', total: '', muted: false };
+    if (standing.late_score?.value === 1) return { value: '补交通过', total: '', muted: false };
     return { value: problem.phase === 'upcoming' ? '—' : '未通过', total: '', muted: true };
   }
   if (standing.rank) return { value: `#${standing.rank}`, total: ` / ${standing.ranked}`, muted: false };
+  if (standing.late_score && !standing.score) return { value: '已补交', total: '', muted: false };
   if (standing.score) return { value: '未排名', total: '', muted: true };
   if (problem.phase === 'upcoming') return { value: '—', total: '', muted: true };
   return { value: '未上榜', total: '', muted: true };
@@ -83,7 +99,7 @@ function rankCell(problem: Problem, standing: Standing | null) {
 
 /** Today's quota only means something while the problem accepts submissions. */
 function leftCell(problem: Problem, standing: Standing | null) {
-  if (problem.phase !== 'open' || !standing?.quota) return { value: '—', total: '', muted: true };
+  if (!acceptsSubmissions(problem) || !standing?.quota) return { value: '—', total: '', muted: true };
   return { value: String(standing.quota.left), total: ` / ${standing.quota.daily}`, muted: false };
 }
 
@@ -191,6 +207,10 @@ function scheduleEntry(problem: Problem) {
               </span>
             </div>
           </template>
+          <div v-for="late in lateWindows" :key="late.end" data-testid="late-window">
+            <span class="timeline__label">补交</span>
+            <span>至 {{ formatDateTime(late.end) }}<template v-if="late.ids">（{{ late.ids }}）</template></span>
+          </div>
         </div>
       </div>
       <div class="panel__divider" />

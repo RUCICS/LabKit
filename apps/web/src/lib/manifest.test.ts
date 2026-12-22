@@ -53,6 +53,22 @@ describe('manifestFromToml', () => {
     expect(body.problems[1].materials).toBeUndefined();
   });
 
+  it('keeps late windows on the lab and its problems through TOML and JSON', () => {
+    const manifest = makeManifest();
+    manifest.schedule.late_close = '2026-12-28T23:59:00+08:00';
+    // p2 overrides nothing else, so its [problem.schedule] exists only for this.
+    manifest.problems[1].schedule = { late_close: '2026-12-21T23:59:00+08:00' };
+
+    const toml = manifestToToml(manifest);
+    expect(toml).toContain('[problem.schedule]\nlate_close = 2026-12-21T23:59:00+08:00\n');
+    expect(manifestFromToml(toml)).toEqual(manifest);
+
+    const body = JSON.parse(manifestToJSON(manifest));
+    expect(body.schedule.late_close).toBe('2026-12-28T23:59:00+08:00');
+    expect(body.problems[1].schedule).toEqual({ late_close: '2026-12-21T23:59:00+08:00' });
+    expect(JSON.parse(manifestToJSON(makeManifest())).schedule).not.toHaveProperty('late_close');
+  });
+
   it('keeps a pass metric and defaults it to ranking passed first', () => {
     const manifest = makeManifest();
     manifest.problems[0].metrics = [{ id: 'passed', name: '通过', sort: 'desc', unit: '', kind: 'pass' }];

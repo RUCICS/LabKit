@@ -28,12 +28,13 @@ export interface ManifestProblem {
   metrics: ManifestMetric[];
   board: { rank_by: string; pick: boolean; rank_all: boolean | null };
   /** Overrides of the lab schedule; a missing key inherits it. */
-  schedule: { open?: string; close?: string };
+  schedule: { open?: string; close?: string; late_close?: string };
 }
 
 export interface LabManifest {
   lab: { id: string; name: string; description: string; materials?: string[] };
-  schedule: { visible: string; open: string; close: string };
+  /** `late_close` ends the late window after `close`; missing means none. */
+  schedule: { visible: string; open: string; close: string; late_close?: string };
   problems: ManifestProblem[];
 }
 
@@ -73,15 +74,16 @@ export function blankManifest(): LabManifest {
  * `visible` defaults to `open`, an unset problem open/close inherits the lab.
  */
 export function manifestToJSON(manifest: LabManifest): string {
-  const { visible, open, close } = manifest.schedule;
+  const { visible, open, close, late_close } = manifest.schedule;
   return JSON.stringify({
     lab: manifest.lab,
-    schedule: visible ? { visible, open, close } : { open, close },
+    schedule: { ...(visible ? { visible } : {}), open, close, ...(late_close ? { late_close } : {}) },
     problems: manifest.problems.map((problem) => ({
       ...problem,
       schedule: {
         ...(problem.schedule.open ? { open: problem.schedule.open } : {}),
-        ...(problem.schedule.close ? { close: problem.schedule.close } : {})
+        ...(problem.schedule.close ? { close: problem.schedule.close } : {}),
+        ...(problem.schedule.late_close ? { late_close: problem.schedule.late_close } : {})
       }
     }))
   });
@@ -140,10 +142,11 @@ export function manifestToToml(manifest: LabManifest): string {
   if (manifest.lab.materials?.length) line('materials', tomlList(manifest.lab.materials));
 
   out.push('', '[schedule]');
-  const { visible, open, close } = manifest.schedule;
+  const { visible, open, close, late_close } = manifest.schedule;
   if (visible) line('visible', tomlTime(visible, 'schedule.visible'));
   if (open) line('open', tomlTime(open, 'schedule.open'));
   if (close) line('close', tomlTime(close, 'schedule.close'));
+  if (late_close) line('late_close', tomlTime(late_close, 'schedule.late_close'));
 
   manifest.problems.forEach((problem, index) => {
     const at = `problem[${index}]`;
@@ -179,10 +182,11 @@ export function manifestToToml(manifest: LabManifest): string {
     line('pick', String(problem.board.pick));
     if (problem.board.rank_all !== null) line('rank_all', String(problem.board.rank_all));
 
-    if (problem.schedule.open || problem.schedule.close) {
+    if (problem.schedule.open || problem.schedule.close || problem.schedule.late_close) {
       out.push('', '[problem.schedule]');
       if (problem.schedule.open) line('open', tomlTime(problem.schedule.open, `${at}.schedule.open`));
       if (problem.schedule.close) line('close', tomlTime(problem.schedule.close, `${at}.schedule.close`));
+      if (problem.schedule.late_close) line('late_close', tomlTime(problem.schedule.late_close, `${at}.schedule.late_close`));
     }
   });
 
@@ -201,7 +205,8 @@ export function manifestFromToml(text: string): LabManifest {
   known(lab, 'lab', ['id', 'name', 'description', 'materials']);
   const labMaterials = strings(lab.materials, 'lab.materials');
   const schedule = table(root.schedule ?? {}, 'schedule');
-  known(schedule, 'schedule', ['visible', 'open', 'close']);
+  known(schedule, 'schedule', ['visible', 'open', 'close', 'late_close']);
+  const lateClose = time(schedule.late_close, 'schedule.late_close');
   const problems = list(root.problem ?? [], 'problem');
 
   return {
@@ -214,7 +219,8 @@ export function manifestFromToml(text: string): LabManifest {
     schedule: {
       visible: time(schedule.visible, 'schedule.visible'),
       open: time(schedule.open, 'schedule.open'),
-      close: time(schedule.close, 'schedule.close')
+      close: time(schedule.close, 'schedule.close'),
+      ...(lateClose ? { late_close: lateClose } : {})
     },
     problems: problems.map((raw, index) => readProblem(raw, `problem[${index}]`))
   };
@@ -233,9 +239,10 @@ function readProblem(raw: unknown, at: string): ManifestProblem {
   const board = table(problem.board ?? {}, `${at}.board`);
   known(board, `${at}.board`, ['rank_by', 'pick', 'rank_all']);
   const schedule = table(problem.schedule ?? {}, `${at}.schedule`);
-  known(schedule, `${at}.schedule`, ['open', 'close']);
+  known(schedule, `${at}.schedule`, ['open', 'close', 'late_close']);
   const open = time(schedule.open, `${at}.schedule.open`);
   const close = time(schedule.close, `${at}.schedule.close`);
+  const lateClose = time(schedule.late_close, `${at}.schedule.late_close`);
 
   return {
     id: str(problem.id, `${at}.id`),
@@ -280,7 +287,7 @@ function readProblem(raw: unknown, at: string): ManifestProblem {
       pick: bool(board.pick, `${at}.board.pick`) ?? false,
       rank_all: bool(board.rank_all, `${at}.board.rank_all`)
     },
-    schedule: { ...(open ? { open } : {}), ...(close ? { close } : {}) }
+    schedule: { ...(open ? { open } : {}), ...(close ? { close } : {}), ...(lateClose ? { late_close: lateClose } : {}) }
   };
 }
 

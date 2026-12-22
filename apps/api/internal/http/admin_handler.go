@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"labkit.local/apps/api/internal/http/middleware"
 	adminsvc "labkit.local/apps/api/internal/service/admin"
@@ -46,11 +47,17 @@ func (h *AdminHandler) ExportRanking(w http.ResponseWriter, r *http.Request) {
 	writer := csv.NewWriter(w)
 	_ = writer.Write(result.Columns)
 	for _, row := range result.Rows {
+		rank := ""
+		if !row.Late {
+			rank = strconv.Itoa(row.Rank)
+		}
 		record := []string{
 			row.StudentID,
-			strconv.Itoa(row.Rank),
+			rank,
 			row.Nickname,
 			row.Track,
+			strconv.FormatBool(row.Late),
+			row.SubmittedAt.Format(time.RFC3339),
 		}
 		record = append(record, row.Scores...)
 		_ = writer.Write(record)

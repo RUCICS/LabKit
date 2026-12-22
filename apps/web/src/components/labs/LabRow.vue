@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { RouterLink } from 'vue-router';
 import StatusBadge from '../chrome/StatusBadge.vue';
-import { formatDate, formatDateTime, formatRemaining, labPath, labSpan, problemWindow, type Lab } from '../../lib/labs';
+import { formatDate, formatDateTime, formatRemaining, labPath, lateEnd, labSpan, problemWindow, type Lab } from '../../lib/labs';
 
 const props = defineProps<{
   lab: Lab;
@@ -15,6 +15,8 @@ const when = computed(() => {
       return { main: `${formatDate(span.open)} 开放`, sub: `${formatDate(span.close)} 截止` };
     case 'closed':
       return { main: `${formatDate(span.close)} 已截止`, sub: '' };
+    case 'late':
+      return { main: `${formatDate(span.close)} 已截止`, sub: `补交至 ${formatDateTime(lateEnd(span))}` };
     default: {
       // The next deadline that matters is the earliest among open problems.
       const next = props.lab.problems

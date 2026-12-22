@@ -71,14 +71,14 @@ const createBonusSubmission = `-- name: CreateBonusSubmission :one
 INSERT INTO submissions (
     user_id, lab_id, problem_id, key_id, artifact_key, content_hash, status,
     verdict, message, detail, image_digest, started_at, finished_at,
-    source, quota_state
+    source, late, quota_state
 )
 VALUES (
     $1, $2, $3, $4, $5, $6, $7,
     $8, $9, $10, $11, $12, $13,
-    $14, 'bonus'
+    $14, $15, 'bonus'
 )
-RETURNING id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source, problem_id
+RETURNING id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source, problem_id, late, submitted_at
 `
 
 type CreateBonusSubmissionParams struct {
@@ -96,6 +96,7 @@ type CreateBonusSubmissionParams struct {
 	StartedAt   pgtype.Timestamptz `json:"started_at"`
 	FinishedAt  pgtype.Timestamptz `json:"finished_at"`
 	Source      string             `json:"source"`
+	Late        bool               `json:"late"`
 }
 
 func (q *Queries) CreateBonusSubmission(ctx context.Context, arg CreateBonusSubmissionParams) (Submissions, error) {
@@ -114,6 +115,7 @@ func (q *Queries) CreateBonusSubmission(ctx context.Context, arg CreateBonusSubm
 		arg.StartedAt,
 		arg.FinishedAt,
 		arg.Source,
+		arg.Late,
 	)
 	var i Submissions
 	err := row.Scan(
@@ -134,6 +136,8 @@ func (q *Queries) CreateBonusSubmission(ctx context.Context, arg CreateBonusSubm
 		&i.QuotaState,
 		&i.Source,
 		&i.ProblemID,
+		&i.Late,
+		&i.SubmittedAt,
 	)
 	return i, err
 }
@@ -142,14 +146,14 @@ const createFreeSubmission = `-- name: CreateFreeSubmission :one
 INSERT INTO submissions (
     user_id, lab_id, problem_id, key_id, artifact_key, content_hash, status,
     verdict, message, detail, image_digest, started_at, finished_at,
-    source, quota_state
+    source, late, submitted_at, quota_state
 )
 VALUES (
     $1, $2, $3, $4, $5, $6, $7,
     $8, $9, $10, $11, $12, $13,
-    $14, 'free'
+    $14, $15, $16, 'free'
 )
-RETURNING id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source, problem_id
+RETURNING id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source, problem_id, late, submitted_at
 `
 
 type CreateFreeSubmissionParams struct {
@@ -167,8 +171,12 @@ type CreateFreeSubmissionParams struct {
 	StartedAt   pgtype.Timestamptz `json:"started_at"`
 	FinishedAt  pgtype.Timestamptz `json:"finished_at"`
 	Source      string             `json:"source"`
+	Late        bool               `json:"late"`
+	SubmittedAt pgtype.Timestamptz `json:"submitted_at"`
 }
 
+// A re-evaluation of an earlier submission: it keeps when that one was
+// handed in and whether it was late.
 func (q *Queries) CreateFreeSubmission(ctx context.Context, arg CreateFreeSubmissionParams) (Submissions, error) {
 	row := q.db.QueryRow(ctx, createFreeSubmission,
 		arg.UserID,
@@ -185,6 +193,8 @@ func (q *Queries) CreateFreeSubmission(ctx context.Context, arg CreateFreeSubmis
 		arg.StartedAt,
 		arg.FinishedAt,
 		arg.Source,
+		arg.Late,
+		arg.SubmittedAt,
 	)
 	var i Submissions
 	err := row.Scan(
@@ -205,6 +215,8 @@ func (q *Queries) CreateFreeSubmission(ctx context.Context, arg CreateFreeSubmis
 		&i.QuotaState,
 		&i.Source,
 		&i.ProblemID,
+		&i.Late,
+		&i.SubmittedAt,
 	)
 	return i, err
 }
@@ -231,14 +243,14 @@ const createSubmission = `-- name: CreateSubmission :one
 INSERT INTO submissions (
     user_id, lab_id, problem_id, key_id, artifact_key, content_hash, status,
     verdict, message, detail, image_digest, started_at, finished_at,
-    source
+    source, late
 )
 VALUES (
     $1, $2, $3, $4, $5, $6, $7,
     $8, $9, $10, $11, $12, $13,
-    $14
+    $14, $15
 )
-RETURNING id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source, problem_id
+RETURNING id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source, problem_id, late, submitted_at
 `
 
 type CreateSubmissionParams struct {
@@ -256,6 +268,7 @@ type CreateSubmissionParams struct {
 	StartedAt   pgtype.Timestamptz `json:"started_at"`
 	FinishedAt  pgtype.Timestamptz `json:"finished_at"`
 	Source      string             `json:"source"`
+	Late        bool               `json:"late"`
 }
 
 func (q *Queries) CreateSubmission(ctx context.Context, arg CreateSubmissionParams) (Submissions, error) {
@@ -274,6 +287,7 @@ func (q *Queries) CreateSubmission(ctx context.Context, arg CreateSubmissionPara
 		arg.StartedAt,
 		arg.FinishedAt,
 		arg.Source,
+		arg.Late,
 	)
 	var i Submissions
 	err := row.Scan(
@@ -294,12 +308,14 @@ func (q *Queries) CreateSubmission(ctx context.Context, arg CreateSubmissionPara
 		&i.QuotaState,
 		&i.Source,
 		&i.ProblemID,
+		&i.Late,
+		&i.SubmittedAt,
 	)
 	return i, err
 }
 
 const getLatestSubmissionByUserProblem = `-- name: GetLatestSubmissionByUserProblem :one
-SELECT id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source, problem_id
+SELECT id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source, problem_id, late, submitted_at
 FROM submissions
 WHERE user_id = $1
   AND lab_id = $2
@@ -335,12 +351,14 @@ func (q *Queries) GetLatestSubmissionByUserProblem(ctx context.Context, arg GetL
 		&i.QuotaState,
 		&i.Source,
 		&i.ProblemID,
+		&i.Late,
+		&i.SubmittedAt,
 	)
 	return i, err
 }
 
 const getSubmission = `-- name: GetSubmission :one
-SELECT id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source, problem_id
+SELECT id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source, problem_id, late, submitted_at
 FROM submissions
 WHERE id = $1
 LIMIT 1
@@ -367,12 +385,14 @@ func (q *Queries) GetSubmission(ctx context.Context, id uuid.UUID) (Submissions,
 		&i.QuotaState,
 		&i.Source,
 		&i.ProblemID,
+		&i.Late,
+		&i.SubmittedAt,
 	)
 	return i, err
 }
 
 const listRecentSubmissionsByUser = `-- name: ListRecentSubmissionsByUser :many
-SELECT id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source, problem_id
+SELECT id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source, problem_id, late, submitted_at
 FROM submissions
 WHERE user_id = $1
 ORDER BY created_at DESC, id DESC
@@ -411,6 +431,8 @@ func (q *Queries) ListRecentSubmissionsByUser(ctx context.Context, arg ListRecen
 			&i.QuotaState,
 			&i.Source,
 			&i.ProblemID,
+			&i.Late,
+			&i.SubmittedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -484,7 +506,7 @@ func (q *Queries) ListScoresByUserProblem(ctx context.Context, arg ListScoresByU
 }
 
 const listSubmissionsByUserProblem = `-- name: ListSubmissionsByUserProblem :many
-SELECT id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source, problem_id
+SELECT id, user_id, lab_id, key_id, artifact_key, content_hash, status, verdict, message, detail, image_digest, started_at, finished_at, created_at, quota_state, source, problem_id, late, submitted_at
 FROM submissions
 WHERE user_id = $1 AND lab_id = $2 AND problem_id = $3
 ORDER BY created_at DESC
@@ -523,6 +545,8 @@ func (q *Queries) ListSubmissionsByUserProblem(ctx context.Context, arg ListSubm
 			&i.QuotaState,
 			&i.Source,
 			&i.ProblemID,
+			&i.Late,
+			&i.SubmittedAt,
 		); err != nil {
 			return nil, err
 		}

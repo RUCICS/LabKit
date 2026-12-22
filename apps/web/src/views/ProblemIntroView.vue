@@ -79,6 +79,8 @@ const scheduleNote = computed(() => {
         <div class="panel__label">时间</div>
         <div class="kv"><span>开放</span><span>{{ formatDateTime(window.open) }}</span></div>
         <div class="kv"><span>截止</span><span>{{ formatDateTime(window.close) }}</span></div>
+        <div v-if="window.lateClose !== null" class="kv" data-testid="late-close"><span>补交截止</span><span>{{ formatDateTime(window.lateClose) }}</span></div>
+        <p v-if="window.lateClose !== null" class="intro__note">截止后的提交记为补交，照常评测，但不进入排行榜。</p>
         <p v-if="scheduleNote" class="intro__note" data-testid="schedule-note">{{ scheduleNote }}</p>
       </div>
       <div class="panel__divider" />

@@ -89,6 +89,27 @@ func TestRegisterLabViewUsesEachProblemsEffectiveSchedule(t *testing.T) {
 	}
 }
 
+func TestViewShowsLateWindowOnlyWhereLateWorkIsAccepted(t *testing.T) {
+	doc := labTOML("perflab", "Perf Lab", "2026-03-30T00:00:00Z", defaultProblem("p1"), defaultProblem("p2"))
+	m, err := manifest.ParseLab([]byte(doc))
+	if err != nil {
+		t.Fatalf("ParseLab() error = %v", err)
+	}
+	m.Schedule.LateClose = m.Schedule.Close.Add(48 * time.Hour)
+	m.Problems[1].Schedule.LateClose = m.Schedule.Close
+
+	lab := View(sqlc.Labs{ID: "perflab"}, m, m.Schedule.Close.Add(time.Hour))
+	if p1 := lab.Problems[0]; p1.Phase != manifest.PhaseLate || !p1.Schedule.LateClose.Equal(m.Schedule.LateClose) {
+		t.Fatalf("p1 = %q until %v, want late until %v", p1.Phase, p1.Schedule.LateClose, m.Schedule.LateClose)
+	}
+	if p2 := lab.Problems[1]; p2.Phase != manifest.PhaseClosed || !p2.Schedule.LateClose.IsZero() {
+		t.Fatalf("p2 = %q until %v, want closed with no late window", p2.Phase, p2.Schedule.LateClose)
+	}
+	if lab.Phase != manifest.PhaseLate {
+		t.Fatalf("lab phase = %q, want late", lab.Phase)
+	}
+}
+
 func TestRegisterLabRejectsExistingLab(t *testing.T) {
 	repo := newFakeRepository()
 	svc := newTestService(repo, testNow)

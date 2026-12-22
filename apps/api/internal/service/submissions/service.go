@@ -73,6 +73,7 @@ type Submission struct {
 	Status      string        `json:"status"`
 	ArtifactKey string        `json:"artifact_key"`
 	ContentHash string        `json:"content_hash"`
+	Late        bool          `json:"late,omitempty"`
 	Quota       *QuotaSummary `json:"quota,omitempty"`
 }
 
@@ -214,19 +215,21 @@ func (s *Service) IntakeFromSession(ctx context.Context, input SessionSubmitInpu
 
 type preparedSubmission struct {
 	problem     *manifest.Problem
+	late        bool
 	fileNames   []string
 	archive     []byte
 	contentHash string
 }
 
-// prepare checks the problem is open, validates the files against its
+// prepare checks the problem takes submissions now, validates the files against its
 // manifest and archives them.
 func (s *Service) prepare(ctx context.Context, ref ProblemRef, files []UploadFile) (preparedSubmission, error) {
 	lab, problem, err := s.loadProblem(ctx, ref)
 	if err != nil {
 		return preparedSubmission{}, err
 	}
-	if lab.Schedule.For(problem).PhaseAt(s.nowUTC()) != manifest.PhaseOpen {
+	phase := lab.Schedule.For(problem).PhaseAt(s.nowUTC())
+	if phase != manifest.PhaseOpen && phase != manifest.PhaseLate {
 		return preparedSubmission{}, ErrProblemClosed
 	}
 	if err := validateFiles(problem.Submit.Files, problem.Submit.MaxSize, files); err != nil {
@@ -245,6 +248,7 @@ func (s *Service) prepare(ctx context.Context, ref ProblemRef, files []UploadFil
 	}
 	return preparedSubmission{
 		problem:     problem,
+		late:        phase == manifest.PhaseLate,
 		fileNames:   fileNames,
 		archive:     archive,
 		contentHash: contentHash,
@@ -326,6 +330,7 @@ func (s *Service) enqueue(ctx context.Context, in enqueueInput) (result Submissi
 		ContentHash: in.prepared.contentHash,
 		Status:      "queued",
 		Source:      in.source,
+		Late:        in.prepared.late,
 	}
 	var submissionRow sqlc.Submissions
 	if bonusUsed {
@@ -354,6 +359,7 @@ func (s *Service) enqueue(ctx context.Context, in enqueueInput) (result Submissi
 		Status:      submissionRow.Status,
 		ArtifactKey: submissionRow.ArtifactKey,
 		ContentHash: submissionRow.ContentHash,
+		Late:        submissionRow.Late,
 		Quota:       BuildQuotaSummaryWithBonus(problem, usedAfter, bonusRemainingAfter, s.quotaLocationOrDefault()),
 	}, nil
 }
@@ -717,6 +723,7 @@ func (tx *storeTx) CreateBonusSubmission(ctx context.Context, arg sqlc.CreateSub
 		StartedAt:   arg.StartedAt,
 		FinishedAt:  arg.FinishedAt,
 		Source:      arg.Source,
+		Late:        arg.Late,
 	})
 }
 

@@ -81,6 +81,7 @@ type AuthenticatedUser struct {
 type HistoryItem struct {
 	ID         uuid.UUID  `json:"id"`
 	Status     string     `json:"status"`
+	Late       bool       `json:"late,omitempty"`
 	Verdict    string     `json:"verdict,omitempty"`
 	Message    string     `json:"message,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
@@ -442,6 +443,7 @@ func historyItemFromSubmission(row sqlc.Submissions) HistoryItem {
 	item := HistoryItem{
 		ID:        row.ID,
 		Status:    row.Status,
+		Late:      row.Late,
 		CreatedAt: row.CreatedAt.Time,
 	}
 	if row.Verdict.Valid {

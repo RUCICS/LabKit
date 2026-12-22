@@ -7,7 +7,7 @@ import MyStandingPanel, { type LatestSubmission } from '../components/board/MySt
 import SegmentedControl from '../components/chrome/SegmentedControl.vue';
 import type { LeaderboardBoard } from '../components/board/types';
 import { readAPIError } from '../lib/http';
-import { formatShortTime, problemAPI, problemPath, type Lab, type Problem } from '../lib/labs';
+import { acceptsSubmissions, formatShortTime, problemAPI, problemPath, type Lab, type Problem } from '../lib/labs';
 import { isAuthenticated } from '../lib/session';
 
 const props = defineProps<{
@@ -26,7 +26,7 @@ let requestSeq = 0;
 
 const api = computed(() => problemAPI(props.lab.id, props.problem.id));
 const metricUnits = computed(() => Object.fromEntries(props.problem.metrics.map((metric) => [metric.id, metric.unit])));
-const acceptingSubmissions = computed(() => props.problem.phase === 'open');
+const acceptingSubmissions = computed(() => acceptsSubmissions(props.problem));
 const selectedMetric = computed(
   () => board.value?.metrics.find((metric) => metric.id === board.value?.selected_metric) ?? null
 );
@@ -178,6 +178,7 @@ watch(
         :unit="selectedMetric ? metricUnits[selectedMetric.id] ?? '' : ''"
         :quota="board.quota"
         :latest="latest"
+        :late-scores="board.late_scores"
         :accepting-submissions="acceptingSubmissions"
       />
     </div>

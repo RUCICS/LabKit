@@ -73,6 +73,7 @@ type Leaderboard struct {
 	SubmissionID uuid.UUID          `json:"submission_id"`
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
 	ProblemID    string             `json:"problem_id"`
+	Late         bool               `json:"late"`
 }
 
 type ProblemProfiles struct {
@@ -116,6 +117,8 @@ type Submissions struct {
 	QuotaState  string             `json:"quota_state"`
 	Source      string             `json:"source"`
 	ProblemID   string             `json:"problem_id"`
+	Late        bool               `json:"late"`
+	SubmittedAt pgtype.Timestamptz `json:"submitted_at"`
 }
 
 type UsedNonces struct {

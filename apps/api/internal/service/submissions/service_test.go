@@ -112,6 +112,34 @@ func TestIntakeRejectsClosedProblem(t *testing.T) {
 	}
 }
 
+func TestIntakeRecordsSubmissionsInTheLateWindowAsLate(t *testing.T) {
+	repo, signer := newTestRepo(t, labFixture{Close: "2026-03-30T00:00:00Z", LateClose: "2026-04-05T00:00:00Z"})
+	svc := newTestService(repo)
+
+	cli, err := svc.Intake(context.Background(), signer.input(t, repo, "p1", "nonce-late", p1Files()))
+	if err != nil {
+		t.Fatalf("Intake() error = %v", err)
+	}
+	if !cli.Late || !repo.lastTx.stagedSubmission.Late {
+		t.Fatalf("CLI submission late = %v, stored %v, want late", cli.Late, repo.lastTx.stagedSubmission.Late)
+	}
+
+	// Paying with bonus quota does not make it on time.
+	repo.quotaUsage[refP1], repo.bonusQuota[refP1] = 3, 1
+	web, err := svc.IntakeFromSession(context.Background(), SessionSubmitInput{LabID: "perflab", ProblemID: "p1", UserID: 7, Files: p1Files()})
+	if err != nil {
+		t.Fatalf("IntakeFromSession() error = %v", err)
+	}
+	if !web.Late || !repo.lastTx.stagedSubmission.Late {
+		t.Fatalf("web submission late = %v, stored %v, want late", web.Late, repo.lastTx.stagedSubmission.Late)
+	}
+
+	repo.now = time.Date(2026, 4, 5, 0, 0, 1, 0, time.UTC)
+	if _, err := svc.Intake(context.Background(), signer.input(t, repo, "p1", "nonce-too-late", p1Files())); !errors.Is(err, ErrProblemClosed) {
+		t.Fatalf("Intake() after late_close error = %v, want ErrProblemClosed", err)
+	}
+}
+
 func TestIntakeRejectsProblemWhoseOverrideHasNotOpened(t *testing.T) {
 	repo, signer := newTestRepo(t, labFixture{P2Open: "2026-04-05T00:00:00Z"})
 	svc := newTestService(repo)
@@ -870,6 +898,7 @@ func (tx *fakeTx) CreateSubmission(_ context.Context, arg sqlc.CreateSubmissionP
 		ArtifactKey: arg.ArtifactKey,
 		ContentHash: arg.ContentHash,
 		Status:      arg.Status,
+		Late:        arg.Late,
 		QuotaState:  "pending",
 	}
 	return tx.stagedSubmission, nil
@@ -974,6 +1003,7 @@ func fileNames(files []UploadFile) []string {
 // 2026-03-01..2026-04-30 and p2 inherits that window.
 type labFixture struct {
 	Close     string
+	LateClose string
 	P1MaxSize string
 	P2Open    string
 }
@@ -987,6 +1017,10 @@ func (fx labFixture) toml() string {
 	if maxSize == "" {
 		maxSize = "1MB"
 	}
+	late := ""
+	if fx.LateClose != "" {
+		late = "late_close = " + fx.LateClose
+	}
 	doc := fmt.Sprintf(`
 [lab]
 id = "perflab"
@@ -996,6 +1030,7 @@ name = "Perf Lab"
 visible = 2026-03-01T00:00:00Z
 open = 2026-03-01T00:00:00Z
 close = %s
+%s
 
 [[problem]]
 id = "p1"
@@ -1035,7 +1070,7 @@ daily = 5
 [[problem.metric]]
 id = "speedup"
 sort = "desc"
-`, closeAt, maxSize)
+`, closeAt, late, maxSize)
 	if fx.P2Open != "" {
 		doc += "\n[problem.schedule]\nopen = " + fx.P2Open + "\n"
 	}

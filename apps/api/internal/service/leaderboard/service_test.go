@@ -671,6 +671,16 @@ func (r *fakeRepository) ListLeaderboardByProblemAndMetricDesc(_ context.Context
 	return out, nil
 }
 
+func (r *fakeRepository) ListLateScoresByUserProblem(_ context.Context, arg sqlc.ListLateScoresByUserProblemParams) ([]sqlc.Scores, error) {
+	var items []sqlc.Scores
+	for _, row := range r.entries(arg.LabID, arg.ProblemID) {
+		if row.Late && row.UserID == arg.UserID {
+			items = append(items, r.scores[row.SubmissionID]...)
+		}
+	}
+	return items, nil
+}
+
 func (r *fakeRepository) ListScoresByProblem(_ context.Context, arg sqlc.ListScoresByProblemParams) ([]sqlc.Scores, error) {
 	r.scoreCalls++
 	var items []sqlc.Scores
@@ -696,6 +706,9 @@ func (r *fakeRepository) ListProblemProfilesByProblem(_ context.Context, arg sql
 func (r *fakeRepository) boardRowsForMetric(labID, problemID, metricID string, desc bool) []sqlc.ListLeaderboardByProblemAndMetricAscRow {
 	var items []sqlc.ListLeaderboardByProblemAndMetricAscRow
 	for _, row := range r.entries(labID, problemID) {
+		if row.Late {
+			continue
+		}
 		for _, score := range r.scores[row.SubmissionID] {
 			if score.MetricID != metricID {
 				continue
@@ -770,5 +783,41 @@ func TestGetBoardRanksAPassMetricByWhoPassedFirst(t *testing.T) {
 	}
 	if board.Metrics[0].Kind != "pass" || board.Metrics[1].Kind != "" {
 		t.Fatalf("metric kinds = %q, %q; want pass, empty", board.Metrics[0].Kind, board.Metrics[1].Kind)
+	}
+}
+
+func TestLateResultIsReportedToItsOwnerButHoldsNoPlace(t *testing.T) {
+	repo := newFakeRepository(t)
+	at := time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC)
+	// Dan has only a late result, better than everyone on the board.
+	repo.addEntry("perflab", "p1", 4, "10000000-0000-7000-8000-0000000000f4", at, map[string]float32{"runtime_ms": 999, "latency_ms": 1})
+	repo.board[len(repo.board)-1].Late = true
+	svc := newTestService(repo)
+
+	board, err := svc.GetBoard(context.Background(), ref("perflab", "p1"), "", 4)
+	if err != nil {
+		t.Fatalf("GetBoard() error = %v", err)
+	}
+	if len(board.Rows) != 3 || board.Rows[0].Nickname != "Ada" {
+		t.Fatalf("rows = %+v, want the three on-time entries", board.Rows)
+	}
+	if len(board.LateScores) != 2 || board.LateScores[0].Value != 999 {
+		t.Fatalf("late scores = %+v, want Dan's late result", board.LateScores)
+	}
+
+	standings, err := svc.Standings(context.Background(), "perflab", 4)
+	if err != nil {
+		t.Fatalf("Standings() error = %v", err)
+	}
+	if s := standings[0]; s.Score != nil || s.Rank != 0 || s.LateScore == nil || s.LateScore.Value != 999 {
+		t.Fatalf("p1 standing = %+v, want only a late score", s)
+	}
+
+	other, err := svc.GetBoard(context.Background(), ref("perflab", "p1"), "", 1)
+	if err != nil {
+		t.Fatalf("GetBoard() error = %v", err)
+	}
+	if other.LateScores != nil {
+		t.Fatalf("Ada sees late scores %+v, want none", other.LateScores)
 	}
 }

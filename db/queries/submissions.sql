@@ -2,25 +2,27 @@
 INSERT INTO submissions (
     user_id, lab_id, problem_id, key_id, artifact_key, content_hash, status,
     verdict, message, detail, image_digest, started_at, finished_at,
-    source
+    source, late
 )
 VALUES (
     $1, $2, $3, $4, $5, $6, $7,
     $8, $9, $10, $11, $12, $13,
-    $14
+    $14, $15
 )
 RETURNING *;
 
 -- name: CreateFreeSubmission :one
+-- A re-evaluation of an earlier submission: it keeps when that one was
+-- handed in and whether it was late.
 INSERT INTO submissions (
     user_id, lab_id, problem_id, key_id, artifact_key, content_hash, status,
     verdict, message, detail, image_digest, started_at, finished_at,
-    source, quota_state
+    source, late, submitted_at, quota_state
 )
 VALUES (
     $1, $2, $3, $4, $5, $6, $7,
     $8, $9, $10, $11, $12, $13,
-    $14, 'free'
+    $14, $15, $16, 'free'
 )
 RETURNING *;
 
@@ -28,12 +30,12 @@ RETURNING *;
 INSERT INTO submissions (
     user_id, lab_id, problem_id, key_id, artifact_key, content_hash, status,
     verdict, message, detail, image_digest, started_at, finished_at,
-    source, quota_state
+    source, late, quota_state
 )
 VALUES (
     $1, $2, $3, $4, $5, $6, $7,
     $8, $9, $10, $11, $12, $13,
-    $14, 'bonus'
+    $14, $15, 'bonus'
 )
 RETURNING *;
 

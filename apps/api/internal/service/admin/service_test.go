@@ -30,6 +30,9 @@ var (
 	sub5 = uuid.MustParse("55555555-5555-7555-8555-555555555555") // otherlab/p1, user 8
 )
 
+// handedIn is adminSubmission's submission time as exports show it.
+var handedIn = time.Date(2026, 3, 31, 10, 30, 0, 0, time.UTC).In(submissions.DefaultQuotaLocation())
+
 func TestExportRankingUsesLatestLeaderboardState(t *testing.T) {
 	repo := newAdminTestRepo(t)
 	svc := NewService(repo)
@@ -39,7 +42,7 @@ func TestExportRankingUsesLatestLeaderboardState(t *testing.T) {
 		t.Fatalf("ExportRanking() error = %v", err)
 	}
 
-	wantColumns := []string{"student_id", "rank", "nickname", "track", "runtime_ms", "latency_ms"}
+	wantColumns := []string{"student_id", "rank", "nickname", "track", "late", "submitted_at", "runtime_ms", "latency_ms"}
 	if !reflect.DeepEqual(result.Columns, wantColumns) {
 		t.Fatalf("columns = %#v, want %#v", result.Columns, wantColumns)
 	}
@@ -50,8 +53,8 @@ func TestExportRankingUsesLatestLeaderboardState(t *testing.T) {
 		t.Fatalf("result ref = %q/%q, want perflab/p1", result.LabID, result.ProblemID)
 	}
 	want := []ExportRankingRow{
-		{StudentID: "20260001", Rank: 1, Nickname: "Ada", Track: "runtime_ms", Scores: []string{"120", "31"}},
-		{StudentID: "20260002", Rank: 2, Nickname: "Bob", Track: "latency_ms", Scores: []string{"90", "44"}},
+		{StudentID: "20260001", Rank: 1, Nickname: "Ada", Track: "runtime_ms", SubmittedAt: handedIn, Scores: []string{"120", "31"}},
+		{StudentID: "20260002", Rank: 2, Nickname: "Bob", Track: "latency_ms", SubmittedAt: handedIn, Scores: []string{"90", "44"}},
 	}
 	if !reflect.DeepEqual(result.Rows, want) {
 		t.Fatalf("rows = %#v, want %#v", result.Rows, want)
@@ -97,13 +100,13 @@ func TestExportRankingOnlyIncludesTheRequestedProblem(t *testing.T) {
 	if got := result.Filename; got != "perflab-p2-ranking.csv" {
 		t.Fatalf("filename = %q, want %q", got, "perflab-p2-ranking.csv")
 	}
-	if want := []string{"student_id", "rank", "nickname", "track", "speedup"}; !reflect.DeepEqual(result.Columns, want) {
+	if want := []string{"student_id", "rank", "nickname", "track", "late", "submitted_at", "speedup"}; !reflect.DeepEqual(result.Columns, want) {
 		t.Fatalf("columns = %#v, want %#v", result.Columns, want)
 	}
 	// User 9 has a blank users.nickname; user 8 is only on p1 and otherlab.
 	want := []ExportRankingRow{
-		{StudentID: "20260009", Rank: 1, Nickname: "匿名", Track: "", Scores: []string{"3"}},
-		{StudentID: "20260001", Rank: 2, Nickname: "Ada", Track: "", Scores: []string{"2.5"}},
+		{StudentID: "20260009", Rank: 1, Nickname: "匿名", Track: "", SubmittedAt: handedIn, Scores: []string{"3"}},
+		{StudentID: "20260001", Rank: 2, Nickname: "Ada", Track: "", SubmittedAt: handedIn, Scores: []string{"2.5"}},
 	}
 	if !reflect.DeepEqual(result.Rows, want) {
 		t.Fatalf("rows = %#v, want %#v", result.Rows, want)
@@ -157,6 +160,59 @@ func TestReevaluateCreatesFreshJobsForCurrentLeaderboardState(t *testing.T) {
 		if c.Status != "queued" {
 			t.Fatalf("created[%d] status = %q, want %q", i, c.Status, "queued")
 		}
+	}
+}
+
+// addLate gives user 7 a late p2 result better than the whole board.
+func (r *adminTestRepo) addLate() uuid.UUID {
+	id := uuid.MustParse("66666666-6666-7666-8666-666666666666")
+	submission := adminSubmission(id, 7, "perflab", "p2", "perflab/p2/7/6666.tar.gz")
+	submission.Late = true
+	r.submissions[id] = submission
+	r.scores[id] = []sqlc.Scores{{SubmissionID: id, MetricID: "speedup", Value: 9}}
+	r.leaderboard = append(r.leaderboard, sqlc.Leaderboard{UserID: 7, LabID: "perflab", ProblemID: "p2", SubmissionID: id, Late: true, UpdatedAt: timestamptz("2026-05-02T00:00:00Z")})
+	return id
+}
+
+func TestExportRankingListsLateResultsAfterTheRanking(t *testing.T) {
+	repo := newAdminTestRepo(t)
+	repo.addLate()
+
+	result, err := NewService(repo).ExportRanking(context.Background(), p2)
+	if err != nil {
+		t.Fatalf("ExportRanking() error = %v", err)
+	}
+	want := []ExportRankingRow{
+		{StudentID: "20260009", Rank: 1, Nickname: "匿名", SubmittedAt: handedIn, Scores: []string{"3"}},
+		{StudentID: "20260001", Rank: 2, Nickname: "Ada", SubmittedAt: handedIn, Scores: []string{"2.5"}},
+		{StudentID: "20260001", Nickname: "Ada", Late: true, SubmittedAt: handedIn, Scores: []string{"9"}},
+	}
+	if !reflect.DeepEqual(result.Rows, want) {
+		t.Fatalf("rows = %#v, want %#v", result.Rows, want)
+	}
+}
+
+func TestReevaluateKeepsLatenessAndSubmissionTime(t *testing.T) {
+	repo := newAdminTestRepo(t)
+	repo.addLate()
+
+	if _, err := NewService(repo).Reevaluate(context.Background(), p2); err != nil {
+		t.Fatalf("Reevaluate() error = %v", err)
+	}
+	late := 0
+	for _, c := range repo.tx.createdFreeSubmissions {
+		if !c.SubmittedAt.Time.Equal(handedIn) {
+			t.Fatalf("%s submitted at %v, want the original %v", c.ArtifactKey, c.SubmittedAt.Time, handedIn)
+		}
+		if c.Late {
+			late++
+			if c.ArtifactKey != "perflab/p2/7/6666.tar.gz" {
+				t.Fatalf("%s re-evaluated as late, want on time", c.ArtifactKey)
+			}
+		}
+	}
+	if len(repo.tx.createdFreeSubmissions) != 3 || late != 1 {
+		t.Fatalf("created %d submissions, %d late, want 3 and 1", len(repo.tx.createdFreeSubmissions), late)
 	}
 }
 
@@ -666,6 +722,7 @@ func adminSubmission(id uuid.UUID, userID int64, labID, problemID, artifactKey s
 		Status:      "done",
 		Source:      "cli",
 		CreatedAt:   timestamptz("2026-03-31T11:00:00Z"),
+		SubmittedAt: timestamptz("2026-03-31T10:30:00Z"),
 	}
 }
 
@@ -758,6 +815,14 @@ func (r *adminTestRepo) ListScoresByProblem(_ context.Context, ref submissions.P
 	var out []sqlc.Scores
 	for _, row := range r.leaderboardFor(ref) {
 		out = append(out, r.scores[row.SubmissionID]...)
+	}
+	return out, nil
+}
+
+func (r *adminTestRepo) ListSubmittedAtByProblem(_ context.Context, ref submissions.ProblemRef) ([]sqlc.ListSubmittedAtByProblemRow, error) {
+	var out []sqlc.ListSubmittedAtByProblemRow
+	for _, row := range r.leaderboardFor(ref) {
+		out = append(out, sqlc.ListSubmittedAtByProblemRow{ID: row.SubmissionID, SubmittedAt: r.submissions[row.SubmissionID].SubmittedAt})
 	}
 	return out, nil
 }
