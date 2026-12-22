@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/RUCICS/LabKit/compare/v1.2.0...v1.3.0) (2026-12-22)
+
+
+### Features
+
+* accept and record late submissions after the deadline ([a0183c9](https://github.com/RUCICS/LabKit/commit/a0183c9db46df5efa9ba7082400fd59cf3c89b75))
+
 ## [1.2.0](https://github.com/RUCICS/LabKit/compare/v1.1.0...v1.2.0) (2026-12-01)
 
 
